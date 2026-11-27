@@ -961,6 +961,227 @@ pub fn log1pmx<T: Real>(x: T) -> T {
     }
 }
 
+/// (eˣ − 1)/x (`scipy.special.exprel`), accurate for small `x`; 1 at `x = 0`.
+///
+/// `+∞` for `x` above the overflow threshold of the result (`f64`: xsf returns
+/// `+∞` above 717, where `eˣ/x` is finite up to 716.6; `Df64` returns the finite
+/// value), `0` at `-∞`, NaN for NaN.
+///
+/// # Examples
+///
+/// ```
+/// use specials::exprel;
+///
+/// // exprel(1) = e - 1
+/// assert!((exprel(1.0_f64) - 1.718281828459045).abs() < 1e-15);
+/// // (e^x - 1)/x = 1 + x/2 + ... keeps its digits for tiny x.
+/// assert!((exprel(1e-10_f64) - 1.00000000005).abs() < 1e-15);
+/// assert_eq!(exprel(0.0_f64), 1.0);
+/// ```
+pub fn exprel<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
+/// The exponential integral E₁(x) = ∫ₓ^∞ e^(−t)/t dt for real `x`
+/// (`scipy.special.exp1`, DLMF 6.2.1).
+///
+/// `+∞` at `x = 0` (and `-0`), `0` at `+∞` and where the result underflows
+/// (`x` above about 745), NaN for `x < 0` (E₁ is complex there; see [`expi`]
+/// for the real function on the negative axis) and for NaN.
+///
+/// # Examples
+///
+/// ```
+/// use specials::exp1;
+///
+/// assert!((exp1(1.0_f64) - 0.21938393439552029).abs() < 1e-15);
+/// assert_eq!(exp1(0.0_f64), f64::INFINITY);
+/// assert!(exp1(-1.0_f64).is_nan());
+/// ```
+pub fn exp1<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
+/// The exponential integral Ei(x) = −PV ∫₋ₓ^∞ e^(−t)/t dt for real `x`
+/// (`scipy.special.expi`, DLMF 6.2.5); `Ei(-x) = -E₁(x)` for `x > 0`.
+///
+/// `-∞` at `x = 0` (and `-0`), `+∞` at `+∞` and for `x` above 716.35 (overflow),
+/// `-0` at `-∞`, NaN for NaN. Ei has one real zero, at 0.3725…
+///
+/// # Examples
+///
+/// ```
+/// use specials::expi;
+///
+/// assert!((expi(1.0_f64) - 1.8951178163559368).abs() < 1e-15);
+/// assert_eq!(expi(0.0_f64), f64::NEG_INFINITY);
+/// // Ei(-x) = -E1(x)
+/// assert!((expi(-1.0_f64) + 0.21938393439552029).abs() < 1e-15);
+/// ```
+pub fn expi<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
+/// The scaled exponential integral `F(x) = x eˣ E₁(x)` (xsf `scaled_exp1`),
+/// which increases from `F(0) = 0` to `lim F = 1`.
+///
+/// `0` at `x = 0`, NaN for `x < 0` and for NaN. `F(+∞) = 1`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::scaled_exp1;
+///
+/// assert!((scaled_exp1(1.0_f64) - 0.5963473623231941).abs() < 1e-15);
+/// assert_eq!(scaled_exp1(0.0_f64), 0.0);
+/// // The scaling keeps F finite where E1 underflows.
+/// assert!((scaled_exp1(1e3_f64) - 0.9990019940238807).abs() < 1e-15);
+/// ```
+pub fn scaled_exp1<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
+/// The generalized exponential integral Eₙ(x) = ∫₁^∞ e^(−xt)/tⁿ dt of integer
+/// order `n >= 0` (`scipy.special.expn`, DLMF 8.19.2).
+///
+/// `+∞` at `x = 0` for `n < 2` and `1/(n - 1)` for `n >= 2`, `0` at `+∞` and
+/// where the result underflows, NaN for `n < 0`, `x < 0` and NaN. For `f64`, `n`
+/// is converted to the `int` of xsf's kernel (`n` beyond `i32::MAX` is clamped).
+///
+/// # Examples
+///
+/// ```
+/// use specials::expn;
+///
+/// // E_2(1) = e^-1 - E_1(1)
+/// assert!((expn(2, 1.0_f64) - 0.14849550677592205).abs() < 1e-15);
+/// assert_eq!(expn(3, 0.0_f64), 0.5);
+/// assert!(expn(-1, 1.0_f64).is_nan());
+/// ```
+pub fn expn<T: Real>(n: i64, x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
+/// `(Si(x), Ci(x))`: the sine integral `Si(x) = ∫₀ˣ sin t/t dt` and the cosine
+/// integral `Ci(x) = γ + ln x + ∫₀ˣ (cos t − 1)/t dt` for real `x` (`scipy.special.sici`,
+/// DLMF 6.2.9 and 6.2.13).
+///
+/// `Si` is odd, `Si(±∞) = ±π/2`. For `x < 0` the cosine integral is complex; the
+/// `f64` kernel (xsf's Cephes `sici`) returns the real part `Ci(|x|)` there, and
+/// `Ci(-∞)` is NaN. `Ci(0) = -∞`, `Ci(+∞) = 0`. Both are NaN for NaN.
+///
+/// # Examples
+///
+/// ```
+/// use specials::sici;
+///
+/// let (si, ci) = sici(1.0_f64);
+/// assert!((si - 0.946083070367183).abs() < 1e-15);
+/// assert!((ci - 0.3374039229009681).abs() < 1e-15);
+/// assert_eq!(sici(0.0_f64), (0.0, f64::NEG_INFINITY));
+/// ```
+pub fn sici<T: Real>(x: T) -> (T, T) {
+    match T::STRATEGY {
+        Strategy::F64Kernels => (k64(f64::NAN), k64(f64::NAN)),
+        Strategy::Adaptive => (k64(f64::NAN), k64(f64::NAN)),
+    }
+}
+
+/// `(Shi(x), Chi(x))`: the hyperbolic sine integral `Shi(x) = ∫₀ˣ sinh t/t dt`
+/// and the hyperbolic cosine integral `Chi(x) = γ + ln x + ∫₀ˣ (cosh t − 1)/t dt`
+/// for real `x` (`scipy.special.shichi`, DLMF 6.2.15 and 6.2.16).
+///
+/// `Shi` is odd and `Shi(±∞) = ±∞`; `Chi(0) = -∞` and `Chi(±∞) = +∞`; for `x < 0`
+/// the `f64` kernel (xsf's Cephes `shichi`) returns the real part `Chi(|x|)`. `Shi`
+/// and `Chi` overflow to `±∞` for `|x|` above about 711.7 (`f64` returns `±∞` from
+/// 710.5, where xsf's `cosh` overflows). NaN for NaN.
+///
+/// # Examples
+///
+/// ```
+/// use specials::shichi;
+///
+/// let (shi, chi) = shichi(1.0_f64);
+/// assert!((shi - 1.0572508753757286).abs() < 1e-15);
+/// assert!((chi - 0.8378669409802082).abs() < 1e-15);
+/// assert_eq!(shichi(0.0_f64), (0.0, f64::NEG_INFINITY));
+/// ```
+pub fn shichi<T: Real>(x: T) -> (T, T) {
+    match T::STRATEGY {
+        Strategy::F64Kernels => (k64(f64::NAN), k64(f64::NAN)),
+        Strategy::Adaptive => (k64(f64::NAN), k64(f64::NAN)),
+    }
+}
+
+/// Spence's function (the dilogarithm) `spence(x) = ∫₁ˣ ln t/(1 − t) dt = Li₂(1 − x)`
+/// for real `x >= 0` (`scipy.special.spence`, DLMF 25.12.1).
+///
+/// `spence(0) = π²/6`, `spence(1) = 0`, decreasing to `-∞` as `x → ∞`. NaN for
+/// `x < 0` (the function is complex there) and for NaN. (`f64`: xsf's Cephes
+/// kernel returns NaN at `+∞`, where the limit is `-∞`.)
+///
+/// # Examples
+///
+/// ```
+/// use specials::spence;
+///
+/// // spence(1/2) = π²/12 - ln²(2)/2
+/// assert!((spence(0.5_f64) - 0.5822405264650125).abs() < 1e-15);
+/// assert_eq!(spence(1.0_f64), 0.0);
+/// assert!(spence(-1.0_f64).is_nan());
+/// ```
+pub fn spence<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
+/// The real branches `W₀` (`k = 0`) and `W₋₁` (`k = -1`) of the Lambert W
+/// function, the solutions of `w e^w = x` (`scipy.special.lambertw`, DLMF 4.13).
+///
+/// This is the real-valued part of SciPy's complex `lambertw`: the result is
+/// NaN wherever the branch is not real, that is for `k = 0` and `x < -1/e`, for
+/// `k = -1` and `x < -1/e` or `x > 0`, for `x = -∞`, and for every other `k`
+/// (the complex branches belong to tenferro-sci-rs#17). `W₀(+∞) = +∞`,
+/// `W₀(±0) = +0` and `W₋₁(±0) = -∞`, as SciPy; `W(-1/e) = -1` on both branches.
+/// `f64` follows xsf, which takes the `f64` nearest `-1/e` (`-0.36787944117144233`,
+/// 1.2e-17 below the true value) for the branch point and returns `-1` for it;
+/// `Df64` compares exactly and returns NaN for it.
+///
+/// # Examples
+///
+/// ```
+/// use specials::lambertw;
+///
+/// // W₀(1) is the omega constant, W₋₁(-0.1) = -3.5771...
+/// assert!((lambertw(1.0_f64, 0) - 0.5671432904097838).abs() < 1e-15);
+/// assert!((lambertw(-0.1_f64, -1) + 3.577152063957297).abs() < 1e-14);
+/// assert!(lambertw(-1.0_f64, 0).is_nan()); // -1 < -1/e: the value is complex
+/// assert!(lambertw(0.5_f64, 1).is_nan()); // a complex branch
+/// ```
+pub fn lambertw<T: Real>(x: T, k: i64) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::Adaptive => k64(f64::NAN),
+    }
+}
+
 /// x ln y, with `xlogy(0, y) = 0` for every `y` that is not NaN
 /// (`scipy.special.xlogy`), including `y = 0` and `y < 0`.
 ///

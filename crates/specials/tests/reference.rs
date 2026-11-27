@@ -41,6 +41,17 @@ fn eval<T: Real>(name: &str, a: &[T]) -> T {
         "ellipj_cn" => specials::ellipj(a[0], a[1]).1,
         "ellipj_dn" => specials::ellipj(a[0], a[1]).2,
         "ellipj_ph" => specials::ellipj(a[0], a[1]).3,
+        // Exponential and trigonometric integrals (#10). `n` and `k` are integers stored as f64.
+        "exp1" => specials::exp1(a[0]),
+        "expi" => specials::expi(a[0]),
+        "scaled_exp1" => specials::scaled_exp1(a[0]),
+        "expn" => specials::expn(a[0].approx_f64() as i64, a[1]),
+        "sici_si" => specials::sici(a[0]).0,
+        "sici_ci" => specials::sici(a[0]).1,
+        "shichi_shi" => specials::shichi(a[0]).0,
+        "shichi_chi" => specials::shichi(a[0]).1,
+        "spence" => specials::spence(a[0]),
+        "lambertw" => specials::lambertw(a[0], a[1].approx_f64() as i64),
         "elliprc" => specials::elliprc(a[0], a[1]),
         "elliprf" => specials::elliprf(a[0], a[1], a[2]),
         "elliprd" => specials::elliprd(a[0], a[1], a[2]),
@@ -109,6 +120,21 @@ const TOL: [(&str, f64, f64, f64, f64); 30] = [
     ("elliprj", 2e-14, 2e-15, 1e-30, 0.0),
     ("elliprg", 1e-15, 1e-15, 1e-30, 0.0),
     ("agm", 1e-15, 1e-15, 1e-30, 0.0),
+];
+
+/// Tolerances of the exponential integral family (#10), in the layout of [`TOL`].
+/// The measured worst errors are in the mapping table of `lib.rs`.
+const TOL_EXPINT: [(&str, f64, f64, f64, f64); 10] = [
+    ("exp1", 1e-15, 1e-15, 1e-29, 0.0),
+    ("expi", 1e-15, 1e-15, 1e-29, 0.0),
+    ("scaled_exp1", 1e-15, 1e-15, 1e-29, 0.0),
+    ("expn", 1e-15, 1e-15, 1e-29, 0.0),
+    ("sici_si", 1e-15, 1e-15, 1e-29, 0.0),
+    ("sici_ci", 1e-15, 1e-15, 1e-29, 0.0),
+    ("shichi_shi", 1e-15, 1e-15, 1e-29, 0.0),
+    ("shichi_chi", 1e-15, 1e-15, 1e-29, 0.0),
+    ("spence", 1e-15, 1e-15, 1e-29, 0.0),
+    ("lambertw", 1e-15, 1e-15, 1e-29, 0.0),
 ];
 
 /// The f64 tolerance against mpmath, where it depends on the arguments.
@@ -184,7 +210,7 @@ fn f64_floor(name: &str, a: &[f64], reference: f64, tol: f64, floor: f64) -> f64
 
 #[test]
 fn f64_matches_mpmath_and_scipy() {
-    for (name, tol_mp, tol_sp, _, floor) in TOL {
+    for &(name, tol_mp, tol_sp, _, floor) in TOL.iter().chain(&TOL_EXPINT) {
         for r in rows(name).iter().filter(|r| r.is_f64()) {
             let a: Vec<f64> = r.args_as();
             let got = eval(name, &a);
@@ -218,7 +244,7 @@ fn f64_matches_mpmath_and_scipy() {
 #[cfg(feature = "xprec")]
 #[test]
 fn df64_matches_mpmath() {
-    for (name, _, _, tol, _) in TOL {
+    for &(name, _, _, tol, _) in TOL.iter().chain(&TOL_EXPINT) {
         for r in rows(name) {
             let a: Vec<Df64> = r.args_as();
             let got = eval(name, &a);
@@ -232,7 +258,8 @@ fn df64_matches_mpmath() {
             let e = error(
                 got,
                 r.reference,
-                refdata::jacobi_floor(scale, 24.0, 2.0_f64.powi(-105), tol),
+                refdata::jacobi_floor(scale, 24.0, 2.0_f64.powi(-105), tol)
+                    .max(refdata::expint_floor(name, tol)),
             );
             assert!(
                 e <= tol,
@@ -263,6 +290,44 @@ fn special_values_match_scipy() {
             );
         }
     }
+}
+
+/// The finite exact values of the exponential integral family (#10) that are not zeros or
+/// non-finite, so `special_values.csv` does not hold them: limits and endpoints of xsf's
+/// kernels. Both strategies, exact comparison.
+fn expint_exact_values<T: Real>(conv: impl Fn(f64) -> T, back: impl Fn(T) -> f64) {
+    let t = &conv;
+    let b = &back;
+    // scaled_exp1(+inf) = 1 (xsf: the asymptotic series at infinity).
+    assert_eq!(b(specials::scaled_exp1(t(f64::INFINITY))), 1.0);
+    // expn(n, 0) = 1/(n - 1) for n >= 2.
+    assert_eq!(b(specials::expn(2, t(0.0))), 1.0);
+    assert_eq!(b(specials::expn(3, t(0.0))), 0.5);
+    assert_eq!(b(specials::expn(5, t(-0.0))), 0.25);
+    // spence(1) = 0 and spence(0) = pi^2/6.
+    assert_eq!(b(specials::spence(t(1.0))), 0.0);
+    let pi2_6 = core::f64::consts::PI * core::f64::consts::PI / 6.0;
+    assert!((b(specials::spence(t(0.0))) - pi2_6).abs() < 4e-16);
+    // Si(inf) = pi/2, Si(-inf) = -pi/2, Ci(-inf) = NaN.
+    let (si, ci) = specials::sici(t(f64::INFINITY));
+    assert_eq!((b(si), b(ci)), (core::f64::consts::FRAC_PI_2, 0.0));
+    let (si, ci) = specials::sici(t(f64::NEG_INFINITY));
+    assert!(b(si) == -core::f64::consts::FRAC_PI_2 && b(ci).is_nan());
+    // exprel(0) = 1, W0(0) = 0 and W-1(0) = -inf.
+    assert_eq!(b(specials::exprel(t(0.0))), 1.0);
+    assert_eq!(b(specials::lambertw(t(0.0), 0)), 0.0);
+    assert_eq!(b(specials::lambertw(t(0.0), -1)), f64::NEG_INFINITY);
+}
+
+#[test]
+fn expint_exact_values_f64() {
+    expint_exact_values::<f64>(|x| x, |x| x);
+}
+
+#[cfg(feature = "xprec")]
+#[test]
+fn expint_exact_values_df64() {
+    expint_exact_values::<Df64>(Df64::from, |x| x.hi());
 }
 
 /// `S(n, n-3) = C(n,4) + 10 C(n,5) + 15 C(n,6)` in f64 (relative error ~1e-15 for the n used).

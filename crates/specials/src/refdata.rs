@@ -112,6 +112,18 @@ pub fn data(name: &str) -> (&'static str, usize) {
         "cbrt" => (include_str!("../tests/data/cbrt.csv"), 1),
         "expm1" => (include_str!("../tests/data/expm1.csv"), 1),
         "log1p" => (include_str!("../tests/data/log1p.csv"), 1),
+        // Exponential and trigonometric integrals (#10). `expn` and `lambertw` take `(n, x)` and `(x, k)`.
+        "exp1" => (include_str!("../tests/data/exp1.csv"), 1),
+        "expi" => (include_str!("../tests/data/expi.csv"), 1),
+        "scaled_exp1" => (include_str!("../tests/data/scaled_exp1.csv"), 1),
+        "exprel" => (include_str!("../tests/data/exprel.csv"), 1),
+        "expn" => (include_str!("../tests/data/expn.csv"), 2),
+        "sici_si" => (include_str!("../tests/data/sici_si.csv"), 1),
+        "sici_ci" => (include_str!("../tests/data/sici_ci.csv"), 1),
+        "shichi_shi" => (include_str!("../tests/data/shichi_shi.csv"), 1),
+        "shichi_chi" => (include_str!("../tests/data/shichi_chi.csv"), 1),
+        "spence" => (include_str!("../tests/data/spence.csv"), 1),
+        "lambertw" => (include_str!("../tests/data/lambertw.csv"), 2),
         "eval_jacobi_int" => (include_str!("../tests/data/eval_jacobi_int.csv"), 5),
         "eval_sh_jacobi_int" => (include_str!("../tests/data/eval_sh_jacobi_int.csv"), 5),
         "eval_gegenbauer_int" => (include_str!("../tests/data/eval_gegenbauer_int.csv"), 4),
@@ -357,6 +369,19 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
         "cbrt" => (include_str!("../tests/data/xsref/cbrt.csv"), 1),
         "expm1" => (include_str!("../tests/data/xsref/expm1.csv"), 1),
         "log1p" => (include_str!("../tests/data/xsref/log1p.csv"), 1),
+        // Exponential and trigonometric integrals (#10).
+        "exp1" => (include_str!("../tests/data/xsref/exp1.csv"), 1),
+        "expi" => (include_str!("../tests/data/xsref/expi.csv"), 1),
+        "scaled_exp1" => (include_str!("../tests/data/xsref/scaled_exp1.csv"), 1),
+        "exprel" => (include_str!("../tests/data/xsref/exprel.csv"), 1),
+        "expn" => (include_str!("../tests/data/xsref/expn.csv"), 2),
+        "expn_p" => (include_str!("../tests/data/xsref/expn_p.csv"), 2),
+        "sici_si" => (include_str!("../tests/data/xsref/sici_si.csv"), 1),
+        "sici_ci" => (include_str!("../tests/data/xsref/sici_ci.csv"), 1),
+        "shichi_shi" => (include_str!("../tests/data/xsref/shichi_shi.csv"), 1),
+        "shichi_chi" => (include_str!("../tests/data/xsref/shichi_chi.csv"), 1),
+        "spence" => (include_str!("../tests/data/xsref/spence.csv"), 1),
+        "lambertw" => (include_str!("../tests/data/xsref/lambertw.csv"), 2),
         "pmv" => (include_str!("../tests/data/xsref/pmv.csv"), 3),
         _ => panic!("no xsref table for {name}"),
     };
@@ -415,4 +440,16 @@ pub fn extended_relative_error(actual: f64, desired: f64) -> f64 {
 /// xsf's `adjust_tolerance` (`tests/testing_utils.h`): `4 max(eps, tol)`.
 pub fn adjust_tolerance(tol: f64) -> f64 {
     4.0 * f64::EPSILON.max(tol)
+}
+
+/// The `floor` argument of [`error`] for the exponential integral family (#10):
+/// `Ei`, `Ci` and `Chi` have zeros on the real axis (0.3725, 0.6165, 3.384, ...,
+/// 0.5238), where the series `γ + ln x + Σ ...` has an absolute rather than a
+/// relative error of a few `ε = 2^-105`. The floor allows `8 ε` next to the
+/// relative tolerance `tol`; it is 0 for every other function.
+pub fn expint_floor(name: &str, tol: f64) -> f64 {
+    match name {
+        "expi" | "sici_ci" | "shichi_chi" => 8.0 * 2.0_f64.powi(-105) / tol,
+        _ => 0.0,
+    }
 }
