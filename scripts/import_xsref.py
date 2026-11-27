@@ -424,6 +424,59 @@ def ref_pmv(m, v, x):
     return mp.legenp(mp.mpf(v), int(m), mp.mpf(x), type=2)
 
 
+# Bessel functions of integer order (#12). x < 0 is outside the domain of y and k
+# (SciPy: NaN), x = 0 is their pole, and non-finite x has no mpmath value: those
+# rows are checked through xsref (`dd` empty).
+
+
+def ref_j0(x):
+    return mp.besselj(0, x)
+
+
+def ref_j1(x):
+    return mp.besselj(1, x)
+
+
+def ref_y0(x):
+    return mp.bessely(0, x) if x > 0 else None
+
+
+def ref_y1(x):
+    return mp.bessely(1, x) if x > 0 else None
+
+
+def ref_i0(x):
+    return mp.besseli(0, x)
+
+
+def ref_i1(x):
+    return mp.besseli(1, x)
+
+
+def ref_i0e(x):
+    return mp.besseli(0, x) * mp.exp(-abs(mp.mpf(x)))
+
+
+def ref_i1e(x):
+    return mp.besseli(1, x) * mp.exp(-abs(mp.mpf(x)))
+
+
+def ref_k0(x):
+    return mp.besselk(0, x) if x > 0 else None
+
+
+def ref_k1(x):
+    return mp.besselk(1, x) if x > 0 else None
+
+
+def ref_k0e(x):
+    return mp.besselk(0, x) * mp.exp(mp.mpf(x)) if x > 0 else None
+
+
+def ref_k1e(x):
+    return mp.besselk(1, x) * mp.exp(mp.mpf(x)) if x > 0 else None
+
+
 # (crate name, xsref name, signature, reference, output column)
 FUNCS = [
     ("gamma", "gamma", "d-d", ref_gamma, 0),
@@ -471,6 +524,19 @@ FUNCS = [
     ("log1p", "log1p", "d-d", ref_log1p, 0),
     # Associated Legendre function (#16).
     ("pmv", "pmv", "d_d_d-d", ref_pmv, 0),
+    # Bessel functions of integer order (#12).
+    ("j0", "cyl_bessel_j0", "d-d", ref_j0, 0),
+    ("j1", "cyl_bessel_j1", "d-d", ref_j1, 0),
+    ("y0", "cyl_bessel_y0", "d-d", ref_y0, 0),
+    ("y1", "cyl_bessel_y1", "d-d", ref_y1, 0),
+    ("i0", "cyl_bessel_i0", "d-d", ref_i0, 0),
+    ("i0e", "cyl_bessel_i0e", "d-d", ref_i0e, 0),
+    ("i1", "cyl_bessel_i1", "d-d", ref_i1, 0),
+    ("i1e", "cyl_bessel_i1e", "d-d", ref_i1e, 0),
+    ("k0", "cyl_bessel_k0", "d-d", ref_k0, 0),
+    ("k0e", "cyl_bessel_k0e", "d-d", ref_k0e, 0),
+    ("k1", "cyl_bessel_k1", "d-d", ref_k1, 0),
+    ("k1e", "cyl_bessel_k1e", "d-d", ref_k1e, 0),
 ]
 
 
