@@ -10,9 +10,12 @@
 //!   with `|x| <= 2` and for `K` with `x <= 1` (no cancellation there), and
 //!   for `I` with `|x| <= 40` (all terms positive).
 //! * **Miller's backward recurrence** for `J` with `2 < |x| <= 40` (DLMF
-//!   10.74(iv)), normalised by `J_0 + 2 Σ J_2k = 1` (DLMF 10.23.2), and
-//!   Neumann's series for `Y_0` and, by differentiation, `Y_1`
-//!   (DLMF 10.23.? with `Y_1 = -Y_0'`; checked against mpmath):
+//!   §10.74), normalised by the identity `J_0 + 2 Σ J_2k = 1`, and
+//!   Neumann's series for `Y_0` (Abramowitz & Stegun 9.1.88,
+//!   `Y_0 = (2/π) {ln(x/2) + γ} J_0 - (4/π) Σ_{k≥1} (-1)^k J_2k / k`). The
+//!   series for `Y_1` follows by differentiating it, `Y_1 = -Y_0'`, with
+//!   `J_0' = -J_1` and `2 J_n' = J_(n-1) - J_(n+1)`; both were checked
+//!   against mpmath:
 //!   `Y_0 = (2/π) [(ln(x/2) + γ) J_0 + 2 Σ_{k≥1} (-1)^(k+1) J_2k / k]`,
 //!   `Y_1 = (2/π) [-J_0/x + (ln(x/2) + γ - 1) J_1 - Σ_{k≥1} (-1)^k (1/k + 1/(k+1)) J_(2k+1)]`.
 //!   The sums have terms of the size of the result and no cancellation beyond
