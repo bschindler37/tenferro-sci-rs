@@ -62,5 +62,6 @@ mod driver;
 mod more_thuente;
 
 pub use config::{ConfigError, MoreThuenteConfig};
+pub(crate) use driver::{initial_step, Wolfe1Next, Wolfe1Trials, WOLFE1_MAXITER};
 pub use driver::{scalar_search_wolfe1, Wolfe1Error, Wolfe1Options, Wolfe1Outcome, Wolfe1Report};
 pub use more_thuente::{MoreThuente, Point, Reason, Stage, StartError, Step, Termination};
