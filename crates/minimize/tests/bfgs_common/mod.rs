@@ -556,15 +556,7 @@ pub struct Trace {
 }
 
 pub fn matrix_of(state: &BfgsState<Vec<f64>>) -> Vec<f64> {
-    let h = state.inverse_hessian();
-    let n = h.nrows();
-    let mut out = Vec::with_capacity(n * n);
-    for i in 0..n {
-        for j in 0..n {
-            out.push(h[(i, j)]);
-        }
-    }
-    out
+    state.inverse_hessian().to_row_major()
 }
 
 fn snap(state: &BfgsState<Vec<f64>>) -> Snap {

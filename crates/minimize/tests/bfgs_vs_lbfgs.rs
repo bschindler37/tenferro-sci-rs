@@ -20,8 +20,7 @@
 mod bfgs_common;
 
 use bfgs_common::*;
-use colmat::Mat;
-use minimize::bfgs::inverse_update;
+use minimize::bfgs::{inverse_update, InverseHessian};
 use minimize::lbfgs::{LbfgsConfig, LbfgsState, Step, H0};
 
 /// `(x_k, g_k, d_k)` for every iteration `k ≥ 1` of an L-BFGS run with unbounded memory, `H₀ = I`.
@@ -76,15 +75,14 @@ fn check(problem: &str, x0: &[f64], iters: usize) {
         xs.push(x.clone());
         gs.push(g.clone());
     }
-    let mut h = Mat::<f64>::identity(n, n);
+    let mut h = InverseHessian::identity(n);
     for (idx, (x, g, d)) in run.iter().enumerate() {
         let k = idx + 1; // iteration number: k pairs are stored
         let s: Vec<f64> = xs[k].iter().zip(&xs[k - 1]).map(|(a, b)| a - b).collect();
         let y: Vec<f64> = gs[k].iter().zip(&gs[k - 1]).map(|(a, b)| a - b).collect();
         inverse_update(&mut h, &s, &y).unwrap_or_else(|e| panic!("{problem} pair {k}: {e}"));
-        let hr: Vec<Vec<f64>> = (0..n)
-            .map(|i| (0..n).map(|j| h[(i, j)]).collect())
-            .collect();
+        let flat = h.to_row_major();
+        let hr: Vec<Vec<f64>> = (0..n).map(|i| flat[i * n..(i + 1) * n].to_vec()).collect();
         let want: Vec<f64> = hr.iter().map(|row| -dot(row, g)).collect();
         let scale: Vec<f64> = (0..n)
             .map(|i| {

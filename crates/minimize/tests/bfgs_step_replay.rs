@@ -25,21 +25,10 @@
 mod bfgs_common;
 
 use bfgs_common::*;
-use colmat::Mat;
-use minimize::bfgs::{inverse_update, search_direction};
+use minimize::bfgs::{inverse_update, search_direction, InverseHessian};
 
-fn mat(h: &[f64], n: usize) -> Mat<f64> {
-    Mat::from_fn(n, n, |i, j| h[i * n + j])
-}
-
-fn flat(m: &Mat<f64>, n: usize) -> Vec<f64> {
-    let mut v = Vec::with_capacity(n * n);
-    for i in 0..n {
-        for j in 0..n {
-            v.push(m[(i, j)]);
-        }
-    }
-    v
+fn mat(h: &[f64], n: usize) -> InverseHessian {
+    InverseHessian::from_row_major(n, h).expect("n*n entries")
 }
 
 fn check_run(id: &str) {
@@ -66,7 +55,7 @@ fn check_run(id: &str) {
             ));
             continue;
         }
-        let got = flat(&h, n);
+        let got = h.to_row_major();
         let both: Vec<f64> = tol_m.iter().zip(&tol_s).map(|(a, b)| a + b).collect();
         if let Some(m) = within(
             &format!("{id} k={}: H_(k+1) vs SciPy", st.k),

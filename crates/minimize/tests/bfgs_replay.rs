@@ -22,7 +22,7 @@
 //!
 //! The recorded runs include `rosen2_maxiter_eq_nit`: SciPy reports "maximum number of iterations"
 //! (status 1) for a run that converges on its last allowed iteration, because `k >= maxiter` is
-//! tested after the loop. The expected termination there is `MaxIter` (open question 2 of the PR).
+//! tested after the loop. The expected termination there is `MaxIter` (SciPy's order, kept: decision on #42; `bfgs::` module docs, "Order-sensitive decisions").
 //!
 //! Status in the red stage: `data_is_consistent` passes (it only reads the data); every replay
 //! fails, because the stub ends every run before the first evaluation.

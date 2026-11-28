@@ -27,10 +27,9 @@
 //! recorded evaluations are fewer than its trials (`cache_hits` in the data) and cannot be matched to trials one
 //! to one: they are data, not asserted. The fallback runs are constructed problems (data README).
 //!
-//! Open question for the maintainer, deliberately **not** pinned here: what an iteration does with
-//! `yᵀs <= 0` (SciPy: `ρ = 1000` at exactly 0, a negative `ρ` otherwise; a skip or a stop are the
-//! alternatives). With a strong Wolfe step `yᵀs > 0` (`bfgs_properties.rs`), so SciPy's branch is dead code in
-//! exact arithmetic.
+//! `yᵀs <= 0` (SciPy: `ρ = 1000` at exactly 0, a negative `ρ` otherwise) is not a `tell` path: strong Wolfe steps have
+//! `yᵀs > 0` (`bfgs_properties.rs`), and the refusal of such a pair by `inverse_update` is pinned as a stated difference by
+//! `bfgs_properties::non_positive_curvature_is_refused_not_turned_into_rho_1000` (decision on #42).
 //!
 //! Status in the red stage: every test here fails (the stub ends every run before the first evaluation).
 

@@ -2,18 +2,18 @@
 //!
 //! Written independently from the formula `H' = (I − ρ s yᵀ) H (I − ρ y sᵀ) + ρ s sᵀ`,
 //! `ρ = 1/(yᵀs)` (Nocedal & Wright, *Numerical Optimization*, the BFGS inverse update; SciPy's
-//! `_minimize_bfgs` evaluates the same expression). Dense products go through `colmat`.
+//! `_minimize_bfgs` evaluates the same expression). Dense products go through `colmat`, behind [`InverseHessian`] (no `colmat` type is public).
 //!
 //! **Red stage:** [`inverse_update`] checks its arguments and leaves `H` unchanged.
 
-use colmat::Mat;
+use super::inverse_hessian::InverseHessian;
 
 /// Why [`inverse_update`] refused a pair.
 ///
 /// # Examples
 ///
 /// ```
-/// use colmat::Mat;
+/// use super::inverse_hessian::InverseHessian;
 /// use minimize::bfgs::{inverse_update, UpdateError};
 ///
 /// let mut h = Mat::<f64>::identity(2, 2);
@@ -24,9 +24,9 @@ pub enum UpdateError {
     /// `h` is not square of the dimension of `s` and `y`, or `s` and `y` differ in length.
     #[error("h must be n x n and s, y of length n")]
     DimensionMismatch,
-    /// `yᵀs <= 0`: the update needs `ρ = 1/(yᵀs) > 0` to keep `H` positive definite. What a
-    /// BFGS iteration does with such a pair is an open question of #40 (SciPy: `ρ = 1000` at
-    /// exactly 0, the formula as it stands for a negative `yᵀs`).
+    /// `yᵀs <= 0`: the update needs `ρ = 1/(yᵀs) > 0` to keep `H` positive definite. SciPy applies `ρ = 1000` at exactly 0 and
+    /// the formula as it stands for a negative `yᵀs`; this crate does not (decision on #42): the pair is refused and `H` is
+    /// left unchanged. A boundary note, not a `tell` path: strong Wolfe steps have `yᵀs > 0`.
     #[error("the curvature yᵀs must be positive")]
     NonPositiveCurvature,
 }
@@ -44,20 +44,21 @@ pub enum UpdateError {
 /// # Examples
 ///
 /// ```
-/// use colmat::Mat;
+/// use super::inverse_hessian::InverseHessian;
 /// use minimize::bfgs::inverse_update;
 ///
 /// let mut h = Mat::<f64>::identity(2, 2);
 /// let (s, y) = ([1.0, 0.0], [2.0, 0.0]);
 /// inverse_update(&mut h, &s, &y)?;
 /// // secant equation: h y = s
-/// assert!((h[(0, 0)] * y[0] + h[(0, 1)] * y[1] - s[0]).abs() < 1e-15);
-/// assert!((h[(1, 0)] * y[0] + h[(1, 1)] * y[1] - s[1]).abs() < 1e-15);
+/// let hv = h.to_row_major();
+/// assert!((hv[0] * y[0] + hv[1] * y[1] - s[0]).abs() < 1e-15);
+/// assert!((hv[2] * y[0] + hv[3] * y[1] - s[1]).abs() < 1e-15);
 /// # Ok::<(), minimize::bfgs::UpdateError>(())
 /// ```
-pub fn inverse_update(h: &mut Mat<f64>, s: &[f64], y: &[f64]) -> Result<(), UpdateError> {
+pub fn inverse_update(h: &mut InverseHessian, s: &[f64], y: &[f64]) -> Result<(), UpdateError> {
     let n = s.len();
-    if y.len() != n || h.nrows() != n || h.ncols() != n {
+    if y.len() != n || h.dim() != n {
         return Err(UpdateError::DimensionMismatch);
     }
     Ok(())
@@ -74,16 +75,16 @@ pub fn inverse_update(h: &mut Mat<f64>, s: &[f64], y: &[f64]) -> Result<(), Upda
 /// # Examples
 ///
 /// ```
-/// use colmat::Mat;
+/// use super::inverse_hessian::InverseHessian;
 /// use minimize::bfgs::search_direction;
 ///
 /// let h = Mat::<f64>::identity(2, 2);
 /// assert_eq!(search_direction(&h, &[3.0, -4.0])?, vec![-3.0, 4.0]);
 /// # Ok::<(), minimize::bfgs::UpdateError>(())
 /// ```
-pub fn search_direction(h: &Mat<f64>, g: &[f64]) -> Result<Vec<f64>, UpdateError> {
+pub fn search_direction(h: &InverseHessian, g: &[f64]) -> Result<Vec<f64>, UpdateError> {
     let n = g.len();
-    if h.nrows() != n || h.ncols() != n {
+    if h.dim() != n {
         return Err(UpdateError::DimensionMismatch);
     }
     Ok(vec![0.0; n])

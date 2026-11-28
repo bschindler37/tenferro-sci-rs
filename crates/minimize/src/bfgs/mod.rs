@@ -3,7 +3,7 @@
 //! Ported from SciPy v1.16.3 (commit b9105ccc2237f57acb1060202cd77f6dd264fb34),
 //! `scipy/optimize/_optimize.py` (`_minimize_bfgs`, `_line_search_wolfe12`), with the line search
 //! of [`crate::linesearch`]. The update is written independently from the textbook formula, see
-//! [`inverse_update`]. The dense inverse Hessian approximation is a `colmat` matrix.
+//! [`inverse_update`]. The dense inverse Hessian approximation is an [`InverseHessian`] (a `colmat` matrix behind a `minimize`-owned type).
 //!
 //! # SciPy mapping
 //!
@@ -36,6 +36,20 @@
 //! - No `wolfe2` fallback: [`Termination::LineSearchFailed`], see above. Test:
 //!   `bfgs_termination::line_search_failed_replays_scipy_fallback_case`.
 //!
+//! - `yᵀs == 0` is not turned into SciPy's `ρ = 1000`: [`inverse_update`] returns [`UpdateError::NonPositiveCurvature`] for
+//!   `yᵀs <= 0` and leaves `H` unchanged (a boundary note, not a `tell` path: strong Wolfe steps have `yᵀs > 0`; SciPy reaches
+//!   its branch only after a `wolfe2` step). Test: `bfgs_properties::non_positive_curvature_is_refused_not_turned_into_rho_1000`.
+//!
+//! # Order-sensitive decisions
+//!
+//! After an accepted step SciPy tests, in this order: `‖g‖∞ <= gtol` ([`Termination::GradTol`]), then
+//! `α‖p‖₂ <= xrtol (xrtol + ‖x‖₂)` ([`Termination::StepTol`]), then a non-finite `f`; then it applies the update; and only after
+//! the update does it test `k >= maxiter`. So **[`Termination::MaxIter`] wins over `GradTol` and `StepTol` on the last allowed
+//! iteration** (a run that converges on iteration `maxiter` reports "maximum iterations"), and the update of the last allowed
+//! iteration is applied unless a break came first. Pinned by `bfgs_termination::max_iter_wins_over_grad_tol_on_the_last_allowed_iteration`
+//! and the recorded run `rosen2_maxiter_eq_nit`. The line search's own order (the 100-trial limit counts the start as an
+//! iteration; the hundredth trial is evaluated but not told) is pinned by `w2_unbounded`.
+//!
 //! The algorithm is selected by the configuration type: `minimize::minimize(f, x0, &BfgsConfig, ctx)` runs this module's
 //! [`minimize`] (see [`crate::Optimizer`]).
 //!
@@ -44,10 +58,12 @@
 
 mod config;
 mod driver;
+mod inverse_hessian;
 mod state;
 mod update;
 
 pub use config::{BfgsConfig, ConfigError};
 pub use driver::{minimize, Report};
+pub use inverse_hessian::InverseHessian;
 pub use state::{BfgsState, Step, Termination};
 pub use update::{inverse_update, search_direction, UpdateError};

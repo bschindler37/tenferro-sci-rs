@@ -11,8 +11,8 @@
 //! test fails.
 
 use super::config::BfgsConfig;
+use super::inverse_hessian::InverseHessian;
 use crate::Vector;
-use colmat::{Mat, MatRef};
 
 /// Why the iteration ended.
 ///
@@ -66,11 +66,12 @@ pub enum Step<'a, V> {
 }
 
 /// The state of a BFGS run: iterate, gradient, direction and the dense inverse Hessian
-/// approximation (a `colmat` matrix, host memory).
+/// approximation ([`InverseHessian`], host memory).
 ///
-/// `V` must expose its entries (`AsRef<[f64]>`, `AsMut<[f64]>`) because the dense matrix
-/// product `H g` needs them; this is a deviation from the design sketch's `V: Vector` (the
-/// trait has no dimension or coordinate access), asked about in the PR.
+/// **Dense BFGS is host-only because its state is dense.** `V` must therefore expose its entries (`AsRef<[f64]>`,
+/// `AsMut<[f64]>`) because the dense matrix product `H g` needs them; this is a bound of this state alone, not of
+/// [`Vector`] and not of [`Optimizer`](crate::Optimizer) (decision on #42: `AsRef<[f64]>` is a host-memory promise that
+/// every future device `Vector` would have to fake; revisit when `tenferro-optimize` needs a device BFGS).
 ///
 /// # Examples
 ///
@@ -81,7 +82,7 @@ pub enum Step<'a, V> {
 /// let state = BfgsState::new(&cfg, &mut (), vec![1.0, -1.0]);
 /// assert_eq!(state.x(), &vec![1.0, -1.0]);
 /// assert_eq!((state.iterations(), state.evaluations()), (0, 0));
-/// assert_eq!(state.inverse_hessian().nrows(), 2);
+/// assert_eq!(state.inverse_hessian().dim(), 2);
 /// ```
 #[derive(Clone, Debug)]
 pub struct BfgsState<V> {
@@ -89,7 +90,7 @@ pub struct BfgsState<V> {
     f: f64,
     g: V,
     p: V,
-    h: Mat<f64>,
+    h: InverseHessian,
     iterations: usize,
     nfev: usize,
 }
@@ -105,7 +106,7 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
     ///
     /// let cfg = BfgsConfig::scipy_default(3);
     /// let state = BfgsState::new(&cfg, &mut (), vec![0.0; 3]);
-    /// assert_eq!(state.inverse_hessian().ncols(), 3);
+    /// assert_eq!(state.inverse_hessian().dim(), 3);
     /// ```
     pub fn new(_cfg: &BfgsConfig, _ctx: &mut V::Ctx, x0: V) -> Self {
         let n = x0.as_ref().len();
@@ -114,7 +115,7 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
             p: x0.clone(),
             x: x0,
             f: f64::NAN,
-            h: Mat::identity(n, n),
+            h: InverseHessian::identity(n),
             iterations: 0,
             nfev: 0,
         }
@@ -249,9 +250,9 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
     /// # use minimize::bfgs::{BfgsConfig, BfgsState};
     /// let state = BfgsState::new(&BfgsConfig::scipy_default(2), &mut (), vec![3.0, 4.0]);
     /// let h = state.inverse_hessian();
-    /// assert_eq!((h[(0, 0)], h[(0, 1)], h[(1, 1)]), (1.0, 0.0, 1.0));
+    /// assert_eq!((h.get(0, 0), h.get(0, 1), h.get(1, 1)), (Some(1.0), Some(0.0), Some(1.0)));
     /// ```
-    pub fn inverse_hessian(&self) -> MatRef<'_, f64> {
-        self.h.as_ref()
+    pub fn inverse_hessian(&self) -> &InverseHessian {
+        &self.h
     }
 }

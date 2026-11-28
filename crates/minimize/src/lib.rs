@@ -5,8 +5,7 @@
 //! the scalar is `f64`, provisionally). [`linesearch`] is a port of SciPy's Moré–Thuente strong-Wolfe line search
 //! (MINPACK-2 `dcsrch`/`dcstep`, as translated in `scipy.optimize._dcsrch`) and of the thin driver
 //! `scipy.optimize.scalar_search_wolfe1` around it; it works on plain `f64` scalar functions φ(α) and φ'(α) and is the
-//! search both use. [`bfgs`] is SciPy's `minimize(method="BFGS")` with a dense inverse Hessian (a `colmat` matrix, host
-//! memory); [`minimize`] selects the algorithm by the type of its configuration ([`Optimizer`]), there is no method enum.
+//! search both use. [`bfgs`] is SciPy's `minimize(method="BFGS")` with a dense inverse Hessian ([`bfgs::InverseHessian`], host memory); [`minimize`] selects the algorithm by the type of its configuration ([`Optimizer`]), there is no method enum.
 //! The crate depends on no other crate beyond `thiserror` and `colmat` (pure Rust, `std` feature only).
 //!
 //! # SciPy mapping

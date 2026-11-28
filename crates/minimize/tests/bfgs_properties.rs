@@ -31,20 +31,23 @@
 mod bfgs_common;
 
 use bfgs_common::*;
-use colmat::Mat;
-use minimize::bfgs::{inverse_update, BfgsConfig, BfgsState, Step};
+use minimize::bfgs::{inverse_update, BfgsConfig, BfgsState, InverseHessian, Step};
 
 // ---- deterministic test data (no RNG) ---------------------------------------------------------
 
 /// A symmetric, strictly diagonally dominant (hence positive definite) matrix.
-fn spd(n: usize) -> Mat<f64> {
-    Mat::from_fn(n, n, |i, j| {
-        if i == j {
-            n as f64 + 1.0
-        } else {
-            1.0 / (1.0 + i.abs_diff(j) as f64)
-        }
-    })
+fn spd(n: usize) -> InverseHessian {
+    let data: Vec<f64> = (0..n * n)
+        .map(|ij| {
+            let (i, j) = (ij / n, ij % n);
+            if i == j {
+                n as f64 + 1.0
+            } else {
+                1.0 / (1.0 + i.abs_diff(j) as f64)
+            }
+        })
+        .collect();
+    InverseHessian::from_row_major(n, &data).expect("n*n entries")
 }
 
 /// A pair `(s, y)` with `yᵀs > 0`, deterministic in `t`: `y = D s + 0.3 Σs + small perturbation`.
@@ -61,10 +64,9 @@ fn pair(t: usize, n: usize) -> (Vec<f64>, Vec<f64>) {
     (s, y)
 }
 
-fn rows(h: &Mat<f64>) -> Vec<Vec<f64>> {
-    (0..h.nrows())
-        .map(|i| (0..h.ncols()).map(|j| h[(i, j)]).collect())
-        .collect()
+fn rows(h: &InverseHessian) -> Vec<Vec<f64>> {
+    let (n, flat) = (h.dim(), h.to_row_major());
+    (0..n).map(|i| flat[i * n..(i + 1) * n].to_vec()).collect()
 }
 
 /// The absolute-value scale of one update, entrywise: `|H| + |c||s||sᵀ| + ρ(|u||sᵀ| + |s||uᵀ|)`,
@@ -194,7 +196,7 @@ fn exact_line_search_terminates_in_n_steps() {
     let (n, mu) = (p.n, p.mu.expect("mu"));
     let frob = a.iter().map(|t| t * t).sum::<f64>().sqrt();
     let kappa = frob / mu;
-    let mut h = Mat::<f64>::identity(n, n);
+    let mut h = InverseHessian::identity(n);
     let mut x = vec![0.0; n];
     let mut g: Vec<f64> = b.iter().map(|t| -t).collect(); // A·0 − b
     let g0 = norm_inf(&g);
@@ -389,7 +391,7 @@ fn state_applies_the_update_it_exposes() {
         }
         let s: Vec<f64> = b.x.iter().zip(&a.x).map(|(u, v)| u - v).collect();
         let y: Vec<f64> = b.g.iter().zip(&a.g).map(|(u, v)| u - v).collect();
-        let mut h = Mat::from_fn(n, n, |i, j| a.h[i * n + j]);
+        let mut h = InverseHessian::from_row_major(n, &a.h).expect("n*n entries");
         let scale = update_scale(&rows(&h), &s, &y);
         inverse_update(&mut h, &s, &y).expect("yᵀs > 0");
         let want = rows(&h);
@@ -412,4 +414,35 @@ fn state_applies_the_update_it_exposes() {
         checked += 1;
     }
     assert!(checked >= 3, "only {checked} updates were compared");
+}
+
+/// Stated difference from SciPy (decision on #42): `yᵀs == 0` is **not** turned into `ρ = 1000`. SciPy's `_minimize_bfgs`
+/// applies the update with `ρ = 1000` at exactly `yᵀs == 0` and the formula as it stands for a negative `yᵀs`; here
+/// [`inverse_update`] refuses both with `NonPositiveCurvature` and leaves `H` unchanged. This is a boundary note, not a `tell`
+/// path: a `wolfe1` step has `yᵀs ≥ (1 − c₂)(−gᵀs) > 0` (`every_iteration_descends_and_satisfies_strong_wolfe`), and SciPy
+/// reaches the branch only after a `wolfe2` step (recorded: `w2_unbounded`), which this port does not take.
+#[test]
+fn non_positive_curvature_is_refused_not_turned_into_rho_1000() {
+    use minimize::bfgs::UpdateError;
+    let before = spd(2).to_row_major();
+    // y ⟂ s: yᵀs == 0 exactly
+    let mut h = spd(2);
+    assert_eq!(
+        inverse_update(&mut h, &[1.0, 0.0], &[0.0, 1.0]),
+        Err(UpdateError::NonPositiveCurvature)
+    );
+    assert_eq!(
+        h.to_row_major(),
+        before,
+        "a refused update leaves H unchanged"
+    );
+    // yᵀs < 0
+    assert_eq!(
+        inverse_update(&mut h, &[1.0, 0.0], &[-1.0, 0.5]),
+        Err(UpdateError::NonPositiveCurvature)
+    );
+    assert_eq!(h.to_row_major(), before);
+    // and a valid pair on the same matrix is accepted and moves H
+    assert_eq!(inverse_update(&mut h, &[1.0, 0.0], &[2.0, 0.5]), Ok(()));
+    assert_ne!(h.to_row_major(), before);
 }
