@@ -1,6 +1,6 @@
 //! The BFGS state machine in ask/tell form.
 //!
-//! Semantics of SciPy v1.16.3 (commit b9105ccc2237f57acb1060202cd77f6dd264fb34)
+//! Semantics derived from reading SciPy v1.16.3 (commit b9105ccc2237f57acb1060202cd77f6dd264fb34)
 //! `scipy/optimize/_optimize.py::_minimize_bfgs` and `_line_search_wolfe12` (the `wolfe1` branch),
 //! with the line search of [`crate::linesearch`]; the update is written independently, see
 //! [`inverse_update`](crate::bfgs::inverse_update). Optim.jl and LineSearches.jl are references
@@ -49,7 +49,8 @@ pub enum Termination {
     LineSearchFailed,
     /// `f` or `g` was NaN or infinite at a trial point (#38, option (b)), or `gᵀp` was (a finite `f` and gradient
     /// whose dot product overflows): the iteration stops at the last finite iterate, which is what `x`, `f` and `g`
-    /// hold.
+    /// hold. (A release build also reports it for a [`BfgsState::tell`] whose gradient has the wrong length, a
+    /// programming error that debug builds assert.)
     NonFiniteValue,
 }
 

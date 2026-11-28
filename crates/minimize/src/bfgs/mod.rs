@@ -1,9 +1,9 @@
 //! Unconstrained BFGS in ask/tell form: the port of SciPy's `minimize(method="BFGS")`.
 //!
-//! Ported from SciPy v1.16.3 (commit b9105ccc2237f57acb1060202cd77f6dd264fb34),
-//! `scipy/optimize/_optimize.py` (`_minimize_bfgs`, `_line_search_wolfe12`), with the line search
-//! of [`crate::linesearch`]. The update is written independently from the textbook formula, see
-//! [`inverse_update`]. The dense inverse Hessian approximation is an [`InverseHessian`] (a `colmat` matrix behind a `minimize`-owned type).
+//! Semantics derived from reading SciPy `scipy/optimize/_optimize.py` (`_minimize_bfgs`, `_line_search_wolfe12`) and
+//! `_linesearch.py` (`scalar_search_wolfe1`), v1.16.3 (commit b9105ccc2237f57acb1060202cd77f6dd264fb34); the Rust is not a
+//! translation. The line search is [`crate::linesearch`]; the update is written independently from the textbook
+//! formula, see [`inverse_update`]. SciPy is BSD-3-Clause (`LICENSE-BSD-3-Clause-scipy`). The dense inverse Hessian approximation is an [`InverseHessian`] (a `colmat` matrix behind a `minimize`-owned type).
 //!
 //! # SciPy mapping
 //!

@@ -43,7 +43,8 @@
 //!   ([`lbfgs::ConfigError::NonFinite`]) and a negative `gtol` ([`lbfgs::ConfigError::NegativeGtol`]) are refused too;
 //!   SciPy accepts them silently (a NaN tolerance never triggers its test). `maxcor = 0`, `maxls = 0` and a negative
 //!   `ftol` are errors in SciPy as well.
-//! - A NaN or infinite `f` or gradient entry ends the run with [`lbfgs::Termination::NonFiniteValue`] at the last
+//! - A NaN or infinite `f` or gradient entry, or a non-finite `g·d` (the dot product can overflow with finite `f` and
+//!   gradient), ends the run with [`lbfgs::Termination::NonFiniteValue`] at the last
 //!   finite iterate (the decision taken for the line search on #38). SciPy resets its memory and keeps trying (NaN at
 //!   `x0` costs it 21 evaluations before `ABNORMAL`), so the counts differ on those paths only; they are tested with
 //!   hand-fed values, not replayed.
@@ -58,8 +59,21 @@
 //!   `eps`, `iprint`, `disp`. The scalar is `f64` for now: `LbfgsConfig` is not generic, and becomes so when the scalar
 //!   trait of #38 is public and a second precision has parity data.
 //!
-//! Not in this crate yet: bounds (the Cauchy point and subspace minimization of L-BFGS-B), `line_search_wolfe1`
-//! on vectors, the zoom search (`scalar_search_wolfe2`), Armijo and Hager–Zhang searches.
+//! For BFGS ([`bfgs`]), each with its test in `tests/bfgs_*.rs` and in the [`bfgs`] module docs:
+//!
+//! - Parity with SciPy is claimed **only where `wolfe2` never fires**. SciPy calls its zoom search when `wolfe1` returns
+//!   `None`; this crate stops with [`bfgs::Termination::LineSearchFailed`] and takes no step. On the recorded
+//!   fallback runs `wolfe2` fails as well, except on an unbounded objective, where it returns a (non-Wolfe) step and the
+//!   runs part for good. The per-step update and direction are also checked against exact (mpmath) results, which does
+//!   not depend on the fallback.
+//! - No `ρ = 1000` at `yᵀs = 0`: [`bfgs::inverse_update`] refuses `yᵀs <= 0` ([`bfgs::UpdateError::NonPositiveCurvature`]).
+//! - `maxiter = 0`, a negative tolerance and a NaN or infinite tolerance or Wolfe parameter are refused
+//!   ([`bfgs::ConfigError`]); SciPy accepts them.
+//! - A non-finite `f`, a non-finite gradient, or a non-finite `gᵀp` ends the run with [`bfgs::Termination::NonFiniteValue`]
+//!   at the last finite iterate; SciPy keeps iterating.
+//! - The dense state is host memory ([`bfgs::InverseHessian`], `V: AsRef<[f64]> + AsMut<[f64]>` on [`bfgs::BfgsState`] only).
+//!
+//! Not in this crate yet: bounds (the Cauchy point and subspace minimization of L-BFGS-B), the zoom search (`scalar_search_wolfe2`), Armijo and Hager–Zhang searches.
 //!
 //! # Example
 //!
@@ -75,6 +89,22 @@
 //! };
 //! let rep = minimize::minimize(rosen, vec![-1.2, 1.0], &LbfgsConfig::scipy_default(), &mut ());
 //! assert!(matches!(rep.termination, Termination::GradTol | Termination::FTol));
+//! assert!((rep.x[0] - 1.0).abs() < 1e-3 && (rep.x[1] - 1.0).abs() < 1e-3);
+//! ```
+//!
+//! BFGS with a dense inverse Hessian, the same Rosenbrock function:
+//!
+//! ```
+//! use minimize::bfgs::{BfgsConfig, Termination};
+//!
+//! let rosen = |_: &mut (), x: &Vec<f64>, g: &mut Vec<f64>| {
+//!     let (a, b) = (x[0], x[1]);
+//!     g[0] = -2.0 * (1.0 - a) - 400.0 * a * (b - a * a);
+//!     g[1] = 200.0 * (b - a * a);
+//!     (1.0 - a).powi(2) + 100.0 * (b - a * a).powi(2)
+//! };
+//! let rep = minimize::minimize(rosen, vec![-1.2, 1.0], &BfgsConfig::scipy_default(2), &mut ());
+//! assert_eq!(rep.termination, Termination::GradTol);
 //! assert!((rep.x[0] - 1.0).abs() < 1e-3 && (rep.x[1] - 1.0).abs() < 1e-3);
 //! ```
 //!
