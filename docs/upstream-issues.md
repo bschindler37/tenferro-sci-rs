@@ -672,6 +672,51 @@ cases:
 - **Here:** `f64` keeps xsf's value (faithful port). `Df64` returns the finite value
   (`eval_chebyt_int(2, 9.4e153)` = `1.7672e308`).
 
+## scipy/xsf: `shichi` overflows between 710.47 and 717, `exprel` between 709.78 and 717, and `spence(+inf)` is NaN
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/shichi.h`, `log_exp.h`,
+  `cephes/spence.h` (and SciPy 1.16.3).
+- **Evidence:** (1) `shichi(x)` for `x > 88` evaluates `cosh(x) / x * a + sinh(x) / (x * x) * b`;
+  `cosh(x)` overflows at 710.4758, so `Shi(x)` and `Chi(x)` are `+inf` for `710.48 < x <= 1000`
+  although they are finite up to about 717 (mpmath: `Shi(712) = 1.1608400420526057e306`).
+  (2) `exprel(x)` is `expm1(x) / x`, and `expm1(x)` overflows at 709.78, but `exprel` is finite up
+  to 716.6 (mpmath: `exprel(710) = 3.1464715016362125e305`); xsf returns `inf` for every `x > 717`
+  and `expm1(x) / x = inf` between. (3) `spence(+inf)`: `x > 2` maps to `x = 1/inf = 0`, then
+  `log(0) * log(1 - 0) = -inf * 0` is NaN; the limit is `-inf`.
+- **Impact:** wrong `inf` or NaN instead of a finite value or `-inf`, on rows that no xsref table
+  holds (the xsref `exprel`, `shichi` and `spence` tables have none of them).
+- **Upstream:** not reported.
+- **Here:** `f64` keeps xsf's values (the port is close, and the tests state the ranges:
+  `expint_f64_limit` in `tests/reference.rs`, `f64_known_limit` in `tests/elementary.rs`);
+  `Df64` returns the finite values for (1) and (2) and, like xsf, NaN for (3), so that the
+  strategies agree on non-finite values.
+
+## scipy/xsf: the real `lambertw` is 1.4e-15 off an xsref row with tolerance 0, and `sici` has a dead branch
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `lambertw.h` (real
+  `lambertw`) and `cephes/sici.h`; xsref `c5fde949accb98bcad515b19af1cd64bed8cb19d`,
+  `lambertw/*_cd_p_d-cd`.
+- **Evidence:** the lambertw table row `z = -0.08333333333333337`, `k = 0` (value
+  `-0.09129978313823928`) records a tolerance of 0 for gcc and clang. xsf's real path, Fukushima's
+  minimax approximation (`P1/Q1`), gives `-0.09129978313823915` (computed the same way in Python
+  from the header's coefficients as in the port), 1.37e-15 relative. The table seems to predate
+  the real path (complex Halley iteration). Separately, `cephes::sici` for `x > 1e9` (finite)
+  computes `si = pi/2 - cos(x)/x` and `ci = sin(x)/x` and then continues into the `x > 4` branch,
+  which overwrites both: dead code with no effect on the result.
+- **Impact:** xsf's own xsref test would fail at that row with `adjust_tolerance(0) = 8.9e-16`.
+- **Upstream:** not reported.
+- **Here:** `tests/xsref.rs` allows 2e-15 for that one row on every platform (`XSF_KNOWN_ROWS`);
+  `xsf/sici.rs` drops the dead computation.
+
+## SciPy 1.16.3: values the pinned xsf fixed in the exponential integral family
+
+- `expi(x)` for `709.78 <= x <= 716.35` returns `inf` (xsf: finite), `expn(n, x)` for
+  `x > 709.78` returns 0 where the result is subnormal (xsf: subnormal), and
+  `lambertw(x, -1)` for `-1e-300 < x < 0` returns NaN where xsf returns the value (`-751.06` at
+  `-5e-324`). The parity rows of `tests/reference.rs` skip those points (`scipy_comparable`);
+  they are still compared with mpmath. xsref's `expn` table has one row with `n = 1.8` (SciPy's
+  `d_d` loop truncates it to 1); `scripts/import_xsref.py` drops it.
+
 ## scipy/xsf and SciPy 1.16.3: values the pinned xsf fixed
 
 SciPy 1.16.3 bundles an older copy of this code. At the pinned xsf commit these differ, and the

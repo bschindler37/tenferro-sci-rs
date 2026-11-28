@@ -1,4 +1,4 @@
-//! The elementary helpers of #19 (`cosm1`, `log1pmx`, `xlogy`, `xlog1py`,
+//! The elementary helpers of #19 and `exprel` of #10 (`cosm1`, `log1pmx`, `xlogy`, `xlog1py`,
 //! `logit`, `expit`, `log_expit`, `sinpi`, `cospi`, `sindg`, `cosdg`, `tandg`,
 //! `cotdg`, `radian`, `exp2`, `exp10`, `cbrt`, `expm1`, `log1p`).
 //!

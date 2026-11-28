@@ -1851,7 +1851,11 @@ fn expn_subnormal_results<T: Num>() {
         let out = specials::expn(n, T::from_f64(x)).to_f64();
         // The exact values for n = 0, 52, 69 are just above, just above and just below half
         // the smallest subnormal.
-        let tol = if desired < 1e-320 { 0.0 } else { f64::from_bits(1) };
+        let tol = if desired < 1e-320 {
+            0.0
+        } else {
+            f64::from_bits(1)
+        };
         assert!(
             (out - desired).abs() <= tol,
             "[{}] expn({n}, {x}) = {out:e}, desired {desired:e}, tol {tol:e}",

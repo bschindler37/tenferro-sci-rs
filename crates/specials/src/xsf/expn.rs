@@ -157,9 +157,8 @@ fn expn_large_n(n: i64, x: f64) -> f64 {
 pub(crate) fn expn(n: i64, x: f64) -> f64 {
     const BIG: f64 = 1.44115188075855872E+17;
 
-    if x.is_nan() {
-        return f64::NAN;
-    } else if n < 0 || x < 0.0 {
+    // NaN for NaN, then the domain error of xsf (n < 0 or x < 0; no global flag here).
+    if x.is_nan() || n < 0 || x < 0.0 {
         return f64::NAN;
     }
 

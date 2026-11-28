@@ -283,8 +283,8 @@ fn dd_tolerance(name: &str, args: &[f64]) -> f64 {
         // functions; Ei, Ci and Chi also allow an absolute error next to their zeros
         // (`refdata::expint_floor`).
         "sici_ci" if args[0].abs() > 2.0_f64.powi(50) => 1e-15,
-        "exp1" | "expi" | "scaled_exp1" | "exprel" | "expn" | "expn_p" | "spence" | "sici_si"
-        | "sici_ci" | "shichi_shi" | "shichi_chi" | "lambertw" => 1e-29,
+        "exp1" | "expi" | "scaled_exp1" | "expn" | "expn_p" | "sici_ci" => 1e-29,
+        "exprel" | "spence" | "sici_si" | "shichi_shi" | "shichi_chi" | "lambertw" => 1e-30,
         // pmv. An integer degree is evaluated by the double-double recurrence
         // (worst measured 1.2e-29); a non-integer degree by the f64 kernel, whose
         // series stops at 1e-14 (worst measured 9.6e-14).

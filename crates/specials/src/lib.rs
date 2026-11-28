@@ -53,6 +53,16 @@
 //! | `agm(a, b)` | [`agm`] | 1e-30 |
 //! | `cosm1(x)` | [`cosm1`] | 1e-30 for `abs(x) <= 2^50`; beyond, `f64` accuracy (absolute 1e-16) |
 //! | `log1pmx(x)` (xsf `log1pmx`) | [`log1pmx`] | 1e-30 |
+//! | `exp1(x)` | [`exp1`] | 1e-29 (`x` below about 670: the result has a normal low word) |
+//! | `expi(x)` | [`expi`] | 1e-29, plus an absolute 2e-31 next to its zero at 0.3725 |
+//! | `_scaled_exp1(x)` (xsf `scaled_exp1`) | [`scaled_exp1`] | 1e-29 |
+//! | `expn(n, x)` | [`expn`] | 1e-29 (integer `n`) |
+//! | `sici(x)` (`Si`) | [`sici`] | 1e-30 |
+//! | `sici(x)` (`Ci`) | [`sici`] | 1e-29 plus an absolute 2e-31 next to its zeros; beyond `abs(x) = 2^50` `f64` accuracy (1e-15) |
+//! | `shichi(x)` (`Shi`, `Chi`) | [`shichi`] | 1e-30 (`Chi` plus an absolute 2e-31 next to its zero at 0.5238) |
+//! | `spence(x)` | [`spence`] | 1e-30 |
+//! | `exprel(x)` | [`exprel`] | 1e-30 |
+//! | `lambertw(x, k)`, `k` = 0 or -1, real values (the real branches only) | [`lambertw`] | 1e-30 (up to `x + 1/e = 1e-33` from the branch point) |
 //! | `xlogy(x, y)` | [`xlogy`] | 1e-30 |
 //! | `xlog1py(x, y)` | [`xlog1py`] | 1e-30 |
 //! | `logit(x)` | [`logit`] | 1e-30 |
@@ -94,6 +104,14 @@
 //! provided: the derivatives of the Legendre functions with respect to the argument (xsf's `dual`
 //! numbers; `lqn` and `lqmn` return the first derivative), the complex-argument overloads, and
 //! `sph_harm` (complex result).
+//!
+//! The exponential integral family takes real arguments only: `sici` and `shichi` return the real
+//! part of `Ci` and `Chi` for `x < 0` as xsf's Cephes kernels (`Df64` too), `lambertw` covers the
+//! branches `k = 0` and `k = -1` where they are real (the complex branches are
+//! tenferro-sci-rs#17), and `exp1` and `spence` are NaN where SciPy's real loops are. Every `Df64`
+//! function in the family has its own algorithm (series, continued fractions and Newton or Halley
+//! iterations); none falls back to the `f64` kernel except that `lambertw` uses it as the starting
+//! value.
 //!
 //! `exp2`, `exp10`, `cbrt`, `expm1` and `log1p` are `std`'s functions for
 //! `f64` (they pass xsref's tables); the crate provides them for the `Df64`
@@ -963,9 +981,9 @@ pub fn log1pmx<T: Real>(x: T) -> T {
 
 /// (eˣ − 1)/x (`scipy.special.exprel`), accurate for small `x`; 1 at `x = 0`.
 ///
-/// `+∞` for `x` above the overflow threshold of the result (`f64`: xsf returns
-/// `+∞` above 717, where `eˣ/x` is finite up to 716.6; `Df64` returns the finite
-/// value), `0` at `-∞`, NaN for NaN.
+/// `+∞` above 716.6 where the result overflows (`f64`: xsf returns `+∞` already above
+/// 709.78, where its `expm1(x)` overflows; `Df64` returns the finite value), `0` at `-∞`,
+/// NaN for NaN.
 ///
 /// # Examples
 ///
@@ -981,7 +999,7 @@ pub fn log1pmx<T: Real>(x: T) -> T {
 pub fn exprel<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::log_exp::exprel(x.approx_f64())),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::elementary::exprel(x),
     }
 }
 
@@ -1004,7 +1022,7 @@ pub fn exprel<T: Real>(x: T) -> T {
 pub fn exp1<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::expint::exp1(x.approx_f64())),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::expint::exp1(x),
     }
 }
 
@@ -1027,7 +1045,7 @@ pub fn exp1<T: Real>(x: T) -> T {
 pub fn expi<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::expint::expi(x.approx_f64())),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::expint::expi(x),
     }
 }
 
@@ -1049,7 +1067,7 @@ pub fn expi<T: Real>(x: T) -> T {
 pub fn scaled_exp1<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::expint::scaled_exp1(x.approx_f64())),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::expint::scaled_exp1(x),
     }
 }
 
@@ -1057,8 +1075,8 @@ pub fn scaled_exp1<T: Real>(x: T) -> T {
 /// order `n >= 0` (`scipy.special.expn`, DLMF 8.19.2).
 ///
 /// `+∞` at `x = 0` for `n < 2` and `1/(n - 1)` for `n >= 2`, `0` at `+∞` and
-/// where the result underflows, NaN for `n < 0`, `x < 0` and NaN. For `f64`, `n`
-/// is converted to the `int` of xsf's kernel (`n` beyond `i32::MAX` is clamped).
+/// where the result underflows, NaN for `n < 0`, `x < 0` and NaN. `n` is an `i64`
+/// (xsf's kernel takes an `int`).
 ///
 /// # Examples
 ///
@@ -1073,7 +1091,7 @@ pub fn scaled_exp1<T: Real>(x: T) -> T {
 pub fn expn<T: Real>(n: i64, x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::expn::expn(n, x.approx_f64())),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::expint::expn(n, x),
     }
 }
 
@@ -1101,7 +1119,7 @@ pub fn sici<T: Real>(x: T) -> (T, T) {
             let (si, ci) = xsf::sici::sici(x.approx_f64());
             (k64(si), k64(ci))
         }
-        Strategy::Adaptive => (k64(f64::NAN), k64(f64::NAN)),
+        Strategy::Adaptive => generic::expint::sici(x),
     }
 }
 
@@ -1111,8 +1129,8 @@ pub fn sici<T: Real>(x: T) -> (T, T) {
 ///
 /// `Shi` is odd and `Shi(±∞) = ±∞`; `Chi(0) = -∞` and `Chi(±∞) = +∞`; for `x < 0`
 /// the `f64` kernel (xsf's Cephes `shichi`) returns the real part `Chi(|x|)`. `Shi`
-/// and `Chi` overflow to `±∞` for `|x|` above about 711.7 (`f64` returns `±∞` from
-/// 710.5, where xsf's `cosh` overflows). NaN for NaN.
+/// and `Chi` overflow to `±∞` for `|x|` above about 717 (`f64` returns `±∞` already from
+/// 710.5, where xsf's `cosh` overflows; `Df64` returns the finite values). NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1130,7 +1148,7 @@ pub fn shichi<T: Real>(x: T) -> (T, T) {
             let (shi, chi) = xsf::shichi::shichi(x.approx_f64());
             (k64(shi), k64(chi))
         }
-        Strategy::Adaptive => (k64(f64::NAN), k64(f64::NAN)),
+        Strategy::Adaptive => generic::expint::shichi(x),
     }
 }
 
@@ -1154,7 +1172,7 @@ pub fn shichi<T: Real>(x: T) -> (T, T) {
 pub fn spence<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::spence::spence(x.approx_f64())),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::spence::spence(x),
     }
 }
 
@@ -1184,7 +1202,7 @@ pub fn spence<T: Real>(x: T) -> T {
 pub fn lambertw<T: Real>(x: T, k: i64) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::lambertw::lambertw(x.approx_f64(), k)),
-        Strategy::Adaptive => k64(f64::NAN),
+        Strategy::Adaptive => generic::lambertw::lambertw(x, k),
     }
 }
 
