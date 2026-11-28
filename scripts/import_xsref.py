@@ -458,7 +458,15 @@ def ref_expn(n, x):
     n = int(n)
     if x == 0:
         return mp.inf if n < 2 else mp.mpf(1) / (n - 1)
-    return mp.exp(-mp.mpf(x)) / x if n == 0 else mp.expint(n, x)
+    x = mp.mpf(x)
+    if n == 0:
+        return mp.exp(-x) / x
+    if n == 1:
+        return mp.e1(x)
+    # mpmath's expint(n, x) is unreliable for large n x (docs/upstream-issues.md); the integral
+    # E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du agrees with it on every committed row.
+    s = x + n
+    return mp.exp(-x) * mp.quad(lambda u: mp.exp(-x * u) / (1 + u) ** n, [0, 1 / s, 4 / s, 16 / s, 64 / s, 256 / s, mp.inf])
 
 
 def ref_si(x):

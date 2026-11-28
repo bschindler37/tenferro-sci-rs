@@ -1082,7 +1082,14 @@ def mp_expn(n, x):
     n = int(n)
     if n == 0:
         return mp.exp(-x) / x
-    return mp.expint(n, x)
+    if n == 1:
+        return mp.e1(x)
+    # E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du, by quadrature with breakpoints at the scale
+    # 1/(x + n) of the integrand. mpmath's `expint(n, x)` is not reliable for large n x: at 300 and
+    # 400 bits `expint(200, 400)` returns two different negative values (the value is 3.19e-177),
+    # and `expint(60, 216.94)` is off by 6e-29 (docs/upstream-issues.md).
+    s = x + n
+    return mp.exp(-x) * mp.quad(lambda u: mp.exp(-x * u) / (1 + u) ** n, [0, 1 / s, 4 / s, 16 / s, 64 / s, 256 / s, mp.inf])
 
 
 def mp_spence(x):
@@ -1121,6 +1128,11 @@ EXPN_NX = [(0.0, 0.5), (0.0, 1.0), (0.0, 300.0), (1.0, 0.5), (1.0, 1.5), (2.0, 1
            (5.0, 1e-10), (5.0, 2.5), (10.0, 0.3), (10.0, 7.0), (10.0, 100.0), (50.0, 0.9), (50.0, 5.0), (51.0, 10.0), (51.0, 600.0), (100.0, 1.2), (100.0, 80.0),
            (1000.0, 0.75), (1000.0, 2.0), (1000.0, 700.0), (2.0, 740.0), (30.0, 730.0), (3.0, THIRD), (7.0, PI)]
 EXPN_NX += [(float(n), x) for n in (1, 2, 5, 40, 300) for x in around(1.0)]
+# lambda = x/n = 1/2, where A_2(lambda) = 1 - 2 lambda vanishes and xsf's large-n expansion (n > 50)
+# stops on its first term (docs/upstream-issues.md): the point and its two neighbours in f64.
+EXPN_NX += [(float(n), x) for n in (51, 60, 100, 200, 500) for x in (math.nextafter(n / 2, 0.0), n / 2, math.nextafter(n / 2, math.inf))]
+# Large n x, where mpmath's expint is unreliable.
+EXPN_NX += [(60.0, 216.9435), (100.0, 400.0), (200.0, 400.0), (200.0, 217.0), (500.0, 300.0), (1000.0, 500.0)]
 EXPN_NX += [(float(RNGX.randint(0, 120)), rndx(1e-4, 1.0, log=True)) for _ in range(NX // 2)]
 EXPN_NX += [(float(RNGX.randint(0, 120)), rndx(1.0, 300.0, log=True)) for _ in range(NX)]
 SICI_X = [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 3.0, 3.99, 4.01, 8.0, 10.0, 50.0, 79.0, 81.0, 100.0, 1e3, 1e5, 1e10, 1e14, 1e15, THIRD, PI, TENE]
