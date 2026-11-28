@@ -16,7 +16,7 @@
 //! - A NaN `old_phi0` gives the initial step 1, as Python's `min(1.0, nan)` does.
 
 use super::config::{ConfigError, MoreThuenteConfig};
-use super::more_thuente::{MoreThuente, Point, Reason, StartError, Step};
+use super::more_thuente::{MoreThuente, Point, Reason, StartError, Step, Termination};
 
 /// Options of [`scalar_search_wolfe1`]; the [`Default`] is SciPy's.
 ///
@@ -52,7 +52,7 @@ impl Default for Wolfe1Options {
             amax: 50.0,
             amin: 1e-8,
             xtol: 1e-14,
-            maxiter: 100,
+            maxiter: WOLFE1_MAXITER,
         }
     }
 }
@@ -138,7 +138,7 @@ pub struct Wolfe1Report {
 
 /// SciPy's initial step: `min(1, 1.01 * 2 (φ0 - φ0_old) / φ'(0))`, or 1 if that is negative, if
 /// `old_phi0` is unknown or `φ'(0) = 0`.
-fn initial_step(phi0: f64, old_phi0: Option<f64>, dphi0: f64) -> f64 {
+pub(crate) fn initial_step(phi0: f64, old_phi0: Option<f64>, dphi0: f64) -> f64 {
     match old_phi0 {
         Some(old) if dphi0 != 0.0 => {
             let a = 1.01 * 2.0 * (phi0 - old) / dphi0;
@@ -150,6 +150,60 @@ fn initial_step(phi0: f64, old_phi0: Option<f64>, dphi0: f64) -> f64 {
             }
         }
         _ => 1.0,
+    }
+}
+
+/// SciPy's `wolfe1` limit of trials (`maxiter = 100` of `scalar_search_wolfe1`).
+pub(crate) const WOLFE1_MAXITER: usize = 100;
+
+/// What [`Wolfe1Trials::tell`] says next.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Wolfe1Next {
+    /// Evaluate φ and φ' at `alpha`.
+    Evaluate { alpha: f64 },
+    /// The search ended.
+    Done(Termination),
+    /// The trial limit is reached: this trial was evaluated but not told, `wolfe1` returns `None`.
+    MaxIter,
+}
+
+/// The trial counting of `scalar_search_wolfe1`, shared by [`scalar_search_wolfe1`] and the
+/// ask/tell users of [`MoreThuente`] (BFGS), so that the 100-trial rule exists once. START counts as
+/// an iteration of SciPy's `for i in range(maxiter)`, so the `maxiter`-th evaluated trial is never
+/// told to the search.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wolfe1Trials {
+    trials: usize,
+    maxiter: usize,
+}
+
+impl Wolfe1Trials {
+    /// A fresh count for a search that was just started.
+    pub(crate) fn new(maxiter: usize) -> Self {
+        Self { trials: 0, maxiter }
+    }
+
+    /// Number of trials evaluated so far.
+    pub(crate) fn trials(&self) -> usize {
+        self.trials
+    }
+
+    /// Counts the trial `(phi, dphi)` just evaluated and tells it to `ls` unless the limit is reached.
+    pub(crate) fn tell(
+        &mut self,
+        ls: &mut MoreThuente,
+        cfg: &MoreThuenteConfig,
+        phi: f64,
+        dphi: f64,
+    ) -> Wolfe1Next {
+        self.trials += 1;
+        if self.trials >= self.maxiter {
+            return Wolfe1Next::MaxIter;
+        }
+        match ls.tell(cfg, phi, dphi) {
+            Step::Evaluate { alpha } => Wolfe1Next::Evaluate { alpha },
+            Step::Done(t) => Wolfe1Next::Done(t),
+        }
     }
 }
 
@@ -236,7 +290,7 @@ pub fn scalar_search_wolfe1(
     }
 
     let alpha1 = initial_step(phi0, old_phi0, dphi0);
-    let (mut ls, mut step) = match MoreThuente::start(&cfg, phi0, dphi0, alpha1) {
+    let (mut ls, step) = match MoreThuente::start(&cfg, phi0, dphi0, alpha1) {
         Ok(started) => started,
         Err(e) => {
             return Ok(report(
@@ -250,28 +304,30 @@ pub fn scalar_search_wolfe1(
         }
     };
 
-    let mut trials = 0;
+    let mut counter = Wolfe1Trials::new(opts.maxiter);
     let mut last_phi = phi0;
+    let mut next = match step {
+        Step::Evaluate { alpha } => Wolfe1Next::Evaluate { alpha },
+        Step::Done(t) => Wolfe1Next::Done(t),
+    };
     loop {
-        match step {
-            Step::Evaluate { alpha } => {
+        match next {
+            Wolfe1Next::Evaluate { alpha } => {
                 let (f, g) = (phi(alpha), dphi(alpha));
-                trials += 1;
                 last_phi = f;
-                // Iteration 0 was START: the `maxiter`-th trial is evaluated but never told.
-                if trials >= opts.maxiter {
-                    return Ok(report(
-                        None,
-                        last_phi,
-                        ls.best(),
-                        Wolfe1Outcome::MaxIter,
-                        phi_evals + trials,
-                        dphi_evals + trials,
-                    ));
-                }
-                step = ls.tell(&cfg, f, g);
+                next = counter.tell(&mut ls, &cfg, f, g);
             }
-            Step::Done(t) => {
+            Wolfe1Next::MaxIter => {
+                return Ok(report(
+                    None,
+                    last_phi,
+                    ls.best(),
+                    Wolfe1Outcome::MaxIter,
+                    phi_evals + counter.trials(),
+                    dphi_evals + counter.trials(),
+                ));
+            }
+            Wolfe1Next::Done(t) => {
                 let (alpha, outcome) = if t.reason.is_converged() {
                     (Some(t.alpha), Wolfe1Outcome::Converged)
                 } else {
@@ -282,8 +338,8 @@ pub fn scalar_search_wolfe1(
                     last_phi,
                     t.best,
                     outcome,
-                    phi_evals + trials,
-                    dphi_evals + trials,
+                    phi_evals + counter.trials(),
+                    dphi_evals + counter.trials(),
                 ));
             }
         }
