@@ -84,6 +84,13 @@
 //! | `sph_legendre_p(n, m, θ)` | [`sph_legendre_p`] | 1e-29 (relative accuracy of `sin θ`, an absolute 1e-32, next to multiples of `π` for `m != 0`) |
 //! | `lqn(n, x)` | [`lqn`] | 2e-29 for `Q_n`; the derivative loses a factor `1/abs(1 - x^2)`; at `x = ±1` the values are `±∞` (xsf: `1e300`) and the derivatives NaN |
 //! | `lqmn(m, n, x)` | [`lqmn`] | 2e-29, with a factor `1/abs(1 - x^2)^m` (`m + 1` for the derivative); at `x = ±1` the values are `±∞` (xsf: `1e300`) and the derivatives NaN |
+//! | `j0(x)`, `j1(x)` (`cyl_bessel_j0`, `cyl_bessel_j1`) | [`j0`], [`j1`] | 2e-29 for `abs(x)` up to 1e308; absolute, about 1e-30 `1/sqrt(1 + abs(x))`, next to the zeros |
+//! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
+//! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
+//! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
+//! | `kn(n, x)` | [`kn`] | 3e-30 (linear cost in `abs(n)`); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise (`docs/upstream-issues.md`) |
+//! | `yn(n, x)` | [`yn`] | 2e-29 (linear cost in `abs(n)`) |
+//! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
 //!
 //! The polynomials and Legendre functions of integer degree evaluate a forward recurrence in the
@@ -2375,6 +2382,267 @@ pub fn lqmn<T: Real>(m: usize, n: usize, x: T) -> (Vec<T>, Vec<T>) {
             (qm, qd)
         }
     }
+}
+
+// Bessel functions of integer order (#12).
+
+/// The Bessel function of the first kind `J_0(x)` (DLMF 10.2.2); even in `x`.
+///
+/// `J_0(±∞)` and NaN give NaN, as in SciPy. `f64` is xsf's (Cephes) kernel. `Df64`
+/// uses the power series for `abs(x) <= 2`, Miller's backward recurrence up to 40 and Hankel's
+/// expansion with an exactly reduced phase beyond, so it is accurate for every finite `x`;
+/// near a zero of `J_0` the accuracy is absolute, about `1e-31` times `1/sqrt(1 + abs(x))`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::j0;
+///
+/// assert_eq!(j0(0.0_f64), 1.0);
+/// assert!((j0(1.0_f64) - 0.7651976865579665).abs() < 1e-15);
+/// // The first zero.
+/// assert!(j0(2.404825557695773_f64).abs() < 1e-15);
+/// ```
+pub fn j0<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::j0::j0(a[0]), |a| generic::bessel::j0(a[0]))
+}
+
+/// The Bessel function of the first kind `J_1(x)` (DLMF 10.2.2); odd in `x`.
+///
+/// `J_1(±∞)` and NaN give NaN, `J_1(-0) = -0`. Algorithms and accuracy as [`j0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::j1;
+///
+/// assert_eq!(j1(0.0_f64), 0.0);
+/// assert!((j1(1.0_f64) - 0.44005058574493355).abs() < 1e-15);
+/// assert!((j1(-1.0_f64) + 0.44005058574493355).abs() < 1e-15);
+/// ```
+pub fn j1<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::j1::j1(a[0]), |a| generic::bessel::j1(a[0]))
+}
+
+/// The Bessel function of the second kind `Y_0(x)` (DLMF 10.2.3).
+///
+/// `-∞` at `x = 0`, NaN for `x < 0`, `Y_0(+∞)` is NaN as in SciPy. Algorithms and accuracy
+/// as [`j0`] (`Df64`: the power series with `ln(x/2)` for `x <= 2`, Neumann's series on Miller's
+/// values up to 40).
+///
+/// # Examples
+///
+/// ```
+/// use specials::y0;
+///
+/// assert!((y0(1.0_f64) - 0.08825696421567697).abs() < 1e-15);
+/// assert_eq!(y0(0.0_f64), f64::NEG_INFINITY);
+/// assert!(y0(-1.0_f64).is_nan());
+/// ```
+pub fn y0<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::j0::y0(a[0]), |a| generic::bessel::y0(a[0]))
+}
+
+/// The Bessel function of the second kind `Y_1(x)` (DLMF 10.2.3).
+///
+/// `-∞` at `x = 0`, NaN for `x < 0` and at `+∞`. Algorithms and accuracy as [`y0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::y1;
+///
+/// assert!((y1(1.0_f64) + 0.7812128213002888).abs() < 1e-15);
+/// assert_eq!(y1(0.0_f64), f64::NEG_INFINITY);
+/// ```
+pub fn y1<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::j1::y1(a[0]), |a| generic::bessel::y1(a[0]))
+}
+
+/// The modified Bessel function of the first kind `I_0(x)` (DLMF 10.25.2); even in `x`.
+///
+/// Overflows to `+∞` above `abs(x) = 713.98`. `I_0(±∞)` is NaN as in SciPy (xsf's two-halves
+/// evaluation gives `∞/∞`; the limit is `+∞`, `docs/upstream-issues.md`). `Df64` sums the power
+/// series (positive terms) for `abs(x) <= 40` and Hankel's expansion beyond.
+///
+/// # Examples
+///
+/// ```
+/// use specials::i0;
+///
+/// assert_eq!(i0(0.0_f64), 1.0);
+/// assert!((i0(1.0_f64) - 1.2660658777520082).abs() < 1e-15);
+/// assert_eq!(i0(1000.0_f64), f64::INFINITY);
+/// ```
+pub fn i0<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::i0::i0(a[0]), |a| generic::bessel::i0(a[0]))
+}
+
+/// The exponentially scaled `exp(-abs(x)) I_0(x)` (`scipy.special.i0e`); even in `x`, and
+/// `0` at `±∞`. Never overflows. Algorithms as [`i0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::i0e;
+///
+/// assert!((i0e(1.0_f64) - 0.46575960759364043).abs() < 1e-15);
+/// // exp(-x) I_0(x) -> 1 / sqrt(2 pi x)
+/// assert!((i0e(1e6_f64) * (2.0 * core::f64::consts::PI * 1e6).sqrt() - 1.0).abs() < 1e-6);
+/// ```
+pub fn i0e<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::i0::i0e(a[0]), |a| generic::bessel::i0e(a[0]))
+}
+
+/// The modified Bessel function of the first kind `I_1(x)` (DLMF 10.25.2); odd in `x`.
+///
+/// `I_1(±0) = +0` (as SciPy); overflows to `±∞` above `abs(x) = 713.98`; `I_1(±∞)` is NaN as
+/// in SciPy (see [`i0`]). Algorithms as [`i0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::i1;
+///
+/// assert!((i1(1.0_f64) - 0.5651591039924851).abs() < 1e-15);
+/// assert_eq!(i1(-1000.0_f64), f64::NEG_INFINITY);
+/// ```
+pub fn i1<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::i1::i1(a[0]), |a| generic::bessel::i1(a[0]))
+}
+
+/// The exponentially scaled `exp(-abs(x)) I_1(x)` (`scipy.special.i1e`); odd in `x`, and
+/// `±0` at `±∞`. Never overflows. Algorithms as [`i0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::i1e;
+///
+/// assert!((i1e(1.0_f64) - 0.2079104153497085).abs() < 1e-15);
+/// assert!((i1e(-1.0_f64) + 0.2079104153497085).abs() < 1e-15);
+/// ```
+pub fn i1e<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::i1::i1e(a[0]), |a| generic::bessel::i1e(a[0]))
+}
+
+/// The modified Bessel function of the second kind `K_0(x)` (DLMF 10.25.3).
+///
+/// `+∞` at `x = 0`, NaN for `x < 0`, `0` at `+∞`. `f64` is xsf's (Cephes) kernel. `Df64` uses
+/// the power series for `x <= 1`, the trapezoidal rule on the integral `∫ exp(-x cosh t) dt`
+/// (DLMF 10.32.9, positive terms) up to 40 and Hankel's expansion beyond. Results below
+/// about `1e-292` (`x` above 672) have a subnormal low word, so their relative accuracy falls
+/// towards that of `f64`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::k0;
+///
+/// assert!((k0(1.0_f64) - 0.42102443824070823).abs() < 1e-15);
+/// assert_eq!(k0(0.0_f64), f64::INFINITY);
+/// assert!(k0(-1.0_f64).is_nan());
+/// ```
+pub fn k0<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::k0::k0(a[0]), |a| generic::bessel::k0(a[0]))
+}
+
+/// The exponentially scaled `exp(x) K_0(x)` (`scipy.special.k0e`). Algorithms as [`k0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::k0e;
+///
+/// assert!((k0e(1.0_f64) - 1.1444630798068947).abs() < 1e-15);
+/// // exp(x) K_0(x) -> sqrt(pi / (2 x))
+/// assert!((k0e(1e6_f64) - (core::f64::consts::FRAC_PI_2 / 1e6).sqrt()).abs() < 1e-6 * 1e-3);
+/// ```
+pub fn k0e<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::k0::k0e(a[0]), |a| generic::bessel::k0e(a[0]))
+}
+
+/// The modified Bessel function of the second kind `K_1(x)` (DLMF 10.25.3).
+///
+/// `+∞` at `x = 0`, NaN for `x < 0`, `0` at `+∞`. Algorithms and accuracy as [`k0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::k1;
+///
+/// assert!((k1(1.0_f64) - 0.6019072301972346).abs() < 1e-15);
+/// assert_eq!(k1(0.0_f64), f64::INFINITY);
+/// ```
+pub fn k1<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::k1::k1(a[0]), |a| generic::bessel::k1(a[0]))
+}
+
+/// The exponentially scaled `exp(x) K_1(x)` (`scipy.special.k1e`). Algorithms as [`k0`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::k1e;
+///
+/// assert!((k1e(1.0_f64) - 1.636153486263258).abs() < 1e-15);
+/// ```
+pub fn k1e<T: Real>(x: T) -> T {
+    dispatch_int([x], |a| xsf::k1::k1e(a[0]), |a| generic::bessel::k1e(a[0]))
+}
+
+/// The modified Bessel function of the second kind `K_n(x)` of integer order `n` (DLMF
+/// 10.25.3); `K_(-n) = K_n`.
+///
+/// `+∞` at `x = 0` and where `K_n(x)` overflows, NaN for `x < 0`. `f64` is xsf's `kn` for
+/// `abs(n) <= 31` (power series for `x <= 9.55`, Hankel's expansion beyond, `0` above
+/// `x = 709.78` where the value is still a subnormal up to 745). xsf returns `+∞` for every
+/// `abs(n) > 31` whatever `x`, which `scipy.special.kn` does not (it calls the real-order
+/// `cyl_bessel_k`); for those orders this crate runs the upward recurrence from `K_0` and `K_1`
+/// (`docs/upstream-issues.md`). `Df64` evaluates the same recurrence from its `K_0` and `K_1`
+/// for every `n`; the cost is linear in `abs(n)` until the recurrence overflows.
+///
+/// # Examples
+///
+/// ```
+/// use specials::kn;
+///
+/// assert!((kn(2, 1.0_f64) - 1.6248388986351774).abs() < 1e-15);
+/// assert_eq!(kn(-2, 1.0_f64), kn(2, 1.0_f64));
+/// // K_40(100) is finite and tiny.
+/// assert!((kn(40, 100.0_f64) / 1.2084207999827e-41 - 1.0).abs() < 1e-12);
+/// ```
+pub fn kn<T: Real>(n: i64, x: T) -> T {
+    dispatch_int(
+        [x],
+        |a| xsf::kn::kn(n, a[0]),
+        |a| generic::bessel::kn(n, a[0]),
+    )
+}
+
+/// The Bessel function of the second kind `Y_n(x)` of integer order `n` (DLMF 10.2.3);
+/// `Y_(-n) = (-1)^n Y_n`.
+///
+/// `-∞` (times `(-1)^n`) at `x = 0` and where the recurrence overflows, NaN for `x < 0` and at
+/// `+∞`. `f64` is xsf's forward recurrence from `Y_0` and `Y_1`; `Df64` evaluates the same
+/// recurrence from its own `Y_0` and `Y_1`. The cost is linear in `abs(n)` until the
+/// recurrence overflows.
+///
+/// # Examples
+///
+/// ```
+/// use specials::yn;
+///
+/// assert!((yn(2, 1.0_f64) + 1.6506826068162546).abs() < 1e-15);
+/// assert_eq!(yn(-3, 2.0_f64), -yn(3, 2.0_f64));
+/// assert_eq!(yn(5, 0.0_f64), f64::NEG_INFINITY);
+/// ```
+pub fn yn<T: Real>(n: i64, x: T) -> T {
+    dispatch_int(
+        [x],
+        |a| xsf::yn::yn(n, a[0]),
+        |a| generic::bessel::yn(n, a[0]),
+    )
 }
 
 #[inline]

@@ -706,3 +706,44 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** `crates/minimize/src/linesearch/dcstep.rs` uses the strict `<` of the paper and the
   Fortran. A run that hits the tie would take the averaged step here and the cubic step in
   SciPy; the evaluation counts of such a run could differ by that one step.
+
+## scipy/xsf: `cephes::kn` is inaccurate above `x = 2` and returns `+inf` for every `|n| > 31`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/kn.h`). `scipy.special.kn` does not call it
+  (it calls the real-order `cyl_bessel_k`), and xsf has no test or xsref table for it.
+- **Evidence** (mpmath 1.3.0, xsf port run locally; `tests/data/kn.csv`): relative error 3e-13 at
+  `kn(2, 5)`, 4e-10 at `kn(2, 9.6)`, 3e-12 at `kn(2, 12)` (its asymptotic expansion, used from
+  9.55, converges to 1.4e-17 only for `x > 18.4`, as its own comment says). `kn(32, 100)` is `+inf`
+  where `K_32(100) = 7.29e-43` (`n > kn_MAXFAC = 31` is tested before `x`).
+- **Upstream:** not reported.
+- **Here:** `kn` keeps xsf's power series for `x <= 2` and `|n| <= 31` and otherwise runs the stable
+  upward recurrence from the scaled `k0e`, `k1e` (relative error up to 1e-14 at `n = 100`). The
+  asymptotic expansion is not ported.
+
+## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
+
+- **Affects:** SciPy 1.16.3 (`scipy.special.kn`, through `cyl_bessel_k`).
+- **Evidence:** `scipy.special.kn(2, 700.0)` is `0.0`; mpmath `besselk(2, 700)` is
+  `4.683128176818830e-306`. Also `kn(100, 710.0)` (`2.37e-307`), `kn(7, 700.0)`, `kn(31, 700.0)`.
+- **Upstream:** not reported.
+- **Here:** `tests/reference.rs` (`scipy_comparable`) skips the SciPy comparison for `kn` at
+  `x >= 600`; those rows are checked against mpmath.
+
+## scipy/xsf: `i0` and `i1` are NaN at `±inf`, `j0`, `j1`, `y0`, `y1` are NaN at `+inf`
+
+- **Affects:** xsf `31177fd9` and SciPy 1.16.3 (`scipy.special.i0(inf)` is `nan`).
+- **Evidence:** above `MAXLOG` the code evaluates `exp(x/2) * chbevl(...) / sqrt(x) * exp(x/2)`;
+  at `x = inf` this is `inf * c / inf`, NaN, where `I_0(+inf) = +inf` and `I_1(±inf) = ±inf`.
+  `j0(inf)` and the others evaluate `cos(inf)`, NaN, where the limit is 0.
+- **Upstream:** not reported.
+- **Here:** both strategies return SciPy's values (NaN); the rows are in `special_values.csv`.
+
+## scipy: SciPy 1.16.3 `yn` and the large-argument tails of `j0`, `j1`, `y0`, `y1`, `i0`, `i1`
+
+- **Evidence:** SciPy 1.16.3 `j0(123456.789)` differs from xsf's by 3.4e-13 (xsf fixed the
+  large-argument tails in gh-25199 and the overflow threshold of `i0`, `i1` in scipy/scipy#25823,
+  #25824); `yn(2, 1e4)` differs by 1e-12 for the same reason.
+- **Upstream:** fixed in xsf.
+- **Here:** the SciPy parity check skips `abs(x) >= 10` for `j0`, `j1`, `y0`, `y1`,
+  `abs(x) >= 709` for `i0`, `i1` and `x > 300` for `yn` (`scipy_comparable`); the rows are checked
+  against mpmath.
