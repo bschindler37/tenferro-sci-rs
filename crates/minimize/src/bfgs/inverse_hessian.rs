@@ -25,6 +25,9 @@ use colmat::Mat;
 #[derive(Clone, Debug)]
 pub struct InverseHessian {
     pub(crate) m: Mat<f64>,
+    /// Workspace of the update (`2 n` entries: `s` and `H y`), allocated with the matrix so that
+    /// the update allocates nothing itself.
+    pub(crate) ws: Vec<f64>,
 }
 
 impl InverseHessian {
@@ -39,6 +42,7 @@ impl InverseHessian {
     pub fn identity(n: usize) -> Self {
         Self {
             m: Mat::identity(n, n),
+            ws: vec![0.0; 2 * n],
         }
     }
 
@@ -60,6 +64,7 @@ impl InverseHessian {
         }
         Ok(Self {
             m: Mat::from_fn(n, n, |i, j| data[i * n + j]),
+            ws: vec![0.0; 2 * n],
         })
     }
 
