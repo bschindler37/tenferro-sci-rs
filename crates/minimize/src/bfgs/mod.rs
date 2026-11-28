@@ -52,9 +52,6 @@
 //!
 //! The algorithm is selected by the configuration type: `minimize::minimize(f, x0, &BfgsConfig, ctx)` runs this module's
 //! [`minimize`] (see [`crate::Optimizer`]).
-//!
-//! **Red stage:** the types and the Vec-based plumbing exist; the algorithm is not written, so
-//! [`BfgsState::ask`] ends every run at once.
 
 mod config;
 mod driver;

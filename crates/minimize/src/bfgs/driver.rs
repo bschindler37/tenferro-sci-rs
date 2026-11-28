@@ -1,6 +1,6 @@
 //! The convenience driver: a thin loop over ask and tell.
 //!
-//! **Red stage:** it returns the report of an immediately ended run.
+//! Written for tensor4all/tenferro-sci-rs#40 after the L-BFGS driver ([`crate::lbfgs::minimize`]).
 
 use super::config::BfgsConfig;
 use super::state::{BfgsState, Step, Termination};
