@@ -6,6 +6,11 @@
 //! translation by SciPy developers (2024); the asymptotic expansion for large
 //! `n` (DLMF 8.20(ii)) and the subnormal handling are SciPy changes.
 //!
+//! Deviation (bug fix): the large-`n` expansion (`n > 50`, DLMF 8.20(ii)) no longer stops
+//! on a single small term, because `A_2(1/2) = 0` ended the sum before its real terms at
+//! `x = n/2`; SciPy 1.16.3 and xsf have the error (see `expn_large_n` and
+//! `docs/upstream-issues.md`).
+//!
 //! Deviation: `n` is an `i64` (the `int` of xsf's kernel), which only matters
 //! for `n > i32::MAX`; the loops over `n` of the power series run for `n <= 50`
 //! only, so no loop depends on the size of `n`.
@@ -136,13 +141,22 @@ fn expn_large_n(n: i64, x: f64) -> f64 {
     fac *= multiplier;
     res += fac;
 
+    // Deviation: xsf stops at the first term below `MACHEP * |res|`. `A_2(lambda) = 1 - 2 lambda`
+    // vanishes at `lambda = 1/2`, so there (and, with a term below `MACHEP`, in a window of a few
+    // ulp around it) the k = 2 term is 0 and the loop ended before the real terms: relative
+    // error 9.8e-7 at `expn(51, 25.5)`, 6.0e-7 at `(60, 30)`, 1.3e-7 at `(100, 50)`. A term
+    // that is small only because `A_k(lambda)` is near a zero must not end the sum, so this port
+    // stops after two consecutive small terms. See `docs/upstream-issues.md`.
+    let mut previous_small = false;
     for a in &EXPN_A[2..] {
         fac *= multiplier;
         let term = fac * polevl(lambda, a);
         res += term;
-        if term.abs() < MACHEP * res.abs() {
+        let small = term.abs() < MACHEP * res.abs();
+        if small && previous_small {
             break;
         }
+        previous_small = small;
     }
 
     if x > MAXLOG {

@@ -717,6 +717,42 @@ cases:
   they are still compared with mpmath. xsref's `expn` table has one row with `n = 1.8` (SciPy's
   `d_d` loop truncates it to 1); `scripts/import_xsref.py` drops it.
 
+## scipy/xsf: `expn(n, x)` for `n > 50` is wrong at and next to `x = n/2`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`,
+  `detail::expn_large_n`; SciPy 1.16.3 (`scipy.special.expn`).
+- **Evidence:** the loop over the terms `fac A_k(lambda)`, `lambda = x/n`, stops at the first term
+  with `abs(term) < MACHEP * abs(res)`. `A_2(lambda) = 1 - 2 lambda` is zero at `lambda = 1/2`, so
+  the `k = 2` term is 0 (and tiny within a few ulp of it) and the loop ends before the real
+  terms. Against the integral `E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du` (mpmath quadrature
+  at two precisions): relative error 9.8e-7 at `expn(51, 25.5)`, 6.0e-7 at `(60, 30)`, 1.3e-7 at
+  `(100, 50)`, 1.6e-8 at `(200, 100)`, 1.0e-9 at `(500, 250)`; SciPy 1.16.3 gives
+  `expn(60, 30) = 1.047437632726143e-15`, the true value is `1.047437003735745e-15`, and it is also
+  wrong at `nextafter(30, +-inf)`. The window is narrow: `(60, 29.94)` and `(60, 30.06)` are fine.
+- **Impact:** about `1e-6` relative error for `n` around 50 to 100 in a window of a few ulp of
+  `x = n/2`, smaller for larger `n`; no xsref row is in it.
+- **Upstream:** not reported.
+- **Here:** `xsf/expn.rs` stops after two consecutive small terms (one more term is added at
+  most; the xsref `expn` tables, 1,710 rows, and the random rows pass unchanged, so nothing else
+  on the large-`n` path moved). The reference rows at `lambda = 1/2` and its two neighbours for
+  `n = 51, 60, 100, 200, 500` are checked against mpmath for both types; the SciPy parity check
+  skips `abs(x/n - 1/2) < 1e-9` for `n > 50` (`scipy_comparable` in `tests/reference.rs`).
+
+## mpmath 1.3.0: `expint(n, x)` is not reliable for large `n x`
+
+- **Affects:** mpmath 1.3.0, `mpmath.expint(n, x)` (integer `n`).
+- **Evidence:** `mp.expint(200, 400)` returns `-1.98e-132` at 300 bits and `-5.99e-162` at 400 bits;
+  the value is `3.19e-177` (a negative result for a positive integrand). The reviewer also found
+  `expint(60, 216.94...)` off by about 6e-29.
+- **Impact:** a reference value that the two-precision check of `stable()` can pass or reject
+  depending on the precisions. Every committed row of `expn.csv` and of the xsref `expn` tables
+  with `n >= 2` and a value above `1e-290` (1,443 rows) was cross-checked against the integral
+  `E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du` (`mp.quad`, breakpoints `0, 1/s, 4/s, ..., inf`
+  with `s = x + n`, at 260 and 340 bits that agree to 2^-120): all agree to 2^-100.
+- **Upstream:** not reported.
+- **Here:** `gen_specials_reference.py` and `import_xsref.py` evaluate `E_n` for `n >= 2` by that
+  integral. The xsref rows did not change.
+
 ## scipy/xsf and SciPy 1.16.3: values the pinned xsf fixed
 
 SciPy 1.16.3 bundles an older copy of this code. At the pinned xsf commit these differ, and the
