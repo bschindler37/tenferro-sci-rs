@@ -176,10 +176,24 @@ const APPLE_LIBM_ALLOWANCES: [(&str, usize, f64); 3] = [
     ("pmv", 1412, 2.6e-15),
 ];
 
+/// Rows where xsf itself exceeds the tolerance recorded in the table, on every platform: the
+/// lambertw table was recorded with the Halley iteration of xsf's complex path, which the real
+/// minimax approximation of the pinned commit replaced for real arguments. At `lambertw(-0.0833...,
+/// 0)` that approximation (evaluated as xsf does, in Python as well) is 1.37e-15 off the
+/// reference with a recorded tolerance of 0 (`docs/upstream-issues.md`). The allowance is the
+/// observed error rounded up.
+const XSF_KNOWN_ROWS: [(&str, usize, f64); 1] = [("lambertw", 10, 2e-15)];
+
 /// The `f64` tolerance of one xsref row: xsf's criterion on the
 /// `gcc-linux-x86_64` column, widened on macOS for `APPLE_LIBM_ALLOWANCES` only.
 fn f64_tolerance(name: &str, line: usize, tol: f64) -> f64 {
-    let gcc = adjust_tolerance(tol);
+    let mut gcc = adjust_tolerance(tol);
+    if let Some(&(_, _, allowed)) = XSF_KNOWN_ROWS
+        .iter()
+        .find(|&&(n, l, _)| n == name && l == line)
+    {
+        gcc = gcc.max(allowed);
+    }
     let allowance = APPLE_LIBM_ALLOWANCES
         .iter()
         .find(|&&(n, l, _)| n == name && l == line)
@@ -269,8 +283,8 @@ fn dd_tolerance(name: &str, args: &[f64]) -> f64 {
         // functions; Ei, Ci and Chi also allow an absolute error next to their zeros
         // (`refdata::expint_floor`).
         "sici_ci" if args[0].abs() > 2.0_f64.powi(50) => 1e-15,
-        "exp1" | "expi" | "scaled_exp1" | "exprel" | "expn" | "expn_p" | "spence" | "sici_si" | "sici_ci"
-        | "shichi_shi" | "shichi_chi" | "lambertw" => 1e-29,
+        "exp1" | "expi" | "scaled_exp1" | "exprel" | "expn" | "expn_p" | "spence" | "sici_si"
+        | "sici_ci" | "shichi_shi" | "shichi_chi" | "lambertw" => 1e-29,
         // pmv. An integer degree is evaluated by the double-double recurrence
         // (worst measured 1.2e-29); a non-integer degree by the f64 kernel, whose
         // series stops at 1e-14 (worst measured 9.6e-14).

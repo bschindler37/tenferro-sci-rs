@@ -226,6 +226,9 @@ fn f64_known_limit(name: &str, a: &[f64]) -> bool {
     match name {
         "cotdg" => a[0] != 0.0 && a[0].abs() < 45.0 * EPS,
         "tandg" => (a[0].abs() - 90.0).abs() < 45.0 * EPS * 2.0 && a[0].abs() != 90.0,
+        // xsf's `exp_m1(x) / x` overflows for x > 709.78 although exprel is finite up to
+        // 716.6; the `Df64` path returns the finite value (`docs/upstream-issues.md`).
+        "exprel" => a[0] > 709.78 && a[0] <= 717.0,
         _ => false,
     }
 }

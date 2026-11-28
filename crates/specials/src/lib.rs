@@ -980,7 +980,7 @@ pub fn log1pmx<T: Real>(x: T) -> T {
 /// ```
 pub fn exprel<T: Real>(x: T) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::log_exp::exprel(x.approx_f64())),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }
@@ -1003,7 +1003,7 @@ pub fn exprel<T: Real>(x: T) -> T {
 /// ```
 pub fn exp1<T: Real>(x: T) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::expint::exp1(x.approx_f64())),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }
@@ -1026,7 +1026,7 @@ pub fn exp1<T: Real>(x: T) -> T {
 /// ```
 pub fn expi<T: Real>(x: T) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::expint::expi(x.approx_f64())),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }
@@ -1048,7 +1048,7 @@ pub fn expi<T: Real>(x: T) -> T {
 /// ```
 pub fn scaled_exp1<T: Real>(x: T) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::expint::scaled_exp1(x.approx_f64())),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }
@@ -1072,7 +1072,7 @@ pub fn scaled_exp1<T: Real>(x: T) -> T {
 /// ```
 pub fn expn<T: Real>(n: i64, x: T) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::expn::expn(n, x.approx_f64())),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }
@@ -1097,7 +1097,10 @@ pub fn expn<T: Real>(n: i64, x: T) -> T {
 /// ```
 pub fn sici<T: Real>(x: T) -> (T, T) {
     match T::STRATEGY {
-        Strategy::F64Kernels => (k64(f64::NAN), k64(f64::NAN)),
+        Strategy::F64Kernels => {
+            let (si, ci) = xsf::sici::sici(x.approx_f64());
+            (k64(si), k64(ci))
+        }
         Strategy::Adaptive => (k64(f64::NAN), k64(f64::NAN)),
     }
 }
@@ -1123,7 +1126,10 @@ pub fn sici<T: Real>(x: T) -> (T, T) {
 /// ```
 pub fn shichi<T: Real>(x: T) -> (T, T) {
     match T::STRATEGY {
-        Strategy::F64Kernels => (k64(f64::NAN), k64(f64::NAN)),
+        Strategy::F64Kernels => {
+            let (shi, chi) = xsf::shichi::shichi(x.approx_f64());
+            (k64(shi), k64(chi))
+        }
         Strategy::Adaptive => (k64(f64::NAN), k64(f64::NAN)),
     }
 }
@@ -1147,7 +1153,7 @@ pub fn shichi<T: Real>(x: T) -> (T, T) {
 /// ```
 pub fn spence<T: Real>(x: T) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::spence::spence(x.approx_f64())),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }
@@ -1177,7 +1183,7 @@ pub fn spence<T: Real>(x: T) -> T {
 /// ```
 pub fn lambertw<T: Real>(x: T, k: i64) -> T {
     match T::STRATEGY {
-        Strategy::F64Kernels => k64(f64::NAN),
+        Strategy::F64Kernels => k64(xsf::lambertw::lambertw(x.approx_f64(), k)),
         Strategy::Adaptive => k64(f64::NAN),
     }
 }

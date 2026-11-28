@@ -1,7 +1,9 @@
-//! The logistic sigmoid, its inverse and its logarithm for `f64`.
+//! The logistic sigmoid, its inverse and its logarithm, and `exprel`, for `f64`.
 //!
-//! Ported from xsf `include/xsf/log_exp.h` (`expit`, `logit`, `log_expit`).
-//! xsf calls `std::log1p`; this port calls `f64::ln_1p`.
+//! Ported from xsf `include/xsf/log_exp.h` (`expit`, `logit`, `log_expit`,
+//! `exprel`) at commit `31177fd9a458539cf05c04d215341245d0245e53`.
+//! xsf calls `std::log1p` and `std::expm1`; this port calls `f64::ln_1p` and
+//! `f64::exp_m1`.
 
 /// 1/(1 + e^-x).
 pub(crate) fn expit(x: f64) -> f64 {
@@ -28,4 +30,18 @@ pub(crate) fn log_expit(x: f64) -> f64 {
         return x - x.exp().ln_1p();
     }
     -(-x).exp().ln_1p()
+}
+
+/// (exp(x) - 1)/x: 1 for `|x| < eps`, `+inf` above 717 (near log(DBL_MAX)).
+pub(crate) fn exprel(x: f64) -> f64 {
+    if x.abs() < f64::EPSILON {
+        return 1.0;
+    }
+
+    if x > 717.0 {
+        // near log(DBL_MAX)
+        return f64::INFINITY;
+    }
+
+    x.exp_m1() / x
 }
