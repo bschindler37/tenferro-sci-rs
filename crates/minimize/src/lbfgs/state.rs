@@ -57,8 +57,8 @@ pub enum Termination {
     /// The line search failed (not a descent direction, `maxls` trials without success, or a non-finite step) and
     /// the steepest-descent retry after a memory reset failed too.
     LineSearchFailed,
-    /// `f` or a gradient entry was NaN or infinite. The state holds the last finite iterate
-    /// (the departure from SciPy decided on #38, option (b)).
+    /// `f` or a gradient entry was NaN or infinite, or `g·d` was (the dot product can overflow with a finite `f` and
+    /// gradient). The state holds the last finite iterate (the departure from SciPy decided on #38, option (b)).
     NonFiniteValue,
 }
 
@@ -192,6 +192,11 @@ impl<V: Vector> LbfgsState<V> {
     /// Passes `f` and `∇f` at the point of the last [`Step::Evaluate`]; the next [`ask`](Self::ask) says what is
     /// next. Calling it after [`Step::Converged`] does nothing.
     ///
+    /// `tell` follows [`ask`](Self::ask): the values are those of the point that call returned, and `grad` must have the
+    /// length of `x0`. A length mismatch is a programming error: the vector operations `debug_assert!` equal lengths in
+    /// debug and test builds, and a release build does not check it (they stop at the shorter operand, so the
+    /// gradient is silently truncated).
+    ///
     /// # Examples
     ///
     /// ```
@@ -248,7 +253,8 @@ impl<V: Vector> LbfgsState<V> {
         self.f
     }
 
-    /// `∇f` at [`x`](Self::x) (the starting point's slot, unspecified, before the first evaluation).
+    /// `∇f` at [`x`](Self::x). Before the first evaluation, and after a first evaluation that was rejected as
+    /// non-finite, the slot holds an unspecified value (a clone of `x0`), not a gradient.
     ///
     /// # Examples
     ///
