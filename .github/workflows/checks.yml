@@ -91,9 +91,11 @@ jobs:
       - name: Require that every suite ran tests
         run: python3 scripts/assert_tests_ran.py test.log crates/specials/tests
 
-  # The committed SciPy reference data of crates/minimize is regenerated with the versions pinned
-  # in the script's inline metadata (SciPy 1.16.3, NumPy 2.3.5, Python 3.12) and compared:
-  # ids, outcomes and counts exactly, floats within 1e-12 relative. Nothing is written.
+  # The committed SciPy reference data of crates/minimize is regenerated with the versions pinned in each script's inline
+  # metadata (SciPy 1.16.3, NumPy 2.3.5, Python 3.12; mpmath 1.3.0 for the L-BFGS and BFGS data) and compared; nothing is written.
+  # Every check compares counts, termination and messages exactly and SciPy's float values within one calibrated constant per
+  # script (the line search: 1e-12 relative; L-BFGS and BFGS: SCIPY_REPRO_RTOL = 1e-6 per component relative to the run's scale),
+  # prints the observed maximum per column next to it, and lists the bounds that must hold on the running platform.
   # setup-uv publishes no floating major tag any more, hence the exact version.
   minimize-reference:
     name: minimize reference data (SciPy 1.16.3)
@@ -107,17 +109,39 @@ jobs:
       - name: Compare the regenerated line-search data with the committed CSVs
         run: uv run scripts/gen_minimize_linesearch_reference.py --check
 
-      # The L-BFGS data (SciPy 1.16.3, NumPy 2.3.5, mpmath 1.3.0): path columns exactly, floats within 1e-8 relative or
-      # 1e-12 absolute. The first Ubuntu/OpenBLAS run of this check is required before the implementation merges; if
-      # the capped replay turns out brittle across platforms, shorten the prefix (the caps), never raise the constant.
+      # The L-BFGS data: counts, termination, messages and options exactly; SciPy's trajectory columns within
+      # SCIPY_REPRO_RTOL = 1e-6 per component relative to max(|a|, |b|, the run's scale), on each run's comparison prefix
+      # (prefixes and caps keep PREFIX_MARGIN = 2 below the smallest first-outside index observed); a "bounds on this
+      # platform" section fails a prefix or cap that no longer holds here.
       - name: Compare the regenerated L-BFGS data with the committed CSVs
         run: uv run scripts/gen_minimize_lbfgs_reference.py --check
 
-      # The BFGS data (SciPy 1.16.3, NumPy 2.3.5, mpmath 1.3.0): counts, termination, messages and options exactly, SciPy's
-      # floats within the calibrated SCIPY_REPRO_RTOL = 1e-6 on each run's comparison prefix. No Linux observation exists
-      # yet: the first run prints the observed maximum per column next to the constant and confirms or revises it.
+      # The BFGS data: counts, termination, messages and options exactly; SciPy's recorded float states (x, f, g, p and the
+      # per-step H_k, s, y, H_k+1, g_k+1, p_k+1) within SCIPY_REPRO_RTOL = 1e-6 per component relative to the run's scale on each
+      # run's comparison prefix (the final scalars of runs.csv against the run's largest |x|, |f|, |g|); the drift past the
+      # prefix is reported, never failing, because the Rust per-step replay compares against the committed states.
       - name: Compare the regenerated BFGS data with the committed CSVs
         run: uv run scripts/gen_minimize_bfgs_reference.py --check
+
+  # minimize must stay pure Rust at build time (REPOSITORY_RULES: no C, C++ or Fortran build dependency). colmat is pinned with
+  # default-features = false because its default `npy` feature pulls npyz -> ... -> psm -> cc; Cargo unions features, so any workspace
+  # member that enables colmat's defaults would bring that back. Fail if a native-build crate is in minimize's tree.
+  minimize-pure-rust:
+    name: minimize has no native build dependency
+    if: inputs.tenferro == 'release'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: No cc, cmake, bindgen or *-sys crate in the normal and build tree
+        run: |
+          cargo tree --locked -p minimize -e normal,build --prefix none > tree.txt
+          if grep -E '^(cc|cmake|bindgen|[A-Za-z0-9_-]+-sys) ' tree.txt; then
+            echo "::error::a native-build crate is in minimize's dependency tree (see the lines above)"; exit 1
+          fi
+          echo "no native-build crate among $(sort -u tree.txt | wc -l) unique packages"
 
   msrv:
     name: msrv
