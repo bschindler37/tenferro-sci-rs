@@ -60,8 +60,11 @@ mod config;
 mod dcstep;
 mod driver;
 mod more_thuente;
+mod wolfe2;
+pub mod zoom;
 
 pub use config::{ConfigError, MoreThuenteConfig};
 pub(crate) use driver::{initial_step, Wolfe1Next, Wolfe1Trials, WOLFE1_MAXITER};
 pub use driver::{scalar_search_wolfe1, Wolfe1Error, Wolfe1Options, Wolfe1Outcome, Wolfe1Report};
 pub use more_thuente::{MoreThuente, Point, Reason, Stage, StartError, Step, Termination};
+pub use wolfe2::{scalar_search_wolfe2, Wolfe2Error, Wolfe2Options, Wolfe2Outcome, Wolfe2Report};
