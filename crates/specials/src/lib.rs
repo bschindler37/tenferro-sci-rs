@@ -2496,7 +2496,8 @@ pub fn i0e<T: Real>(x: T) -> T {
 
 /// The modified Bessel function of the first kind `I_1(x)` (DLMF 10.25.2); odd in `x`.
 ///
-/// `I_1(±0) = +0` (as SciPy); overflows to `±∞` above `abs(x) = 713.98`; `I_1(±∞)` is NaN as
+/// `I_1(-0)` is `-0` in `Df64`; the `f64` kernel returns `+0` at both zeros, as xsf and SciPy
+/// (`docs/upstream-issues.md`). Overflows to `±∞` above `abs(x) = 713.98`; `I_1(±∞)` is NaN as
 /// in SciPy (see [`i0`]). Algorithms as [`i0`].
 ///
 /// # Examples
@@ -2512,7 +2513,8 @@ pub fn i1<T: Real>(x: T) -> T {
 }
 
 /// The exponentially scaled `exp(-abs(x)) I_1(x)` (`scipy.special.i1e`); odd in `x`, and
-/// `±0` at `±∞`. Never overflows. Algorithms as [`i0`].
+/// `±0` at `±∞`. At `-0` it is `-0` in `Df64` and `+0` in `f64` (xsf's kernel, as SciPy; as
+/// [`i1`]). Never overflows. Algorithms as [`i0`].
 ///
 /// # Examples
 ///

@@ -47,7 +47,9 @@
 //! expand about the zero.
 //!
 //! The case analysis of the special values (zeros, poles, infinities, the sign
-//! of zero) follows xsf, so that both strategies return SciPy's values. The
+//! of zero) follows xsf, so that both strategies return SciPy's values, except
+//! that the odd functions keep the sign of a zero argument: `I_1(-0)` and
+//! `exp(-|x|) I_1(-0)` are `-0`, where xsf's `i1` and `i1e` return `+0`. The
 //! overflowing quantities use the helpers `mul`, `div` and `add` of the parent
 //! module (xprec returns NaN where a double-double product overflows).
 
@@ -496,7 +498,7 @@ pub(crate) fn i0e<T: Real>(x: T) -> T {
 /// `I_1(x)`.
 pub(crate) fn i1<T: Real>(x: T) -> T {
     if x == T::zero() {
-        return T::zero();
+        return x; // odd: `-0` at `-0` (xsf's `f64` kernel returns `+0`)
     }
     let v = i_plain(1, x.abs());
     if x < T::zero() {
@@ -509,7 +511,7 @@ pub(crate) fn i1<T: Real>(x: T) -> T {
 /// `exp(-|x|) I_1(x)`.
 pub(crate) fn i1e<T: Real>(x: T) -> T {
     if x == T::zero() {
-        return T::zero();
+        return x; // odd, as `i1`
     }
     let v = i_scaled(1, x.abs());
     if x < T::zero() {
