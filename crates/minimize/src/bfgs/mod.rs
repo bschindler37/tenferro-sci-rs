@@ -27,6 +27,9 @@
 //!
 //! - `maxiter = 0` is refused ([`ConfigError::ZeroMaxIter`]); SciPy accepts it. Test:
 //!   `bfgs_config_errors::departure_zero_maxiter_is_refused`.
+//! - `BfgsConfig::scipy_default(0)` has `maxiter = 200`, where SciPy raises `ValueError` on an empty `x0`; an empty `x0` ends with
+//!   `GradTol` after one evaluation, so the value is never used. Tests: `bfgs_config_errors::scipy_default_of_zero_is_the_one_coordinate_default`,
+//!   `bfgs_config_errors::an_empty_x0_ends_with_grad_tol_after_one_evaluation`.
 //! - A NaN or infinite `gtol`, `xrtol`, `c1` or `c2` is refused ([`ConfigError::NonFinite`]); SciPy compares them as "not
 //!   negative". Test: `bfgs_config_errors::departure_non_finite_tolerances_are_refused`.
 //! - A negative `gtol` or `xrtol` is refused; SciPy runs with it. Test:

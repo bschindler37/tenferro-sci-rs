@@ -9,6 +9,13 @@
 //!   evaluation) and lets NaN tolerances through.
 //! - `maxiter = 0` is refused ([`ConfigError::ZeroMaxIter`]); SciPy accepts it and reports
 //!   "maximum number of iterations" after one evaluation, even at a stationary point.
+//! - `BfgsConfig::scipy_default(0)` has `maxiter = 200` (the default of one coordinate). SciPy's `200 * len(x0)` would be 0,
+//!   which [`ConfigError::ZeroMaxIter`] refuses, and SciPy 1.16.3 raises `ValueError` ("zero-size array to reduction operation
+//!   maximum", `np.amax` in `vecnorm`) on an empty `x0`, so there is no SciPy result to match. `scipy_default` stays
+//!   infallible. An empty `x0` ends with [`Termination::GradTol`](crate::bfgs::Termination::GradTol) after one evaluation (the
+//!   ∞-norm of an empty gradient is 0), so the value is never used. Tests:
+//!   `bfgs_config_errors::scipy_default_of_zero_is_the_one_coordinate_default`,
+//!   `bfgs_config_errors::an_empty_x0_ends_with_grad_tol_after_one_evaluation`.
 
 use crate::linesearch::MoreThuenteConfig;
 
@@ -135,7 +142,7 @@ impl BfgsConfig {
     }
 
     /// SciPy's defaults for a problem of dimension `n`: `gtol = 1e-5`, `xrtol = 0`, `c1 = 1e-4`,
-    /// `c2 = 0.9`, `maxiter = 200 n` (at least 200).
+    /// `c2 = 0.9`, `maxiter = 200 n` (at least 200, saturating: no overflow for a huge `n`; see the module docs for `n = 0`).
     ///
     /// # Examples
     ///
@@ -147,7 +154,7 @@ impl BfgsConfig {
     /// ```
     pub const fn scipy_default(n: usize) -> Self {
         let mut c = SCIPY_DEFAULTS;
-        c.maxiter = 200 * if n == 0 { 1 } else { n };
+        c.maxiter = 200usize.saturating_mul(if n == 0 { 1 } else { n });
         c
     }
 
