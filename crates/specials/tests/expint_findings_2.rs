@@ -345,14 +345,15 @@ fn ulp(v: f64) -> f64 {
     }
 }
 
-/// The `f64` tolerance in ulps: the error of xsf's kernels next to the windows (at most 3.54 ulp
-/// for `shichi`, 1.39 for `exprel` and 6.22 for `expi` on 4001 points of `[700, 720]` where they
-/// were finite, against Arb), rounded up.
+/// The `f64` tolerance in ulps, rounded up from the measured error against Arb: xsf's kernels at
+/// most 3.54 ulp (`shichi`), 1.39 (`exprel`) and 6.22 (`expi`) on 4001 points of `[700, 720]`
+/// where they were finite; the paths that replace their overflow 5.26 ulp (`shichi`, `e^x/2` in
+/// two halves) and 2.6 (`exprel`) on 30001 points of `[709.7, 717.06]`.
 fn tol_f64(f: &str) -> f64 {
-    if f == "expi" {
-        8.0
-    } else {
-        4.0
+    match f {
+        "expi" => 8.0,
+        "shi" | "chi" => 6.0,
+        _ => 4.0,
     }
 }
 

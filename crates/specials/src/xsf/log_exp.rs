@@ -4,6 +4,10 @@
 //! `exprel`) at commit `31177fd9a458539cf05c04d215341245d0245e53`.
 //! xsf calls `std::log1p` and `std::expm1`; this port calls `f64::ln_1p` and
 //! `f64::exp_m1`.
+//!
+//! Deviation from upstream: `exprel` for `709.78 < x < 716.36`, where `expm1(x)` overflows and
+//! xsf returns `+inf` although `(e^x - 1)/x` is finite, applies `e^x` in two halves
+//! (`docs/upstream-issues.md`). Everywhere else the result is xsf's bit for bit.
 
 /// 1/(1 + e^-x).
 pub(crate) fn expit(x: f64) -> f64 {
@@ -43,5 +47,12 @@ pub(crate) fn exprel(x: f64) -> f64 {
         return f64::INFINITY;
     }
 
-    x.exp_m1() / x
+    let em1 = x.exp_m1();
+    if em1.is_infinite() {
+        // Not in xsf: `exp_m1` overflows from 709.78, `(e^x - 1)/x` only from 716.36 (xsf
+        // returns `+inf` in between). There `e^x - 1 = e^x` in `f64`: apply it in two halves.
+        let h = (0.5 * x).exp();
+        return h * (h / x);
+    }
+    em1 / x
 }

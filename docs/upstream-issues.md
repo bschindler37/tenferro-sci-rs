@@ -689,24 +689,33 @@ cases:
 - **Here:** `f64` keeps xsf's value (faithful port). `Df64` returns the finite value
   (`eval_chebyt_int(2, 9.4e153)` = `1.7672e308`).
 
-## scipy/xsf: `shichi` overflows between 710.47 and 717, `exprel` between 709.78 and 717, and `spence(+inf)` is NaN
+## scipy/xsf: `shichi` overflows between 710.48 and 717.05, `exprel` between 709.78 and 716.36, and `spence(+inf)` is NaN
 
 - **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/shichi.h`, `log_exp.h`,
-  `cephes/spence.h` (and SciPy 1.16.3).
-- **Evidence:** (1) `shichi(x)` for `x > 88` evaluates `cosh(x) / x * a + sinh(x) / (x * x) * b`;
-  `cosh(x)` overflows at 710.4758, so `Shi(x)` and `Chi(x)` are `+inf` for `710.48 < x <= 1000`
-  although they are finite up to about 717 (mpmath: `Shi(712) = 1.1608400420526057e306`).
-  (2) `exprel(x)` is `expm1(x) / x`, and `expm1(x)` overflows at 709.78, but `exprel` is finite up
-  to 716.6 (mpmath: `exprel(710) = 3.1464715016362125e305`); xsf returns `inf` for every `x > 717`
-  and `expm1(x) / x = inf` between. (3) `spence(+inf)`: `x > 2` maps to `x = 1/inf = 0`, then
-  `log(0) * log(1 - 0) = -inf * 0` is NaN; the limit is `-inf`.
+  `cephes/spence.h` (and SciPy 1.16.3); `shichi.h` and `log_exp.h` unchanged on xsf `main`
+  `45447c5`.
+- **Evidence** (Arb, python-flint 0.9.0, checked against mpmath 1.3.0;
+  `tests/expint_findings_2.rs`): (1) `shichi(x)` for `x > 88` evaluates
+  `cosh(x) / x * a + sinh(x) / (x * x) * b`; `cosh(x)` overflows at 710.4758, so `Shi(x)` and
+  `Chi(x)` are `±inf` for `710.48 < |x| <= 1000` although they are finite up to 717.0496
+  (`Shi(713) = 3.151058505959748e306`). (2) `exprel(x)` is `expm1(x) / x`, and `expm1(x)` overflows
+  at 709.78, but `exprel` is finite up to 716.3569 (`exprel(712) = 2.3184146982986436e306`); xsf
+  returns `inf` for every `x > 717` and `expm1(x) / x = inf` between. (3) `spence(+inf)`: `x > 2`
+  maps to `x = 1/inf = 0`, then `log(0) * log(1 - 0) = -inf * 0` is NaN; the limit is `-inf`.
 - **Impact:** wrong `inf` or NaN instead of a finite value or `-inf`, on rows that no xsref table
   holds (the xsref `exprel`, `shichi` and `spence` tables have none of them).
-- **Upstream:** not reported.
-- **Here:** `f64` keeps xsf's values (the port is close, and the tests state the ranges:
-  `expint_f64_limit` in `tests/reference.rs`, `f64_known_limit` in `tests/elementary.rs`);
-  `Df64` returns the finite values for (1) and (2) and the limit `-inf` for (3) (it returned NaN,
-  like xsf, until tenferro-sci-benchmark noted that the documentation said only `f64` was NaN).
+- **Upstream:** not reported (drafts for (1) and (2) are prepared, not posted).
+- **Here:** (1) and (2) are fixed in the `f64` kernels since tenferro-sci-benchmark found them
+  (2026-11-29; until then they were only documented): where `cosh(x)` or `sinh(x)` overflows,
+  `shichi` scales its expansion by `e^x/2` in two halves (`cosh = sinh = e^x/2` to 1e-617 there);
+  where `expm1(x)` overflows, `exprel` is `e^(x/2) (e^(x/2)/x)`. At most 5.26 and 2.6 ulp on
+  30001 points of `[709.7, 717.06]` (Arb); everywhere else the result is xsf's bit for bit
+  (compared with the compiled headers on 150k inputs: every difference lies in those ranges,
+  where xsf is infinite). The SciPy comparisons skip those ranges (`scipy_comparable`). The
+  `Df64` `shichi` was infinite for `716.36 < |x| < 717.05` (it halved `Ei(x)`, which overflows
+  first) and now takes the half inside the asymptotic series; `Df64` `exprel` was right. (3)
+  `f64` keeps xsf's NaN; `Df64` returns the limit `-inf` (it returned NaN, like xsf, until
+  tenferro-sci-benchmark noted that the documentation said only `f64` was NaN).
 
 ## scipy/xsf: the real `lambertw` loses up to 1.9e7 ulp next to the branch point
 

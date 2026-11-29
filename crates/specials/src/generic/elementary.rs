@@ -559,7 +559,7 @@ pub(crate) fn cbrt<T: Real>(x: T) -> T {
 /// `(e^x - 1)/x`, with `exprel(0) = 1`.
 ///
 /// `|x| < 1e-40`: `1 + x/2` (the next term is below `1e-81`). `x < -80`: `-1/x` (`e^x` is below
-/// `1e-34` relative). `x > 700`: `e^x/x` with `e^x` in two halves, which is finite to 716.6;
+/// `1e-34` relative). `x > 700`: `e^x/x` with `e^x` in two halves, which is finite to 716.36;
 /// `+inf` above 717. Otherwise `expm1(x)/x`.
 pub(crate) fn exprel<T: Real>(x: T) -> T {
     if x.is_nan() {

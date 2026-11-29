@@ -237,6 +237,9 @@ fn scipy_comparable(name: &str, a: &[f64]) -> bool {
         "expi" => !(709.78..=716.35).contains(&a[0]),
         "expn" => a[1] <= 709.78 && !(a[0] > 50.0 && (a[1] / a[0] - 0.5).abs() < 1e-9),
         "lambertw" => !(a[1] == -1.0 && a[0].abs() < 1e-300),
+        // SciPy 1.16.3 has xsf's shichi, which is infinite for 710.47 < |x| < 717.05 although
+        // Shi and Chi are finite (`cosh` overflows first; fixed here, `docs/upstream-issues.md`).
+        "shichi_shi" | "shichi_chi" => !(710.47..717.05).contains(&a[0].abs()),
         // SciPy 1.16.3 returns NaN for a negative parameter (added to xsf later).
         "ellipj_sn" | "ellipj_cn" | "ellipj_dn" | "ellipj_ph" => a[1] >= 0.0,
         // gh-467: SciPy 1.16.3 returns NaN or -inf when y z underflows with x = 0 or subnormal.
@@ -260,16 +263,6 @@ fn ellipj_expansion_valid(name: &str, a: &[f64]) -> bool {
         || (a[0].abs() <= 700.0 && (1.0 - a[1]) * (2.0 * a[0].abs()).exp() <= 1e-3)
 }
 
-/// True where xsf's `f64` kernel overflows before the value does: `cosh(x)` in `shichi` for
-/// `710.47 < x < 717.0` (`Shi`, `Chi` are finite up to about 717) and `exp_m1(x)` in `exprel` for
-/// `709.78 < x <= 717`. The `Df64` result is finite there; see `docs/upstream-issues.md`.
-fn expint_f64_limit(name: &str, a: &[f64]) -> bool {
-    match name {
-        "shichi_shi" | "shichi_chi" => a[0] > 710.4 && a[0] < 717.1,
-        _ => false,
-    }
-}
-
 /// The error criterion of an `f64` Jacobi function: relative `tol`, or an
 /// absolute `100 eps scale` (see `refdata::jacobi_scale`; xsf: "accuracy
 /// deteriorates when u is large", worst measured 56 eps scale).
@@ -285,7 +278,7 @@ fn f64_matches_mpmath_and_scipy() {
             let a: Vec<f64> = r.args_as();
             let got = eval(name, &a);
             let tol_mp = f64_tolerance(name, &a, tol_mp);
-            if ellipj_expansion_valid(name, &a) && !expint_f64_limit(name, &a) {
+            if ellipj_expansion_valid(name, &a) {
                 let e = error(
                     got,
                     r.reference,

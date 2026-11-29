@@ -130,7 +130,14 @@ pub(crate) fn expi<T: Real>(x: T) -> T {
         // DLMF 6.6.1 (all terms positive)
         return euler::<T>() + ln(x) + ein_series(x, 1.0);
     }
-    // DLMF 6.12.1: Ei(x) ~ e^x/x Σ k!/x^k; the smallest term is about e^-x.
+    ei_asymptotic(x, T::one())
+}
+
+/// `s Ei(x)` for `x > 80` and `s` a power of two (`1` or `1/2`), by DLMF 6.12.1:
+/// `Ei(x) ~ e^x/x Σ k!/x^k`, whose smallest term is about `e^-x`. `s` scales the sum (exactly),
+/// so `Shi = Chi = Ei/2` stays finite past the overflow of `Ei` (716.35), up to 717.05.
+fn ei_asymptotic<T: Real>(x: T, s: T) -> T {
+    let xf = x.approx_f64();
     let eps = T::epsilon();
     let ux = x.recip();
     let mut term = T::one();
@@ -146,6 +153,7 @@ pub(crate) fn expi<T: Real>(x: T) -> T {
             break;
         }
     }
+    let sum = sum * s;
     if xf > 700.0 {
         let h = (x / k::<T>(2.0)).exp();
         mul(h, mul(div(h, x), sum))
@@ -425,9 +433,19 @@ pub(crate) fn shichi<T: Real>(x: T) -> (T, T) {
         }
         shi = s;
         chi = euler::<T>() + ln(ax) + cs;
-    } else {
+    } else if ax.approx_f64() <= 716.0 {
         // Shi = (Ei(x) + E1(x))/2, Chi = (Ei(x) - E1(x))/2, and E1/Ei < e^-80.
         let half = mul(expi(ax), k::<T>(0.5));
+        shi = half;
+        chi = half;
+    } else {
+        // The same, with the half taken inside: Ei(x) overflows from 716.35, Ei(x)/2 only from
+        // 717.05 (`shichi(716.8)` was infinite, Shi = 7.3e307).
+        let half = if ax.approx_f64() > 718.0 {
+            T::infinity()
+        } else {
+            ei_asymptotic(ax, k::<T>(0.5))
+        };
         shi = half;
         chi = half;
     }

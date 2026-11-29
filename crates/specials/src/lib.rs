@@ -989,9 +989,9 @@ pub fn log1pmx<T: Real>(x: T) -> T {
 
 /// (eˣ − 1)/x (`scipy.special.exprel`), accurate for small `x`; 1 at `x = 0`.
 ///
-/// `+∞` above 716.6 where the result overflows (`f64`: xsf returns `+∞` already above
-/// 709.78, where its `expm1(x)` overflows; `Df64` returns the finite value), `0` at `-∞`,
-/// NaN for NaN.
+/// `+∞` from 716.36 up, where the result overflows (xsf's `f64` kernel returns `+∞` already
+/// above 709.78, where its `expm1(x)` overflows; this port applies `e^x` in two halves there,
+/// `docs/upstream-issues.md`), `0` at `-∞`, NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1137,8 +1137,9 @@ pub fn sici<T: Real>(x: T) -> (T, T) {
 ///
 /// `Shi` is odd and `Shi(±∞) = ±∞`; `Chi(0) = -∞` and `Chi(±∞) = +∞`; for `x < 0`
 /// the `f64` kernel (xsf's Cephes `shichi`) returns the real part `Chi(|x|)`. `Shi`
-/// and `Chi` overflow to `±∞` for `|x|` above about 717 (`f64` returns `±∞` already from
-/// 710.5, where xsf's `cosh` overflows; `Df64` returns the finite values). NaN for NaN.
+/// and `Chi` overflow to `±∞` from `|x| = 717.05` up (xsf's `f64` kernel returns `±∞` already
+/// from 710.48, where its `cosh` overflows; this port applies `e^x/2` in two halves there,
+/// `docs/upstream-issues.md`). NaN for NaN.
 ///
 /// # Examples
 ///

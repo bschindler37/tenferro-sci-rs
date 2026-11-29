@@ -7,6 +7,11 @@
 //! Cephes Math Library Release 2.0, Copyright 1984, 1987 by Stephen L.
 //! Moshier; C++ translation by SciPy developers (2024); the asymptotic
 //! expansions for `x > 88` (`hyp3f0`) are a SciPy change.
+//!
+//! Deviation from upstream: for `710.48 < |x| < 717.05`, where xsf's `cosh(x)` and `sinh(x)`
+//! overflow and it returns `±inf` although `Shi` and `Chi` (about `e^x/(2x)`) are finite, the
+//! asymptotic expansion is scaled by `e^x/2` in two halves (`docs/upstream-issues.md`).
+//! Everywhere else the result is xsf's bit for bit.
 
 use super::consts::{MACHEP, SCIPY_EULER};
 use super::polevl::chbevl;
@@ -172,10 +177,16 @@ pub(crate) fn shichi(x: f64) -> (f64, f64) {
             } else {
                 let a = hyp3f0(0.5, 1.0, 1.0, 4.0 / (x * x));
                 let b = hyp3f0(1.0, 1.0, 1.5, 4.0 / (x * x));
-                (
-                    x.cosh() / x * a + x.sinh() / (x * x) * b,
-                    x.sinh() / x * a + x.cosh() / (x * x) * b,
-                )
+                let (ch, sh) = (x.cosh(), x.sinh());
+                if ch.is_infinite() || sh.is_infinite() {
+                    // Not in xsf: cosh and sinh overflow from 710.48, Shi and Chi only from
+                    // 717.05. Here cosh x = sinh x = e^x/2 (to 1e-617), applied in two halves.
+                    let h = (0.5 * x).exp();
+                    let v = h * (h * (0.5 * (a / x + b / (x * x))));
+                    (v, v)
+                } else {
+                    (ch / x * a + sh / (x * x) * b, sh / x * a + ch / (x * x) * b)
+                }
             };
             return (if sign { -si } else { si }, ci);
         }
