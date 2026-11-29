@@ -138,6 +138,8 @@ def blank():
 
 
 def case_rows(cid, group, x, y, rtol=None, max_terms=100, clean_up=True, clean_up_tol=1e-13, post_clean_up=None):
+    # post_clean_up: one tolerance or a list; each is applied to its own fresh (identical) fit, giving the rows `<id>.after`,
+    # `<id>.after2`, ... that all name the same `fit` row in `input_of`
     x = np.asarray(x)
     y = np.asarray(y)
     complex_data = bool(np.iscomplexobj(x) or np.iscomplexobj(y))
@@ -157,15 +159,17 @@ def case_rows(cid, group, x, y, rtol=None, max_terms=100, clean_up=True, clean_u
     row["status"] = "ok"
     row.update(state_columns(r, x, complex_data))
     rows = [row]
-    if post_clean_up is not None:
-        with warnings.catch_warnings(record=True) as w2:
+    tols = [] if post_clean_up is None else (post_clean_up if isinstance(post_clean_up, list) else [post_clean_up])
+    for k, tol in enumerate(tols):
+        rk, _, _ = run(x, y, rtol, max_terms, clean_up, clean_up_tol)  # a fresh fit: clean_up changes the object
+        with warnings.catch_warnings(record=True):
             warnings.simplefilter("always")
-            ni = r.clean_up(post_clean_up)
+            ni = rk.clean_up(tol)
         row2 = blank()
-        row2.update(id=cid + ".after", snapshot="after_clean_up", input_of=cid, group=group, dtype=row["dtype"],
-                    status="ok", clean_up_arg=fl(post_clean_up), clean_up_count=str(ni))
+        row2.update(id=cid + (".after" if k == 0 else f".after{k + 1}"), snapshot="after_clean_up", input_of=cid, group=group,
+                    dtype=row["dtype"], status="ok", clean_up_arg=fl(tol), clean_up_count=str(ni))
         row2["warn_doublets"] = str(ni)
-        row2.update(state_columns(r, x, complex_data))
+        row2.update(state_columns(rk, x, complex_data))
         rows.append(row2)
     return rows
 
@@ -213,7 +217,13 @@ def build():
     zc = np.exp(2j * np.pi * u)
     fc = np.log(2 + zc**4) / (1 - 16 * zc**4)
     add("froissart_30_none_found", "doublets", zc, fc, rtol=0, max_terms=30, clean_up=False, post_clean_up=1e-13)
-    add("froissart_45_three_doublets", "doublets", zc, fc, rtol=0, max_terms=45, clean_up=False, post_clean_up=1e-7)
+    # The second tolerance of the 45-term row, 7e-3, is for the distance in the clean_up test: SciPy divides the residue by the
+    # distance from the pole to the nearest sample, and the three tolerances of the other rows flag the same poles with or without
+    # that division. At 7e-3 the three doublets are flagged (ratios about 1e-13); the nearest pole above the tolerance is a real
+    # one, at 1.9e-2 (a factor 2.6 away), so on SciPy's own state the flagged set does not depend on the eigensolver. Without the division
+    # the flagged set is different (SciPy's data: 6 poles; the ratios of the formula without it lie within 8% of the tolerance,
+    # 6.5e-3 to 7.2e-3, so the count is not pinned, only that it is not 3).
+    add("froissart_45_three_doublets", "doublets", zc, fc, rtol=0, max_terms=45, clean_up=False, post_clean_up=[1e-7, 7e-3])
     add("froissart_50_eight_doublets", "doublets", zc, fc, rtol=0, max_terms=50, clean_up=False, post_clean_up=1e-5)
     add("froissart_50_cleanup_in_fit", "doublets", zc, fc, rtol=0, max_terms=50, clean_up=True, clean_up_tol=1e-5)
 
@@ -295,8 +305,15 @@ def close(a: str, b: str) -> bool:
 # The rows whose fit has run into rounding level (rtol = 0 and more terms than the function needs): their support points, weights,
 # poles and values are rounding noise even in SciPy. The CI runner's SciPy 1.16.3 returned different support points for exactly
 # these rows than the host that generated the data (an exact zero weight in one of them, which SciPy drops), so --check compares
-# their input, options and counts, and not the numbers the noise decides.
+# their input, options, status, convergence warning and samples kept (what does not depend on the noisy state), and not the
+# numbers the noise decides.
 NOISE_ROWS = {"exhaust_points_rtol0", "froissart_45_three_doublets", "froissart_50_eight_doublets", "froissart_50_cleanup_in_fit"}
+
+
+# For these rows even the counts derived from the noisy state (doublets found, clean_up_count) depend on the BLAS: the state
+# they are computed from is the one that differed between hosts. (The Rust tests compare clean_up_count of the .after rows with the
+# committed data; warn_doublets of the rounding-level fit rows is compared by no test, only wired in-fit == manual clean_up.)
+NOISE_STATE_COUNTS = {"warn_doublets", "clean_up_count"}
 
 
 def is_noise(row_id: str, input_of: str) -> bool:
@@ -389,7 +406,7 @@ def check(path: Path) -> int:
                 bad += 1
                 print(f"{fo[0]}: {what} differ")
         for c, a, b in zip(names, fo, fn):
-            if (noise and c not in EXACT) or c in EIGEN_COLUMNS:
+            if (noise and (c not in EXACT or c in NOISE_STATE_COUNTS)) or c in EIGEN_COLUMNS:
                 continue
             ok = (a == b) if c in EXACT else close(a, b)
             # the weights are defined up to a scalar: not compared here (the Rust tests fit the factor)
