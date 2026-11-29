@@ -52,7 +52,7 @@
 
 use super::reduce::reduce_2pi;
 use super::tables::EULER_GAMMA;
-use super::{add, div, ln, mul, sqrt};
+use super::{add, div, div_tiny, ln, mul, sqrt};
 use crate::real::{c, k, Real};
 
 /// `J` and `Y` use the power series up to this `|x|`.
@@ -90,17 +90,6 @@ fn ln_half<T: Real>(x: T) -> T {
         ln(x) - T::LN_2()
     } else {
         ln(x * k(0.5))
-    }
-}
-
-/// `a / x` for `x > 0`, also where `1/x` overflows the double-double division (`x` below
-/// `2^-1000`, where it loses the low word or returns NaN): both scaled by `2^600`.
-fn div_tiny<T: Real>(a: T, x: T) -> T {
-    if x.approx_f64() < 2.0_f64.powi(-1000) {
-        let s = k::<T>(2.0_f64.powi(600));
-        mul(div(a, x * s), s)
-    } else {
-        div(a, x)
     }
 }
 

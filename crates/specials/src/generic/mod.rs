@@ -96,6 +96,17 @@ pub(crate) fn div<T: Real>(a: T, b: T) -> T {
     }
 }
 
+/// `a / x` for `x > 0`, also where `1/x` overflows the double-double division (`x` below
+/// `2^-1000`, where it loses the low word or returns NaN): both scaled by `2^600`.
+pub(crate) fn div_tiny<T: Real>(a: T, x: T) -> T {
+    if x.approx_f64() < 2.0_f64.powi(-1000) {
+        let s = k::<T>(2.0_f64.powi(600));
+        mul(div(a, x * s), s)
+    } else {
+        div(a, x)
+    }
+}
+
 /// `a + b` with IEEE rules for infinite operands (see [`mul`]).
 pub(crate) fn add<T: Real>(a: T, b: T) -> T {
     let r = a + b;
