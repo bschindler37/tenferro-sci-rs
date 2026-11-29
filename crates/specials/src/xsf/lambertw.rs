@@ -798,8 +798,9 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
         return f64::NAN;
     }
     if z == Z0 && (k == 0 || k == -1) {
-        // The documented value (SciPy's): xsf's approximation gives -0.9999999999999999 for
-        // k = 0. Z0 is below -1/e, where the exact value is complex.
+        // The documented value: Z0 is 1.24e-17 below -1/e, where the exact value is complex
+        // with a real part that rounds to -1 (xsf's approximation gives -0.9999999999999999
+        // for k = 0; SciPy's complex path gives NaN, scipy/scipy#24770).
         return -1.0;
     }
 

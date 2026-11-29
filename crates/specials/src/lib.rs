@@ -1193,10 +1193,12 @@ pub fn spence<T: Real>(x: T) -> T {
 /// (the complex branches belong to tenferro-sci-rs#17). `W₀(+∞) = +∞`,
 /// `W₀(±0) = +0` and `W₋₁(±0) = -∞`, as SciPy; `W(-1/e) = -1` on both branches.
 /// `f64` follows xsf, which takes the `f64` nearest `-1/e` (`-0.36787944117144233`,
-/// 1.2e-17 below the true value) for the branch point, and returns `-1` for it (xsf's own
-/// approximation gives `-0.9999999999999999` on `k = 0` there); `Df64` compares exactly and
-/// returns NaN for it. Next to the branch point the `f64` kernel takes `-1/e` in two words,
-/// where xsf's one word made `W₀(-0.3678794411714423)` wrong by 1.9e7 ulp
+/// 1.2e-17 below the true value) for the branch point, and returns `-1` for it: the real part
+/// of the exact (complex) value there rounds to `-1`, and it is the value of the `f64`
+/// `-1/e` that a caller means (xsf's own approximation gives `-0.9999999999999999` on `k = 0`;
+/// SciPy 1.16.3's complex `lambertw` gives NaN, reported as scipy/scipy#24770). `Df64`
+/// compares exactly and returns NaN for it. Next to the branch point the `f64` kernel takes
+/// `-1/e` in two words, where xsf's one word made `W₀(-0.3678794411714423)` wrong by 1.9e7 ulp
 /// (`docs/upstream-issues.md`); it is within 4 ulp there.
 ///
 /// # Examples

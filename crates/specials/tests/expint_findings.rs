@@ -578,9 +578,9 @@ fn f64_matches_arb_at_the_benchmark_findings() {
     );
 }
 
-/// The documented value at the `f64` branch point: `-1` on both branches (SciPy's convention;
-/// `Z0` is below `-1/e`, where the exact value is complex). `Df64` compares exactly and returns
-/// NaN there.
+/// The documented value at the `f64` branch point: `-1` on both branches (`Z0` is below `-1/e`,
+/// where the exact value is complex with a real part that rounds to `-1`; SciPy 1.16.3 gives NaN,
+/// scipy/scipy#24770). `Df64` compares exactly and returns NaN there.
 #[test]
 fn lambertw_is_minus_one_at_the_f64_branch_point() {
     assert_eq!(specials::lambertw(Z0, 0), -1.0);

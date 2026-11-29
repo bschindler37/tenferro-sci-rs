@@ -720,8 +720,9 @@ cases:
   `-0.9999999826278985`, `W_0 = -0.9999999846957459` (1.9e7 ulp); `k = -1` gives
   `-1.0000000173721015` against `-1.0000000153042543` (9.3e6 ulp). The error falls as
   `(z + 1/e)^-1/2`: 6.4 ulp at `z + 1/e = 2^-10`, 2.7 at `2^-8` (6000 points, Arb). At `z0`
-  itself `W_0` is `-0.9999999999999999` (SciPy's complex path, and this crate's documentation,
-  give `-1`).
+  itself `W_0` is `-0.9999999999999999`; this crate's documentation gives `-1` (the real part of
+  the exact, complex, value rounds to `-1`), and SciPy 1.16.3's complex path NaN (reported as
+  scipy/scipy#24770, open).
 - **Upstream:** not reported.
 - **Here:** `xsf::lambertw::branch_sqrt` subtracts the low word of `-1/e` where `z - z0 < 2^-8`
   (`W_0`) or `2^-9` (`W_-1`), the ranges where xsf's error exceeds the approximation's own (at
