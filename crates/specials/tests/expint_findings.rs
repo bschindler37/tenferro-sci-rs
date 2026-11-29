@@ -16,6 +16,9 @@
 //! mpmath 1.3.0 at the same precision to 1e-60, as double-double pairs. Without the `xprec`
 //! feature only the `f64` assertions run.
 
+// The references are printed by the generator, digit for digit (Si(x) is pi/2 to f64 at large x).
+#![allow(clippy::approx_constant)]
+
 #[cfg(feature = "xprec")]
 use specials::Real;
 #[cfg(feature = "xprec")]

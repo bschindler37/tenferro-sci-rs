@@ -17,16 +17,18 @@
 //!   the asymptotic series (terms down to `e^-80`) above; overflow at 716.35.
 //! * `Si`, `Ci`: power series to `x = 4` (cancellation below a factor 5), the
 //!   continued fraction of `e^(ix) E₁(ix)` to `x = 80` and its asymptotic series
-//!   above. Beyond `2^50` the phase `x mod 2π` is taken from the high word
-//!   (`sin(hi + lo)` by the addition formulas), so `Ci` has `f64` accuracy there.
+//!   above. Beyond `2^50` the phase `x mod 2π` is reduced exactly (Payne–Hanek,
+//!   `reduce.rs`); `xprec`'s own `sin` and `cos` take the wrong sector beyond about
+//!   `3.4e9` and panic from about `9.6e14`, which made `sici` panic from about `8e29`.
 //! * `Shi`, `Chi`: power series to `x = 40`; above, `Shi = Chi = Ei(x)/2` (the
 //!   `E₁` part is below `e^-80` relative).
 //!
 //! `Ei`, `Ci` and `Chi` have real zeros; the series have an absolute error of a
 //! few `ε` there (stated in the mapping table of `lib.rs`).
 
+use super::reduce::reduce_2pi;
 use super::tables::{EULER_GAMMA, TWO_PI_PIECES};
-use super::{div, ln, mul};
+use super::{div, div_tiny, ln, mul};
 use crate::real::{c, k, Real};
 
 fn euler<T: Real>() -> T {
@@ -214,6 +216,11 @@ pub(crate) fn expn<T: Real>(n: i64, x: T) -> T {
         };
     }
     if n == 0 {
+        if xf < 1.0 {
+            // e^-x / x, also where 1/x overflows the double-double division (it was NaN
+            // below 5.56e-309, where E_0 overflows to +inf).
+            return div_tiny((-x).exp(), x);
+        }
         return exp_neg_over(x, x);
     }
     if n == 1 {
@@ -250,7 +257,7 @@ pub(crate) fn expn<T: Real>(n: i64, x: T) -> T {
 
 const TWO_POW_50: f64 = 1_125_899_906_842_624.0;
 
-/// `(sin x, cos x)`, with the phase from `hi + lo` beyond `2^50`.
+/// `(sin x, cos x)`, with the phase reduced exactly beyond `2^50`.
 fn sin_cos<T: Real>(x: T) -> (T, T) {
     if x.abs().approx_f64() <= TWO_POW_50 {
         // The type's own `sin` and `cos` reduce large arguments inaccurately: subtract
@@ -262,11 +269,10 @@ fn sin_cos<T: Real>(x: T) -> (T, T) {
         }
         return (r.sin(), r.cos());
     }
-    let h = x.approx_f64();
-    let l = x - k::<T>(h);
-    let (sh, ch) = (k::<T>(h.sin()), k::<T>(h.cos()));
-    let (sl, cl) = (l.sin(), l.cos());
-    (sh * cl + ch * sl, ch * cl - sh * sl)
+    // Beyond 2^50 the quotient n = round(x / 2π) needs more than the 53 bits that keep each
+    // product n 2π_i exact: reduce with the bits of 1/(2π) (to about 2^-128 radians).
+    let r = reduce_2pi(x);
+    (r.sin(), r.cos())
 }
 
 /// `(f, g)` with `E₁(ix) = e^(-ix) (g - i f)` (DLMF 6.5.5, 6.12.2-6.12.3), `x >= 4`:

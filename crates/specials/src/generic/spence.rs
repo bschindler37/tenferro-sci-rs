@@ -40,10 +40,14 @@ fn core<T: Real>(x: T) -> T {
     y
 }
 
-/// `spence(x)`: `π²/6` at 0, 0 at 1, NaN for `x < 0`, NaN and `+∞` (as xsf).
+/// `spence(x)`: `π²/6` at 0, 0 at 1, `-∞` at `+∞` (the limit; xsf's `f64` kernel returns
+/// NaN there), NaN for `x < 0` and NaN.
 pub(crate) fn spence<T: Real>(x: T) -> T {
-    if x.is_nan() || x < T::zero() || x.is_infinite() {
+    if x.is_nan() || x < T::zero() {
         return T::nan();
+    }
+    if x.is_infinite() {
+        return T::neg_infinity();
     }
     let pi2_6 = T::PI() * T::PI() / k::<T>(6.0);
     if x == T::zero() {

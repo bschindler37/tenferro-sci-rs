@@ -58,7 +58,7 @@
 //! | `_scaled_exp1(x)` (xsf `scaled_exp1`) | [`scaled_exp1`] | 1e-29 |
 //! | `expn(n, x)` | [`expn`] | 1e-29 (integer `n`) |
 //! | `sici(x)` (`Si`) | [`sici`] | 1e-30 |
-//! | `sici(x)` (`Ci`) | [`sici`] | 1e-29 plus an absolute 2e-31 next to its zeros; beyond `abs(x) = 2^50` `f64` accuracy (1e-15) |
+//! | `sici(x)` (`Ci`) | [`sici`] | 1e-29 plus an absolute 2e-31 next to its zeros (times the amplitude `1/abs(x)` above 4), for every finite `x` (the phase is reduced exactly) |
 //! | `shichi(x)` (`Shi`, `Chi`) | [`shichi`] | 1e-30 (`Chi` plus an absolute 2e-31 next to its zero at 0.5238) |
 //! | `spence(x)` | [`spence`] | 1e-30 |
 //! | `exprel(x)` | [`exprel`] | 1e-30 |
@@ -115,7 +115,8 @@
 //! The exponential integral family takes real arguments only: `sici` and `shichi` return the real
 //! part of `Ci` and `Chi` for `x < 0` as xsf's Cephes kernels (`Df64` too), `lambertw` covers the
 //! branches `k = 0` and `k = -1` where they are real (the complex branches are
-//! tenferro-sci-rs#17), and `exp1` and `spence` are NaN where SciPy's real loops are. Every `Df64`
+//! tenferro-sci-rs#17), and `exp1` and `spence` are NaN where SciPy's real loops are (except that `Df64`
+//! returns the limit `spence(+∞) = -∞`). Every `Df64`
 //! function in the family has its own algorithm (series, continued fractions and Newton or Halley
 //! iterations); none falls back to the `f64` kernel except that `lambertw` uses it as the starting
 //! value.
@@ -1162,9 +1163,9 @@ pub fn shichi<T: Real>(x: T) -> (T, T) {
 /// Spence's function (the dilogarithm) `spence(x) = ∫₁ˣ ln t/(1 − t) dt = Li₂(1 − x)`
 /// for real `x >= 0` (`scipy.special.spence`, DLMF 25.12.1).
 ///
-/// `spence(0) = π²/6`, `spence(1) = 0`, decreasing to `-∞` as `x → ∞`. NaN for
-/// `x < 0` (the function is complex there) and for NaN. (`f64`: xsf's Cephes
-/// kernel returns NaN at `+∞`, where the limit is `-∞`.)
+/// `spence(0) = π²/6`, `spence(1) = 0`, decreasing to `-∞` as `x → ∞`; `Df64` returns
+/// `spence(+∞) = -∞`, while the `f64` kernel (xsf's Cephes `spence`) returns NaN there. NaN
+/// for `x < 0` (the function is complex there) and for NaN.
 ///
 /// # Examples
 ///
@@ -1192,8 +1193,11 @@ pub fn spence<T: Real>(x: T) -> T {
 /// (the complex branches belong to tenferro-sci-rs#17). `W₀(+∞) = +∞`,
 /// `W₀(±0) = +0` and `W₋₁(±0) = -∞`, as SciPy; `W(-1/e) = -1` on both branches.
 /// `f64` follows xsf, which takes the `f64` nearest `-1/e` (`-0.36787944117144233`,
-/// 1.2e-17 below the true value) for the branch point and returns `-1` for it;
-/// `Df64` compares exactly and returns NaN for it.
+/// 1.2e-17 below the true value) for the branch point, and returns `-1` for it (xsf's own
+/// approximation gives `-0.9999999999999999` on `k = 0` there); `Df64` compares exactly and
+/// returns NaN for it. Next to the branch point the `f64` kernel takes `-1/e` in two words,
+/// where xsf's one word made `W₀(-0.3678794411714423)` wrong by 1.9e7 ulp
+/// (`docs/upstream-issues.md`); it is within 4 ulp there.
 ///
 /// # Examples
 ///

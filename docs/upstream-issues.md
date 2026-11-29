@@ -704,8 +704,30 @@ cases:
 - **Upstream:** not reported.
 - **Here:** `f64` keeps xsf's values (the port is close, and the tests state the ranges:
   `expint_f64_limit` in `tests/reference.rs`, `f64_known_limit` in `tests/elementary.rs`);
-  `Df64` returns the finite values for (1) and (2) and, like xsf, NaN for (3), so that the
-  strategies agree on non-finite values.
+  `Df64` returns the finite values for (1) and (2) and the limit `-inf` for (3) (it returned NaN,
+  like xsf, until tenferro-sci-benchmark noted that the documentation said only `f64` was NaN).
+
+## scipy/xsf: the real `lambertw` loses up to 1.9e7 ulp next to the branch point
+
+- **Affects:** xsf `31177fd9` (`include/xsf/lambertw.h`, the real `lambertw(double, long,
+  double)`: Fukushima's approximations in `sqrt(z - z0)`); unchanged on xsf `main` `45447c5`
+  (2026-11-26).
+- **Cause:** `z0 = -0.36787944117144232160` is the `f64` nearest `-1/e`, `1.2428753672788363e-17`
+  below it. `z - z0` is exact, but it is `z + 1/e + 1.24e-17`: at `z = next_up(z0)` the variable
+  is 29% too large.
+- **Evidence** (Arb, python-flint 0.9.0; found by tenferro-sci-benchmark, 2026-11-28, where the
+  `lambert_w` crate is within 1 ulp there): `lambertw(-0.3678794411714423, 0)` is
+  `-0.9999999826278985`, `W_0 = -0.9999999846957459` (1.9e7 ulp); `k = -1` gives
+  `-1.0000000173721015` against `-1.0000000153042543` (9.3e6 ulp). The error falls as
+  `(z + 1/e)^-1/2`: 6.4 ulp at `z + 1/e = 2^-10`, 2.7 at `2^-8` (6000 points, Arb). At `z0`
+  itself `W_0` is `-0.9999999999999999` (SciPy's complex path, and this crate's documentation,
+  give `-1`).
+- **Upstream:** not reported.
+- **Here:** `xsf::lambertw::branch_sqrt` subtracts the low word of `-1/e` where `z - z0 < 2^-8`
+  (`W_0`) or `2^-9` (`W_-1`), the ranges where xsf's error exceeds the approximation's own (at
+  most 3.3 ulp with the exact variable, against xsf's 4.2 ulp up to 1.9e7); above them the result
+  is xsf's bit for bit. `lambertw(z0, k)` is `-1` on both branches, as documented
+  (`tests/expint_findings.rs`).
 
 ## scipy/xsf: the real `lambertw` is 1.4e-15 off an xsref row with tolerance 0, and `sici` has a dead branch
 

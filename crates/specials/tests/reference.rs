@@ -378,8 +378,14 @@ fn expint_exact_values<T: Real>(conv: impl Fn(f64) -> T, back: impl Fn(T) -> f64
     assert_eq!(b(specials::spence(t(1.0))), 0.0);
     let pi2_6 = core::f64::consts::PI * core::f64::consts::PI / 6.0;
     assert!((b(specials::spence(t(0.0))) - pi2_6).abs() < 4e-16);
-    // xsf: spence(+inf) is NaN (the limit is -inf), see docs/upstream-issues.md.
-    assert!(b(specials::spence(t(f64::INFINITY))).is_nan());
+    // spence(+inf): xsf's f64 kernel is NaN (docs/upstream-issues.md); Df64 returns the
+    // limit -inf.
+    let s = b(specials::spence(t(f64::INFINITY)));
+    if T::STRATEGY == specials::Strategy::F64Kernels {
+        assert!(s.is_nan());
+    } else {
+        assert_eq!(s, f64::NEG_INFINITY);
+    }
     // Si(inf) = pi/2, Si(-inf) = -pi/2, Ci(-inf) = NaN.
     let (si, ci) = specials::sici(t(f64::INFINITY));
     assert_eq!((b(si), b(ci)), (core::f64::consts::FRAC_PI_2, 0.0));

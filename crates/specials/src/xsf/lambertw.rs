@@ -16,6 +16,16 @@
 //! Original Lambert W code: Copyright Yosef Meller, 2009, distributed under
 //! the same license as SciPy (BSD-3-Clause); the real version is a SciPy
 //! addition of the same license.
+//!
+//! Deviations of [`lambertw_real`] from upstream, each limited to the inputs where
+//! xsf is wrong (elsewhere the result is xsf's bit for bit):
+//!
+//! * Next to the branch point (`z + 1/e` below `2^-8` for `W₀`, `2^-9` for `W₋₁`)
+//!   the variable `sqrt(z + 1/e)` takes `-1/e` in two words ([`branch_sqrt`]);
+//!   xsf's single word is 1.24e-17 off, which made `W₀(next_up(Z0))` wrong by
+//!   1.9e7 ulp.
+//! * At `z = Z0` both branches return the documented `-1` (xsf: `-0.9999999999999999`
+//!   for `W₀`).
 
 use super::polevl::{polevl, ratevl};
 
@@ -24,6 +34,31 @@ const EXPN1: f64 = 0.36787944117144232159553;
 
 /// The branch point `-1/e` of xsf's real path (`detail::lambertw_real::z0`).
 const Z0: f64 = -0.36787944117144232160;
+
+/// `-1/e - Z0` (mpmath, 300 bits): `Z0` is the `f64` nearest `-1/e`, 1.24e-17 below it.
+const Z0_LO: f64 = 1.2428753672788363e-17;
+
+/// Below these `z - Z0` (for `W_0` and `W_-1`) the variable `sqrt(z + 1/e)` takes the low word
+/// of `-1/e` (see [`branch_sqrt`]). Measured against Arb on 6000 points of `Z0 + [2^-54, 2^-1]`:
+/// below `2^-8` xsf's `W_0` is off by 4.2 ulp (2^-9) up to 1.9e7 ulp (`z = next_up(Z0)`), with the
+/// low word by at most 3.3 ulp; above, both are within 2.9 ulp. For `W_-1` the switch is `2^-9`
+/// (2.9 ulp up to 9.3e6 ulp below it, at most 1.9 ulp with the low word).
+const BRANCH_FIX_W0: f64 = 1.0 / 256.0;
+const BRANCH_FIX_WM1: f64 = 1.0 / 512.0;
+
+/// `sqrt(z + 1/e)` for `z >= Z0`, the variable of the approximations next to the branch point.
+/// xsf takes `sqrt(z - Z0)`: `z - Z0` is exact (Sterbenz), but it is `z + 1/e + 1.24e-17`, all
+/// of the variable at `z = next_up(Z0)`, where `W_0` was `-0.9999999826278985` against
+/// `-0.9999999846957459`. Below `limit` this subtracts the low word `Z0_LO` (one rounding);
+/// above, the variable and the result are xsf's bit for bit (`docs/upstream-issues.md`).
+fn branch_sqrt(z: f64, limit: f64) -> f64 {
+    let d = z - Z0;
+    if d < limit {
+        (d - Z0_LO).sqrt()
+    } else {
+        d.sqrt()
+    }
+}
 
 /// `W₀(z)` for `-1/e < z <= 0` (NaN for NaN).
 pub(crate) fn lambertw0_neg(z: f64, tol: f64) -> f64 {
@@ -762,6 +797,11 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
     if z < Z0 {
         return f64::NAN;
     }
+    if z == Z0 && (k == 0 || k == -1) {
+        // The documented value (SciPy's): xsf's approximation gives -0.9999999999999999 for
+        // k = 0. Z0 is below -1/e, where the exact value is complex.
+        return -1.0;
+    }
 
     if k == 0 {
         if z.abs() < 0.055 {
@@ -770,7 +810,7 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
             return lambertw_series(z);
         }
         if z < 2.1820144653320312500 {
-            return ratevl((z - Z0).sqrt(), &P1, &Q1);
+            return ratevl(branch_sqrt(z, BRANCH_FIX_W0), &P1, &Q1);
         }
         if z < 4.3246045021497925573E+1 {
             return ratevl((z - Z0).sqrt(), &P2, &Q2);
@@ -829,7 +869,7 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
         f64::INFINITY
     } else if k == -1 {
         if z < -0.3542913309442164 {
-            return ratevl((z - Z0).sqrt(), &PM05, &QM05);
+            return ratevl(branch_sqrt(z, BRANCH_FIX_WM1), &PM05, &QM05);
         }
         if z < -1.8872688282289434049E-1 {
             return ratevl(-z / ((z - Z0).sqrt() + X0), &PM1, &QM1);
