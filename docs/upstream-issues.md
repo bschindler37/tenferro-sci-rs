@@ -767,8 +767,15 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Upstream:** not reported.
 - **Here:** `ln(x/2)` is `ln x - ln 2` where `0.5 * x` is inexact (`xsf::k0::ln_half`); where it
   is exact the result is xsf's bit for bit. The `Df64` series (`generic/bessel.rs`) had the same
-  defect in `ln(x/2)` (3.1e28 units of `2^-106` at `3 * 2^-1074`) and takes `ln x - ln 2` below
-  `2^-1021`.
+  defect in `ln(x/2)` (3.1e28 units of `2^-106` at `3 * 2^-1074`). Its first fix took
+  `ln x - ln 2` below `2^-1021` only, but a double-double also rounds its half where its low word
+  is an odd multiple of `2^-1074`, which a high word from `2^-1021` up can carry:
+  tenferro-sci-benchmark (2026-11-29) measured 1.27e13 units at `(2^-1021, 2^-1074)`, 2.0e11 at
+  `(2^-1015, 2^-1074)`, 6.2e6 at `(2^-1000, -2^-1074)` and 6.1e3 at `(2^-990, 3 * 2^-1074)` in
+  `K_0`, `K_0e`, `kn(0, .)`, `Y_0` and `yn(0, .)` (`tests/bessel_findings_2.rs`). It now tests
+  the halving itself (`h + h == x`, both words), as the `f64` kernel does: at most 1.11 units
+  (`K_0`) and 2.17 (`Y_0`) on 303 pairs with odd low words and high words in
+  `[2^-1021, 2^-960]`.
 
 ## scipy/xsf: `y1(x)` is `-inf` for `3.54e-309 <= x < 5.56e-309`
 
