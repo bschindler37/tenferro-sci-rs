@@ -42,8 +42,6 @@ const NEAR_POLE: f64 = 1e10;
 fn noise_prefix(id: &str) -> Option<usize> {
     match id {
         "froissart_45_three_doublets" | "froissart_50_eight_doublets" => Some(20),
-        // which support points the clean_up of the fit removes is decided by rounding noise
-        "froissart_50_cleanup_in_fit" => Some(5),
         "exhaust_points_rtol0" => Some(4),
         _ => None,
     }
@@ -126,6 +124,171 @@ fn max_abs_y(r: &Row) -> f64 {
         .fold(0.0, f64::max)
 }
 
+fn same_values<T: Conv>(got: &[T], want: &[T]) -> bool {
+    got.len() == want.len()
+        && got
+            .iter()
+            .zip(want)
+            .all(|(g, w)| same_value(g.to_c64(), w.to_c64()))
+}
+
+fn same_c64s(got: &[C], want: &[C]) -> bool {
+    got.len() == want.len() && got.iter().zip(want).all(|(g, w)| same_value(*g, *w))
+}
+
+/// `froissart_50_cleanup_in_fit` (`rtol = 0`, `max_terms = 50`, `clean_up = true`, `clean_up_tol = 1e-5`): the fit cannot
+/// converge, after about 20 terms every residual is rounding, and the `clean_up` inside the fit then works on poles that are
+/// rounding artefacts. Two things about that clean-up are stable and two are not (numbers from issue #52, measured on macOS
+/// arm64 and Linux x86_64):
+///
+/// * Stable: *how many* poles are spurious. There are 8 (SciPy's `warn_doublets` is 8 too); their `|res| / dist` is between
+///   7.7e-10 and 6.1e-8 times the threshold `clean_up_tol * gmean(|f|)` (4.38e-7), and the next pole is 4.4 times above the
+///   threshold, so rounding cannot move a pole across it. The greedy selection before the clean-up is stable too.
+/// * Not stable: *which* support points are dropped. For each spurious pole the clean-up drops the support point nearest to
+///   it, but the position of a rounding-level pole is whatever the SVD noise (smallest singular values about 1e-16) puts
+///   there, so it changes with the platform: arm64 drops samples {159, 189, 29, 128, 47, 103, 89, 94}, SciPy (x86_64) keeps
+///   89 and drops 105 and 144. Comparing the support points of the result with SciPy's would only test the agreement of two
+///   machines' rounding, so this row does not. The same holds for the weights, the poles and everything computed from them.
+///   (Whether the fit itself drops a support point with an exactly zero weight is rounding as well; see `n_support` below.)
+///
+/// So the row asserts (1) `n_kept`, (2) the doublet count, (3) `n_support`, (4) the first 4 greedy picks before the clean-up,
+/// against the reference, and (5) that the clean-up inside the fit is exactly `clean_up(1e-5)` applied to the same fit
+/// afterwards (the wiring), on whatever platform the test runs. Platform-independent, not gated by `cfg`.
+///
+/// The first 4 picks are compared after that front drop (see the comment at the check).
+///
+/// `n_support`: the AAA iteration adds one support point per iteration (`max_terms = 50`), the clean-up drops one per doublet,
+/// and the final weights drop every support point whose weight is exactly zero (SciPy's "front drop"; `compute_weights`
+/// here does the same). So `n_support = max_terms - doublets - zero_weight_drops`. SciPy had one exactly zero weight on this
+/// input (49 support points without clean-up, 41 with: `50 - 8 - 1`), this machine has none (50 and 42). Whether the zero
+/// occurs is rounding, so the test asserts SciPy's number exactly from the data, and for ours `n_support = pre - doublets`
+/// exactly (`pre` = support points of the fit without clean-up) with `pre` in `max_terms - 1 ..= max_terms`.
+fn cleanup_in_fit_row<T: Conv>(r: &Row, fit: &Aaa<T>) {
+    let id = r.id();
+    let x: Vec<T> = to_scalar(&r.c64s("x"));
+    let y: Vec<T> = to_scalar(&r.c64s("y"));
+    let cfg = config(r);
+    let (tol, max_terms) = (cfg.clean_up_tol, cfg.max_terms);
+    let report = fit.report();
+
+    // (1) the samples the fit kept
+    assert_eq!(
+        fit.samples().0.len(),
+        r.usize("n_kept"),
+        "{id}: samples kept"
+    );
+    assert_eq!(
+        fit.samples().1.len(),
+        r.usize("n_kept"),
+        "{id}: values kept"
+    );
+
+    // (2) the doublets: stable with a margin of 8 decades (see above)
+    assert_eq!(
+        report.froissart_doublets,
+        r.usize("warn_doublets"),
+        "{id}: doublets"
+    );
+    assert_eq!(report.froissart_doublets, 8, "{id}: doublets");
+
+    // the same input without the in-fit clean-up
+    let plain_cfg = AaaConfig {
+        clean_up: false,
+        ..cfg
+    };
+    let mut plain =
+        Aaa::fit_best_effort(&x, &y, &plain_cfg).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let pre = plain.support_points().len();
+
+    // (3) n_support = max_terms - doublets - (zero-weight drops), see the doc comment
+    let sp_ref = r.c64s("sp");
+    assert_eq!(
+        sp_ref.len(),
+        max_terms - 8 - 1,
+        "{id}: SciPy's support points"
+    );
+    assert!(
+        (max_terms - 1..=max_terms).contains(&pre),
+        "{id}: support points before the clean-up: {pre}"
+    );
+    assert_eq!(
+        fit.support_points().len(),
+        pre - report.froissart_doublets,
+        "{id}: support points after the clean-up"
+    );
+
+    // (4) the first 4 greedy picks before the clean-up: SciPy's, from the row of the same input with clean_up = false
+    let base = row("froissart_50_eight_doublets");
+    assert!(!base.flag("clean_up"), "{id}: base row");
+    assert!(
+        base.c64s("x") == r.c64s("x") && base.c64s("y") == r.c64s("y"),
+        "{id}: the base row is the same input"
+    );
+    // SciPy's weights have an exact zero at the first pick (sample 189), which it drops, so its list starts at our second
+    // pick when ours has no zero weight (`pre = 50`), and at our first when ours drops it too (`pre = 49`).
+    let (base_sp, base_sv) = (base.c64s("sp"), base.c64s("sv"));
+    assert_eq!(
+        base_sp.len(),
+        max_terms - 1,
+        "{id}: SciPy's support points without clean-up"
+    );
+    let front = pre - base_sp.len();
+    let ours = |v: Vec<C>| v[front..front + 4].to_vec();
+    let sp_c: Vec<C> = plain.support_points().iter().map(|v| v.to_c64()).collect();
+    let sv_c: Vec<C> = plain.support_values().iter().map(|v| v.to_c64()).collect();
+    assert!(
+        same_c64s(&ours(sp_c), &base_sp[..4]),
+        "{id}: first 4 greedy picks"
+    );
+    assert!(
+        same_c64s(&ours(sv_c), &base_sv[..4]),
+        "{id}: values of the first 4 greedy picks"
+    );
+
+    // (5) the clean-up inside the fit is `clean_up(1e-5)` of the fit without it: bitwise equal on this platform
+    let count = plain.clean_up(tol).unwrap_or_else(|e| panic!("{id}: {e}"));
+    assert_eq!(count, report.froissart_doublets, "{id}: count");
+    assert!(
+        same_values(fit.support_points(), plain.support_points()),
+        "{id}: in-fit clean-up != clean_up(): support points"
+    );
+    assert!(
+        same_values(fit.support_values(), plain.support_values()),
+        "{id}: in-fit clean-up != clean_up(): support values"
+    );
+    assert!(
+        same_values(fit.weights(), plain.weights()),
+        "{id}: in-fit clean-up != clean_up(): weights"
+    );
+    assert!(
+        same_values(fit.samples().0, plain.samples().0)
+            && same_values(fit.samples().1, plain.samples().1),
+        "{id}: samples"
+    );
+    assert_eq!(fit.errors(), plain.errors(), "{id}: errors");
+    let (a, b) = (fit.report(), plain.report());
+    assert_eq!(
+        (a.converged, a.iterations, a.max_terms),
+        (b.converged, b.iterations, b.max_terms),
+        "{id}: report"
+    );
+    assert!(
+        a.max_error == b.max_error && a.atol == b.atol,
+        "{id}: report errors"
+    );
+    assert!(
+        same_c64s(&fit.poles().unwrap(), &plain.poles().unwrap())
+            && same_c64s(&fit.residues().unwrap(), &plain.residues().unwrap())
+            && same_c64s(&fit.roots().unwrap(), &plain.roots().unwrap()),
+        "{id}: poles, residues, roots"
+    );
+    let grid: Vec<T> = to_scalar(&r.c64s("grid"));
+    assert!(
+        same_values(&fit.eval(&grid), &plain.eval(&grid)),
+        "{id}: evaluation"
+    );
+}
+
 fn run_ok_case<T: Conv>(r: &Row) -> Worst {
     let id = r.id();
     let x: Vec<T> = to_scalar(&r.c64s("x"));
@@ -133,6 +296,10 @@ fn run_ok_case<T: Conv>(r: &Row) -> Worst {
     let cfg = config(r);
     let fit = Aaa::fit_best_effort(&x, &y, &cfg).unwrap_or_else(|e| panic!("{id}: {e}"));
     let scale = max_abs_y(r);
+    if id == "froissart_50_cleanup_in_fit" {
+        cleanup_in_fit_row(r, &fit);
+        return Worst::default();
+    }
     let noise = noise_prefix(id);
     let mut w = Worst::default();
 
