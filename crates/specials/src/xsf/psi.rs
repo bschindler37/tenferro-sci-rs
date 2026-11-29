@@ -3,6 +3,12 @@
 //! Ported from xsf `include/xsf/cephes/psi.h` (`psi`, with the rational
 //! approximation on [1, 2] that xsf took from Boost) and
 //! `include/xsf/digamma.h` (`digamma`, the series around the negative zero).
+//!
+//! The rational approximation on [1, 2] (`PSI_Y`, `PSI_ROOT1` to `PSI_ROOT3`,
+//! `PSI_P`, `PSI_Q`, `digamma_imp_1_2`) is Boost's digamma code, (C) Copyright
+//! John Maddock 2006, Boost Software License 1.0 (`LICENSE-BSL-1.0-boost`), as
+//! xsf's `psi.h` took it; the rest of the file is under xsf's and Cephes'
+//! BSD-3-Clause licenses.
 
 use super::consts::SCIPY_EULER;
 use super::polevl::polevl;
