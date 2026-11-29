@@ -337,7 +337,7 @@ fn df64_matches_mpmath() {
 
 /// The odd functions whose `Df64` value at `-0` is `-0` where SciPy's is `+0`.
 #[cfg(feature = "xprec")]
-const DF64_ODD_AT_MINUS_ZERO: &[&str] = &["sici_si", "shichi_shi"];
+const DF64_ODD_AT_MINUS_ZERO: &[&str] = &["i1", "i1e", "sici_si", "shichi_shi"];
 
 #[test]
 fn special_values_match_scipy() {

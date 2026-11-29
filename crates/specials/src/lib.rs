@@ -99,7 +99,7 @@
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
 //! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost in `abs(n)`; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise, within `1.25 abs(n) + 16` ulp (`docs/upstream-issues.md`) |
-//! | `yn(n, x)` | [`yn`] | 2e-29 (linear cost in `abs(n)`) |
+//! | `yn(n, x)` | [`yn`] | `(4 abs(n) + 128) 2^-106`, about `4.9e-32 abs(n) + 1.6e-30`, times the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` for `abs(n) >= 2`: relative for `x <= n` (`M_n` within 16 % of `abs(Y_n)` there), absolute in units of the amplitude `M_n >= sqrt(2/(π x))` next to the zeros (see [`yn`]; linear cost in `abs(n)`); `n = 0`, `±1` as `y0`, `y1` |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
 //!
@@ -2750,7 +2750,8 @@ pub fn i0e<T: Real>(x: T) -> T {
 
 /// The modified Bessel function of the first kind `I_1(x)` (DLMF 10.25.2); odd in `x`.
 ///
-/// `I_1(±0) = +0` (as SciPy); overflows to `±∞` above `abs(x) = 713.98`; `I_1(±∞)` is NaN as
+/// `I_1(-0)` is `-0` in `Df64`; the `f64` kernel returns `+0` at both zeros, as xsf and SciPy
+/// (`docs/upstream-issues.md`). Overflows to `±∞` above `abs(x) = 713.98`; `I_1(±∞)` is NaN as
 /// in SciPy (see [`i0`]). Algorithms as [`i0`].
 ///
 /// # Examples
@@ -2766,7 +2767,8 @@ pub fn i1<T: Real>(x: T) -> T {
 }
 
 /// The exponentially scaled `exp(-abs(x)) I_1(x)` (`scipy.special.i1e`); odd in `x`, and
-/// `±0` at `±∞`. Never overflows. Algorithms as [`i0`].
+/// `±0` at `±∞`. At `-0` it is `-0` in `Df64` and `+0` in `f64` (xsf's kernel, as SciPy; as
+/// [`i1`]). Never overflows. Algorithms as [`i0`].
 ///
 /// # Examples
 ///
@@ -2900,6 +2902,39 @@ pub fn kn<T: Real>(n: i64, x: T) -> T {
 /// `+∞`. `f64` is xsf's forward recurrence from `Y_0` and `Y_1`; `Df64` evaluates the same
 /// recurrence from its own `Y_0` and `Y_1`. The cost is linear in `abs(n)` until the
 /// recurrence overflows.
+///
+/// # Accuracy
+///
+/// `yn(0, x)` and `yn(±1, x)` are [`y0`] and `±`[`y1`], with their accuracy. For `abs(n) >= 2`
+/// the `Df64` error is below `(4 abs(n) + 128) 2^-106` times the modulus
+/// `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` (DLMF 10.18.1). `M_n >= abs(Y_n)` everywhere: for
+/// `x <= n`, where `Y_n` does not oscillate, `M_n` is within 16 % of `abs(Y_n)` (`J_n/abs(Y_n)`
+/// grows to at most `1/sqrt(3)` at `x = n`) and the bound is relative; above `n`, `M_n` is the
+/// amplitude of the oscillation, `sqrt(2/π) (x^2 - n^2)^(-1/4)` well above `n`, about
+/// `0.9 n^(-1/3)` at the transition and never below `sqrt(2/(π x))` (`x M_n^2` decreases to
+/// `2/π`, Watson §13.74), so next to the zeros the error is absolute in units of the amplitude.
+/// The `f64` kernel is xsf's, without a stated bound.
+///
+/// The reason is the propagation of errors in the recurrence
+/// `Y_(j+1) = (2j/x) Y_j - Y_(j-1)`. An error `e` added to `Y_(j+1)` reaches `Y_n` as
+/// `e (π x/2) (Y_j J_n - J_j Y_n)` (the Casoratian `J_(j+1) Y_j - J_j Y_(j+1) = 2/(π x)`, DLMF
+/// 10.5.5), at most `e (π x/2) M_j M_n`. Where `Y_j` oscillates (`j < x`), `(π x/2) M_j^2` is
+/// about `x / sqrt(x^2 - j^2)`, so each step adds its own roundings (a few units of
+/// `2^-106 M_j`) to `Y_n` in units of `M_n` without amplification, apart from the steps with
+/// `j` close to `x`; where `Y_j` grows (`j > x`), the error relative to `Y_j` carries over
+/// as a relative error of `Y_n` with a factor `j / sqrt(j^2 - x^2)` at most. Summed over the
+/// steps this is linear in `n`: `2 (x - sqrt(x^2 - n^2)) <= 2 n` for the rounding of `2/x`
+/// (the same in every step; at most 2.8 units, see [`kn`]) and up to about `(π/2) n` for the
+/// others, which change sign from step to step and add up like a random walk. The errors of
+/// `Y_0` and `Y_1` (at most about 70 units of their modulus) carry over to `Y_n` in units of
+/// `M_n` and give the constant term. Every rounding at its bound and of the same sign gives
+/// about `17 abs(n)` units. Measured against Arb on a dense grid (`n` = 2 to 5000, about 10^4
+/// points per order: `x` log-uniform up to 1e300, next to the transition `x = n`, and the doubles
+/// and double-double pairs next to the zeros): from `n = 50` up at most `1.6 abs(n)` to
+/// `2.25 abs(n)` units of `2^-106 M_n` (1125 at `n = 500`, 1631 at 1000, 8003 at 5000), up to 72
+/// units for `n <= 10`, 0.53 of the bound at most. On the sets of tenferro-sci-benchmark
+/// (`n` = 2 to 1000) at most 0.69 of the bound, checked with the smaller
+/// `max(abs(Y_n), sqrt(2/(π x)))` in place of `M_n`.
 ///
 /// # Examples
 ///

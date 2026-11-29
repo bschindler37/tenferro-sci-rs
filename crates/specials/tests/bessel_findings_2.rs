@@ -1081,7 +1081,9 @@ fn tol_f64(f: &str, n: i64) -> f64 {
 }
 
 /// The `Df64` relative tolerance: the mapping table of `lib.rs` (1e-30 for `K`, 2e-29 for `Y`,
-/// `kn` as stated there).
+/// `kn` as stated there). For `yn`, 2e-29 is stricter than the documented
+/// `(4 abs(n) + 128) 2^-106 M_n(x)` at these rows (`x` below `n`, where `M_n` is within 16 % of
+/// `abs(Y_n)`, or `n <= 1`) and holds there.
 #[cfg(feature = "xprec")]
 fn tol_df64(f: &str, n: i64) -> f64 {
     match f {

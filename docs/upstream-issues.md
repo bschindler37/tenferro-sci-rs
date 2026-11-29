@@ -964,6 +964,19 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Upstream:** not reported.
 - **Here:** both strategies return SciPy's values (NaN); the rows are in `special_values.csv`.
 
+## scipy/xsf: `i1` and `i1e` return `+0` at `-0`, though both are odd
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/i1.h`) and SciPy 1.16.3:
+  `scipy.special.i1(-0.0)` and `i1e(-0.0)` are `+0.0`. The kernels take `z = fabs(x)` and negate
+  the result only for `x < 0`, which `-0` is not. `j1(-0.0)` is `-0.0` (its series is a multiple
+  of `x`).
+- **Evidence:** the tenferro-sci-benchmark campaign (2026-11-29, workstream F) classifies
+  `I_1(-0)` as `-0`; `tests/data/special_values.csv` records SciPy's `+0`.
+- **Upstream:** not reported (a convention rather than a wrong value).
+- **Here:** the `f64` kernels keep xsf's `+0`. `Df64` returns `-0` (`generic/bessel.rs`), as
+  for `J_1`, and the documentation of `i1` and `i1e` states both (`tests/bessel_findings_3.rs`,
+  `odd_functions_at_signed_zero`; `special_values_match_scipy` expects `-0` from `Df64` there).
+
 ## scipy: SciPy 1.16.3 `yn` and the large-argument tails of `j0`, `j1`, `y0`, `y1`, `i0`, `i1`
 
 - **Evidence:** SciPy 1.16.3 `j0(123456.789)` differs from xsf's by 3.4e-13 (xsf fixed the
