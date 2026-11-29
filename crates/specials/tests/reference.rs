@@ -335,6 +335,10 @@ fn df64_matches_mpmath() {
     }
 }
 
+/// The odd functions whose `Df64` value at `-0` is `-0` where SciPy's is `+0`.
+#[cfg(feature = "xprec")]
+const DF64_ODD_AT_MINUS_ZERO: &[&str] = &["sici_si", "shichi_shi"];
+
 #[test]
 fn special_values_match_scipy() {
     for (name, args, expected) in special_values() {
@@ -347,6 +351,17 @@ fn special_values_match_scipy() {
         {
             let a: Vec<Df64> = args.iter().map(|&x| Df64::from(x)).collect();
             let got = eval::<Df64>(&name, &a);
+            // `Df64` keeps the oddness of these functions at `-0`, where SciPy (xsf) gives `+0`
+            // (`docs/upstream-issues.md`).
+            let expected = if DF64_ODD_AT_MINUS_ZERO.contains(&name.as_str())
+                && args.len() == 1
+                && args[0] == 0.0
+                && args[0].is_sign_negative()
+            {
+                -0.0
+            } else {
+                expected
+            };
             assert!(
                 same(got, expected),
                 "Df64 {name}{args:?} = {got:?}, scipy {expected}"

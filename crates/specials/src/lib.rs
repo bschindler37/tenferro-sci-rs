@@ -1107,7 +1107,8 @@ pub fn expn<T: Real>(n: i64, x: T) -> T {
 /// integral `Ci(x) = γ + ln x + ∫₀ˣ (cos t − 1)/t dt` for real `x` (`scipy.special.sici`,
 /// DLMF 6.2.9 and 6.2.13).
 ///
-/// `Si` is odd, `Si(±∞) = ±π/2`. For `x < 0` the cosine integral is complex; the
+/// `Si` is odd, `Si(±∞) = ±π/2`; `Si(-0)` is `-0` in `Df64` and `+0` in `f64` (xsf's kernel, as
+/// SciPy). For `x < 0` the cosine integral is complex; the
 /// `f64` kernel (xsf's Cephes `sici`) returns the real part `Ci(|x|)` there, and
 /// `Ci(-∞)` is NaN. `Ci(0) = -∞`, `Ci(+∞) = 0`. Both are NaN for NaN.
 ///
@@ -1135,7 +1136,8 @@ pub fn sici<T: Real>(x: T) -> (T, T) {
 /// and the hyperbolic cosine integral `Chi(x) = γ + ln x + ∫₀ˣ (cosh t − 1)/t dt`
 /// for real `x` (`scipy.special.shichi`, DLMF 6.2.15 and 6.2.16).
 ///
-/// `Shi` is odd and `Shi(±∞) = ±∞`; `Chi(0) = -∞` and `Chi(±∞) = +∞`; for `x < 0`
+/// `Shi` is odd and `Shi(±∞) = ±∞` (`Shi(-0)` is `-0` in `Df64` and `+0` in `f64`, as
+/// [`sici`]); `Chi(0) = -∞` and `Chi(±∞) = +∞`; for `x < 0`
 /// the `f64` kernel (xsf's Cephes `shichi`) returns the real part `Chi(|x|)`. `Shi`
 /// and `Chi` overflow to `±∞` from `|x| = 717.05` up (xsf's `f64` kernel returns `±∞` already
 /// from 710.48, where its `cosh` overflows; this port applies `e^x/2` in two halves there,

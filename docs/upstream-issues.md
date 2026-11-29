@@ -757,6 +757,18 @@ cases:
 - **Here:** `tests/xsref.rs` allows 2e-15 for that one row on every platform (`XSF_KNOWN_ROWS`);
   `xsf/sici.rs` drops the dead computation.
 
+## scipy/xsf: `sici` and `shichi` return `Si(-0) = Shi(-0) = +0`, though both are odd
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/sici.h`, `shichi.h`) and SciPy 1.16.3:
+  `scipy.special.sici(-0.0)[0]` and `shichi(-0.0)[0]` are `+0.0`. Both kernels return `0.0` at
+  `x == 0` before applying the sign.
+- **Evidence:** the tenferro-sci-benchmark campaign (2026-11-29, workstream F) classifies
+  `Si(-0)` and `Shi(-0)` as `-0`; `tests/data/special_values.csv` records SciPy's `+0`.
+- **Upstream:** not reported (a convention rather than a wrong value).
+- **Here:** the `f64` kernels keep xsf's `+0`. `Df64` returns `-0` (`generic/expint.rs`), and the
+  documentation of `sici` and `shichi` states both (`tests/expint_findings_3.rs`,
+  `odd_functions_at_signed_zero`; `special_values_match_scipy` expects `-0` from `Df64` there).
+
 ## SciPy 1.16.3: values the pinned xsf fixed in the exponential integral family
 
 - `expi(x)` for `709.78 <= x <= 716.35` returns `inf` (xsf: finite), `expn(n, x)` for

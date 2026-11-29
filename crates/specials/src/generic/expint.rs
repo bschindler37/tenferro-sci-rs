@@ -362,7 +362,8 @@ pub(crate) fn sici<T: Real>(x: T) -> (T, T) {
     let neg = x < T::zero();
     let ax = x.abs();
     if ax == T::zero() {
-        return (T::zero(), T::neg_infinity());
+        // `Si` is odd: `-0` at `-0` (xsf's `f64` kernel returns `+0`).
+        return (x, T::neg_infinity());
     }
     let half_pi = T::FRAC_PI_2();
     if ax.is_infinite() {
@@ -408,7 +409,8 @@ pub(crate) fn shichi<T: Real>(x: T) -> (T, T) {
     let neg = x < T::zero();
     let ax = x.abs();
     if ax == T::zero() {
-        return (T::zero(), T::neg_infinity());
+        // `Shi` is odd, as `Si`.
+        return (x, T::neg_infinity());
     }
     let (shi, chi);
     if ax.approx_f64() <= 40.0 {
