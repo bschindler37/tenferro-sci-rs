@@ -88,7 +88,7 @@
 //! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
-//! | `kn(n, x)` | [`kn`] | 3e-30 (linear cost in `abs(n)`); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise (`docs/upstream-issues.md`) |
+//! | `kn(n, x)` | [`kn`] | 3e-30 up to `abs(n) = 200`, `1.5e-32 abs(n)` above (linear cost in `abs(n)`); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise, whose error grows by up to 0.75 ulp per order (`docs/upstream-issues.md`) |
 //! | `yn(n, x)` | [`yn`] | 2e-29 (linear cost in `abs(n)`) |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
@@ -2594,13 +2594,16 @@ pub fn k1e<T: Real>(x: T) -> T {
 /// The modified Bessel function of the second kind `K_n(x)` of integer order `n` (DLMF
 /// 10.25.3); `K_(-n) = K_n`.
 ///
-/// `+∞` at `x = 0` and where `K_n(x)` overflows, NaN for `x < 0`. `f64` is xsf's `kn` for
-/// `abs(n) <= 31` (power series for `x <= 9.55`, Hankel's expansion beyond, `0` above
-/// `x = 709.78` where the value is still a subnormal up to 745). xsf returns `+∞` for every
-/// `abs(n) > 31` whatever `x`, which `scipy.special.kn` does not (it calls the real-order
-/// `cyl_bessel_k`); for those orders this crate runs the upward recurrence from `K_0` and `K_1`
-/// (`docs/upstream-issues.md`). `Df64` evaluates the same recurrence from its `K_0` and `K_1`
-/// for every `n`; the cost is linear in `abs(n)` until the recurrence overflows.
+/// `+∞` at `x = 0` and where `K_n(x)` overflows, NaN for `x < 0`. `f64` is xsf's `kn` (its power
+/// series) for `x <= 2` and `abs(n) <= 31`. Everywhere else, and where that series reports an
+/// overflow, it runs the upward recurrence `K_(j+1) = K_(j-1) + (2j/x) K_j` on `exp(x) K_j(x)`
+/// from `k0e` and `k1e` (xsf's own `kn` is inaccurate above `x = 2` and returns `+∞` for every
+/// `abs(n) > 31`; `scipy.special.kn` calls the real-order `cyl_bessel_k` instead;
+/// `docs/upstream-issues.md`). The recurrence carries a binary exponent and applies `exp(-x)` at
+/// the end, so the result is `+∞` or `0` only where `K_n(x)` overflows or underflows. Its
+/// relative error grows linearly in `abs(n)`: 73 ulp at `n = 100`, 559 at `n = 1000` (`Df64`:
+/// `8.3e-30` at `n = 1000`). `Df64` runs the same recurrence from its own `K_0` and `K_1` for
+/// every `n`. The cost is linear in `abs(n)` until the result overflows.
 ///
 /// # Examples
 ///

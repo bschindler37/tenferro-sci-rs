@@ -32,7 +32,14 @@
 //!   accurate for every finite `x`.
 //! * **Recurrences in the order** (DLMF 10.6.1, 10.29.1): `K_n` upward from
 //!   `K_0` and `K_1` (stable: all terms positive) and `Y_n` upward from `Y_0`
-//!   and `Y_1` (stable: `Y_n` is the dominant solution).
+//!   and `Y_1` (stable: `Y_n` is the dominant solution). The `K_n` recurrence
+//!   runs on `exp(x) K_j(x)` with a separate binary exponent and applies
+//!   `exp(-x)` at the end as `2^-q exp(-r)`, so it neither overflows nor
+//!   underflows while `K_n(x)` is in range.
+//!
+//! `ln(x/2)` is `ln x - ln 2` where the half of `x` is inexact (below
+//! `2^-1021`), and `a/x` is scaled by `2^600` where `1/x` overflows the
+//! double-double division (below `2^-1000`).
 //!
 //! Accuracy near the zeros of `J` and `Y` is absolute (about `1e-31` times the
 //! amplitude `1/√x` of the oscillation), as in any evaluation that does not
@@ -58,6 +65,14 @@ const ASYMPTOTIC: f64 = 40.0;
 const I_OVERFLOW: f64 = 720.0;
 /// `K` is below the smallest subnormal above this `x`.
 const K_UNDERFLOW: f64 = 760.0;
+
+/// `ln 2` in three words (mpmath, 400 bits): `q ln 2` is exact to `2^-155` in double-double for
+/// an integer `q` below `2^53`, as each product of two `f64` is.
+const LN2_PIECES: [f64; 3] = [
+    core::f64::consts::LN_2,
+    2.3190468138462996e-17,
+    5.707708438416212e-34,
+];
 
 /// `1/(2π)` in binary, most significant word first: `INV_2PI[0]` holds the
 /// bits `b_1 ... b_64` of `Σ b_i 2^-i`. Generated with mpmath (2000 bits).
@@ -90,6 +105,27 @@ fn euler<T: Real>() -> T {
 
 fn int<T: Real>(n: u64) -> T {
     k(n as f64)
+}
+
+/// `ln(x/2)` for `x > 0`. Below `2^-1021` the half of `x` can be inexact (its high word is
+/// subnormal; `2^-1074` halves to 0), so it is `ln x - ln 2` there.
+fn ln_half<T: Real>(x: T) -> T {
+    if x.approx_f64() < 2.0_f64.powi(-1021) {
+        ln(x) - T::LN_2()
+    } else {
+        ln(x * k(0.5))
+    }
+}
+
+/// `a / x` for `x > 0`, also where `1/x` overflows the double-double division (`x` below
+/// `2^-1000`, where it loses the low word or returns NaN): both scaled by `2^600`.
+fn div_tiny<T: Real>(a: T, x: T) -> T {
+    if x.approx_f64() < 2.0_f64.powi(-1000) {
+        let s = k::<T>(2.0_f64.powi(600));
+        mul(div(a, x * s), s)
+    } else {
+        div(a, x)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -233,12 +269,12 @@ fn jy_series<T: Real>(x: T, need_y: bool) -> (T, T, T, T) {
         return (j0, j1, T::zero(), T::zero());
     }
     let two_pi = T::FRAC_2_PI();
-    let lx = ln(half);
+    let lx = ln_half(x);
     let y0 = two_pi * ((lx + euler()) * j0 - hs0);
     // -(2/(π x)) + (2/π) [ln(x/2) J_1 - (x/4) (Σ (H_k + H_(k+1)) u_k - 2γ Σ u_k)]
     let two_gamma = euler::<T>() + euler::<T>();
     let y1 = add(
-        -div(two_pi, x),
+        -div_tiny(two_pi, x),
         two_pi * (lx * j1 - x * k(0.25) * (hs1 - two_gamma * s1)),
     );
     (j0, j1, y0, y1)
@@ -410,7 +446,7 @@ fn k_scaled<T: Real>(nu: i64, x: T) -> T {
     if xf <= SERIES_K {
         let z = x * x * k(0.25);
         let half = x * k(0.5);
-        let lx = ln(half);
+        let lx = ln_half(x);
         let v = if nu == 0 {
             let (i0, hs) = series0(z, false, true);
             hs - (lx + euler()) * i0
@@ -419,7 +455,7 @@ fn k_scaled<T: Real>(nu: i64, x: T) -> T {
             let two_gamma = euler::<T>() + euler::<T>();
             let i1 = half * s1;
             add(
-                div(T::one(), x),
+                div_tiny(T::one(), x),
                 lx * i1 - x * k(0.25) * (hs1 - two_gamma * s1),
             )
         };
@@ -625,8 +661,12 @@ pub(crate) fn k1e<T: Real>(x: T) -> T {
 }
 
 /// `K_n(x)` for any integer `n` (`K_(-n) = K_n`): `+inf` at 0 and on overflow,
-/// NaN for `x < 0`. The cost is linear in `|n|` until the recurrence
-/// overflows.
+/// NaN for `x < 0`. The cost is linear in `|n|` until the result overflows.
+///
+/// `exp(x) K_j(x) = cur 2^e`: where the scaled recurrence would overflow, both
+/// terms are scaled by `2^-512` (exactly). The scaled values only grow with `j`,
+/// so the loop ends with `+inf` as soon as `K_j(x)` is certainly above the
+/// `f64` range.
 pub(crate) fn kn<T: Real>(n: i64, x: T) -> T {
     if x == T::zero() {
         return T::infinity();
@@ -641,16 +681,58 @@ pub(crate) fn kn<T: Real>(n: i64, x: T) -> T {
     }
     let mut cur = k_scaled(1, x);
     let inv = div(k::<T>(2.0), x);
+    let scale = k::<T>(2.0_f64.powi(-512));
+    let mut e: i64 = 0;
     // exp(x) K_(j+1) = exp(x) K_(j-1) + (2j/x) exp(x) K_j.
     for j in 1..n {
-        let next = add(prev, mul(mul(inv, int::<T>(j)), cur));
+        let step = |prev: T, cur: T| add(prev, mul(mul(inv, int::<T>(j)), cur));
+        let mut next = step(prev, cur);
+        if !next.is_finite() {
+            prev = prev * scale;
+            cur = cur * scale;
+            e += 512;
+            next = step(prev, cur);
+            if !next.is_finite() {
+                // `2j/x > 2^512`: then `x < 2^-448`, `exp(-x) = 1` and `K_(j+1)(x) > 2^1024`.
+                return T::infinity();
+            }
+        }
         prev = cur;
         cur = next;
-        if !cur.is_finite() {
+        if e > 0 && log2_scaled(cur, e, x) > 1026.0 {
             return T::infinity();
         }
     }
-    k_unscale(cur, x)
+    if e == 0 && x.approx_f64() <= K_UNDERFLOW {
+        k_unscale(cur, x)
+    } else {
+        unscale_exp(cur, e, x)
+    }
+}
+
+/// `log2(v 2^e exp(-x))`, to about `1e-6`.
+fn log2_scaled<T: Real>(v: T, e: i64, x: T) -> f64 {
+    v.approx_f64().log2() + e as f64 - x.approx_f64() * core::f64::consts::LOG2_E
+}
+
+/// `v 2^e exp(-x)` for a positive `v`: `x = q ln 2 + r` with `abs(r) <= ln 2 / 2`
+/// (`LN2_PIECES`), so the result is `(v exp(-r)) 2^(e - q)`.
+fn unscale_exp<T: Real>(v: T, e: i64, x: T) -> T {
+    let est = log2_scaled(v, e, x);
+    if est < -1080.0 {
+        return T::zero();
+    }
+    if est > 1026.0 {
+        return T::infinity();
+    }
+    // Here q < e + 1100 + log2(v) < 2^53.
+    let q = (x.approx_f64() * core::f64::consts::LOG2_E).round();
+    let mut r = x;
+    for p in LN2_PIECES {
+        r = r - k::<T>(q) * k::<T>(p);
+    }
+    let shift = e - q as i64;
+    super::ldexp(mul(v, (-r).exp()), shift.clamp(-4000, 4000) as i32)
 }
 
 /// `Y_n(x)` for any integer `n` (`Y_(-n) = (-1)^n Y_n`): `-inf` (times

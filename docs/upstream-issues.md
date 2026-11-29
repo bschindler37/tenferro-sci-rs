@@ -717,8 +717,54 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   where `K_32(100) = 7.29e-43` (`n > kn_MAXFAC = 31` is tested before `x`).
 - **Upstream:** not reported.
 - **Here:** `kn` keeps xsf's power series for `x <= 2` and `|n| <= 31` and otherwise runs the stable
-  upward recurrence from the scaled `k0e`, `k1e` (relative error up to 1e-14 at `n = 100`). The
-  asymptotic expansion is not ported.
+  upward recurrence from the scaled `k0e`, `k1e`. The recurrence carries a binary exponent (both
+  terms are scaled by `2^-512` where `exp(x) K_j(x)` would overflow) and applies `exp(-x)` at the
+  end as `2^-q exp(-r)`, so it is `+inf` only where `K_n(x)` overflows: before
+  tenferro-sci-benchmark found it (2026-11-28), `kn(1000, 527.5077850690734)` was `+inf` where
+  `K_1000 = 6.7655e113` (Arb). Its relative error grows linearly in `n` (Arb, 1338 points of
+  `[2^-1074, 1000]`: 73 ulp at `n = 100`, 559 ulp at `n = 1000`). The asymptotic expansion is not
+  ported.
+
+## scipy/xsf: `kn(2, x)` is `+inf` for `1.05e-154 < x < 1.49e-154`, where `K_2(x)` is finite
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/kn.h`); unchanged on xsf `main` `45447c5`
+  (2026-11-26).
+- **Cause:** the power series returns `+inf` once `zmn = (2/x)^n` exceeds `DBL_MAX`, assuming
+  `K_n(x) >= (2/x)^n`; for `n = 2`, `K_2(x) ≈ 2/x^2 = (2/x)^2 / 2`.
+- **Evidence** (Arb, python-flint 0.9.0, 320 bits; `tests/bessel_findings.rs`):
+  `kn(2, 1.1602455276349119e-154)` is `+inf`; `K_2 = 1.4856968056713816e308`.
+- **Upstream:** not reported.
+- **Here:** where the series reports an overflow, `kn` runs the recurrence of the entry above,
+  which returns `+inf` only for a genuine overflow. Elsewhere the series is xsf's bit for bit.
+
+## scipy/xsf: `k0`, `k0e`, `k1`, `k1e`, `kn(0 or 1, x)` at odd subnormal `x`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/k0.h`, `k1.h`, `kn.h`); unchanged on xsf
+  `main` `45447c5`.
+- **Cause:** `log(0.5 * x)`: `0.5 * x` rounds where `x` is an odd multiple of `2^-1074`, and is
+  0 at `x = 2^-1074`.
+- **Evidence** (Arb, 320 bits; `tests/bessel_findings.rs`; found by tenferro-sci-benchmark,
+  2026-11-28): `k0(3 * 2^-1074)` is `743.1697090759197` against `743.4573911483716` (2.5e12 ulp),
+  `k0(2^-1074)` is `+inf` against `744.5560034370396`, `kn(0, 2^-1074)` and `k1`, `k1e`,
+  `kn(1, x)` at `2^-1074` are NaN (`-inf * I_1(x) = -inf * 0`) where `K_1 = +inf` (2.0e323).
+- **Upstream:** not reported.
+- **Here:** `ln(x/2)` is `ln x - ln 2` where `0.5 * x` is inexact (`xsf::k0::ln_half`); where it
+  is exact the result is xsf's bit for bit. The `Df64` series (`generic/bessel.rs`) had the same
+  defect in `ln(x/2)` (3.1e28 units of `2^-106` at `3 * 2^-1074`) and takes `ln x - ln 2` below
+  `2^-1021`.
+
+## scipy/xsf: `y1(x)` is `-inf` for `3.54e-309 <= x < 5.56e-309`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/j1.h`, and `yn(±1, x)`); unchanged on xsf
+  `main` `45447c5`.
+- **Cause:** `FRAC_2_PI * (j1(x) * log(x) - 1/x)`: `1/x` overflows below `1/DBL_MAX`, while
+  `Y_1(x) ≈ -2/(π x)` is finite down to `3.5413150332597804e-309`.
+- **Evidence** (Arb, 320 bits): `y1(4e-309)` is `-inf`; `Y_1 = -1.5915494309189542e308`.
+- **Upstream:** not reported.
+- **Here:** `y1` returns `-(2/π)/x` where `1/x` is infinite (the other terms are below 1e-300);
+  above that range the result is xsf's bit for bit. `Y_0` and `yn(n >= 2, .)` are correct there
+  (`Y_2` overflows). The `Df64` `Y_1` had `f64` accuracy in the same range (the double-double
+  division of `2/π` by `x` overflows) and now scales the quotient by `2^600`.
 
 ## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
 

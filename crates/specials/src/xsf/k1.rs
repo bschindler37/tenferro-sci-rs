@@ -7,9 +7,15 @@
 //! Cephes Math Library Release 2.8: June, 2000. Copyright 1984, 1987,
 //! 2000 by Stephen L. Moshier; C++ translation by SciPy developers (2024).
 //!
-//! Deviation from upstream: NaN and infinities instead of `sf_error`.
+//! Deviations from upstream:
+//!
+//! * NaN and infinities instead of `sf_error`.
+//! * `ln(x/2)` is `k0::ln_half` (see `k0.rs`): xsf's `log(0.5 * x)` is `-inf` at `x = 2^-1074`,
+//!   where `I_1(x)` is 0, and `-inf * 0` made `K_1(2^-1074)` NaN instead of `+inf`. Wherever
+//!   `0.5 * x` is exact the result is xsf's bit for bit.
 
 use super::i1::i1;
+use super::k0::ln_half;
 use super::polevl::chbevl;
 
 // K1_A: Chebyshev coefficients for x(K1(x) - log(x/2) I1(x)) in the interval
@@ -71,11 +77,10 @@ pub(crate) fn k1(x: f64) -> f64 {
     } else if x < 0.0 {
         return f64::NAN;
     }
-    let z = 0.5 * x;
 
     if x <= 2.0 {
         let y = x * x - 2.0;
-        return z.ln() * i1(x) + chbevl(y, &K1_A) / x;
+        return ln_half(x) * i1(x) + chbevl(y, &K1_A) / x;
     }
 
     (-x).exp() * chbevl(8.0 / x - 2.0, &K1_B) / x.sqrt()
@@ -91,7 +96,7 @@ pub(crate) fn k1e(x: f64) -> f64 {
 
     if x <= 2.0 {
         let y = x * x - 2.0;
-        let y = (0.5 * x).ln() * i1(x) + chbevl(y, &K1_A) / x;
+        let y = ln_half(x) * i1(x) + chbevl(y, &K1_A) / x;
         return y * x.exp();
     }
 

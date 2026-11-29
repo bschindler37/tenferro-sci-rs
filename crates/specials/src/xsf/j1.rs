@@ -7,7 +7,13 @@
 //! Cephes Math Library Release 2.8: June, 2000. Copyright 1984, 1987, 1989,
 //! 2000 by Stephen L. Moshier; C++ translation by SciPy developers (2024).
 //!
-//! Deviation from upstream: NaN and infinities instead of `sf_error`.
+//! Deviations from upstream:
+//!
+//! * NaN and infinities instead of `sf_error`.
+//! * `y1` for `x` below `1/f64::MAX` (5.56e-309): xsf's `-1/x` overflows there, and
+//!   `Y_1(x) ≈ -2/(πx)` was `-inf` down to 3.54e-309, where it is finite. This port returns
+//!   `-(2/π)/x` in that range (the other terms are below `1e-300`); above it the result is xsf's
+//!   bit for bit (`docs/upstream-issues.md`).
 
 use super::consts::{SQRT1OPI, SQRT2OPI, THPIO4};
 use super::polevl::{p1evl, polevl};
@@ -133,6 +139,10 @@ pub(crate) fn y1(x: f64) -> f64 {
             return f64::NEG_INFINITY;
         } else if x <= 0.0 {
             return f64::NAN;
+        }
+        if (1.0 / x).is_infinite() {
+            // -2/(πx), finite from 3.54e-309; `w` and `(2/π) J_1 ln x` are below 1e-300.
+            return -(FRAC_2_PI / x);
         }
         let z = x * x;
         let w = x * (polevl(z, &J1_YP) / p1evl(z, &J1_YQ));

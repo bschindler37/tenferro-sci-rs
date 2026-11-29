@@ -7,7 +7,13 @@
 //! Cephes Math Library Release 2.8: June, 2000. Copyright 1984, 1987,
 //! 2000 by Stephen L. Moshier; C++ translation by SciPy developers (2024).
 //!
-//! Deviation from upstream: NaN and infinities instead of `sf_error`.
+//! Deviations from upstream:
+//!
+//! * NaN and infinities instead of `sf_error`.
+//! * `ln(x/2)` is [`ln_half`]: xsf's `log(0.5 * x)` rounds the half where it is inexact (an odd
+//!   subnormal `x`), which made `K_0(3 * 2^-1074)` `743.1697` instead of `743.4574` and
+//!   `K_0(2^-1074)` `+inf` (`docs/upstream-issues.md`). Wherever the half is exact the result is
+//!   xsf's bit for bit.
 
 use super::i0::i0;
 use super::polevl::chbevl;
@@ -64,6 +70,18 @@ const K0_B: [f64; 25] = [
     2.44030308206595545468E0,
 ];
 
+/// `ln(x/2)` for `x > 0`: xsf's `log(0.5 * x)` where `0.5 * x` is exact, and `ln x - ln 2` where
+/// it is not (odd subnormal `x`, about `2^-1022` and below; `0.5 * 2^-1074` rounds to 0). The
+/// difference is one rounding of a number near `-745`, below one ulp of `K_0`, `K_1` there.
+pub(super) fn ln_half(x: f64) -> f64 {
+    let h = 0.5 * x;
+    if h + h == x {
+        h.ln()
+    } else {
+        x.ln() - core::f64::consts::LN_2
+    }
+}
+
 /// K0(x): `+inf` at 0, NaN for `x < 0`.
 pub(crate) fn k0(x: f64) -> f64 {
     if x == 0.0 {
@@ -74,7 +92,7 @@ pub(crate) fn k0(x: f64) -> f64 {
 
     if x <= 2.0 {
         let y = x * x - 2.0;
-        return chbevl(y, &K0_A) - (0.5 * x).ln() * i0(x);
+        return chbevl(y, &K0_A) - ln_half(x) * i0(x);
     }
     let z = 8.0 / x - 2.0;
     (-x).exp() * chbevl(z, &K0_B) / x.sqrt()
@@ -90,7 +108,7 @@ pub(crate) fn k0e(x: f64) -> f64 {
 
     if x <= 2.0 {
         let y = x * x - 2.0;
-        let y = chbevl(y, &K0_A) - (0.5 * x).ln() * i0(x);
+        let y = chbevl(y, &K0_A) - ln_half(x) * i0(x);
         return y * x.exp();
     }
 

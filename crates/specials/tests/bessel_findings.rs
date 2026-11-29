@@ -842,8 +842,9 @@ fn tol_f64(f: &str, n: i64, why: &str) -> f64 {
     }
 }
 
-/// The `f64` recurrence of `kn` loses up to this many ulps per order (see `docs/upstream-issues.md`).
-const KN_F64_ULP_PER_ORDER: f64 = 0.5;
+/// The `f64` recurrence of `kn` loses up to this many ulps per order: measured against Arb on
+/// 1338 points of `[2^-1074, 1000]`, 73 ulp at `n = 100`, 131 at 200, 285 at 500, 559 at 1000.
+const KN_F64_ULP_PER_ORDER: f64 = 0.75;
 
 /// The `Df64` relative tolerance of the mapping table in `lib.rs`: 1e-30 for `K`, 2e-29 for `Y`,
 /// 3e-30 for `kn` up to `n = 200` and `KN_DF64_PER_ORDER * n` above.
@@ -856,6 +857,7 @@ fn tol_df64(f: &str, n: i64) -> f64 {
     }
 }
 
+/// Measured as above: `2.5e-30` at `n = 200`, `5.2e-30` at 500, `8.3e-30` at 1000.
 #[cfg(feature = "xprec")]
 const KN_DF64_PER_ORDER: f64 = 1.5e-32;
 
