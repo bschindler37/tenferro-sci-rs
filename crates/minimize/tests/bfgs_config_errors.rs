@@ -120,8 +120,6 @@ fn scipy_defaults_and_getters() {
             "n = {n}"
         );
     }
-    // n = 0 would give maxiter = 0, which is refused; the default stays valid
-    assert_eq!(BfgsConfig::scipy_default(0).maxiter(), 200);
     let c = with(1e-3, 1e-7, 0.01, 0.5, 17).expect("valid");
     assert_eq!(
         (c.gtol(), c.xrtol(), c.c1(), c.c2(), c.maxiter()),
@@ -200,4 +198,34 @@ fn scipy_default_is_a_const_and_carries_the_wolfe1_line_search() {
         (custom.line_search().ftol(), custom.line_search().gtol()),
         (0.01, 0.5)
     );
+}
+
+/// Documented departure (`src/bfgs/config.rs`): SciPy's `200 * len(x0)` is 0 for an empty problem and SciPy raises
+/// `ValueError` on an empty `x0`; `scipy_default` stays infallible and `scipy_default(0)` has the one-coordinate `maxiter`.
+#[test]
+fn scipy_default_of_zero_is_the_one_coordinate_default() {
+    assert_eq!(BfgsConfig::scipy_default(0).maxiter(), 200);
+    assert_eq!(BfgsConfig::scipy_default(0), BfgsConfig::scipy_default(1));
+    // saturating, no overflow
+    assert_eq!(BfgsConfig::scipy_default(usize::MAX).maxiter(), usize::MAX);
+}
+
+/// An empty `x0` ends after one evaluation with `GradTol` (the ∞-norm of an empty gradient is 0), whatever `maxiter` is,
+/// so the value of `scipy_default(0)` is never observable.
+#[test]
+fn an_empty_x0_ends_with_grad_tol_after_one_evaluation() {
+    use minimize::bfgs::{minimize, Termination};
+    for cfg in [
+        BfgsConfig::scipy_default(0),
+        BfgsConfig::new(1e-5, 0.0, 1e-4, 0.9, 1).unwrap(),
+    ] {
+        let rep = minimize(
+            |_, _x: &Vec<f64>, _g: &mut Vec<f64>| 0.0,
+            vec![],
+            &cfg,
+            &mut (),
+        );
+        assert_eq!(rep.termination, Termination::GradTol);
+        assert_eq!((rep.iterations, rep.evaluations), (0, 1));
+    }
 }

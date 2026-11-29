@@ -153,8 +153,9 @@ jobs:
         run: uv run scripts/gen_minimize_bfgs_reference.py --check
 
   # minimize must stay pure Rust at build time (REPOSITORY_RULES: no C, C++ or Fortran build dependency). colmat is pinned with
-  # default-features = false because its default `npy` feature pulls npyz -> ... -> psm -> cc; Cargo unions features, so any workspace
-  # member that enables colmat's defaults would bring that back. Fail if a native-build crate is in minimize's tree.
+  # default-features = false because its default `npy` feature pulls npyz -> ... -> psm -> cc; Cargo unions features across the workspace, and
+  # `cargo tree -p minimize` does not see a sibling crate's features, so the tree is taken with --workspace: any member that enables colmat's defaults
+  # (here or via a feature) brings the native build back into minimize's build. Fail if a native-build crate is in that tree.
   minimize-pure-rust:
     name: minimize has no native build dependency
     if: inputs.tenferro == 'release'
@@ -166,9 +167,9 @@ jobs:
 
       - name: No cc, cmake, bindgen or *-sys crate in the normal and build tree
         run: |
-          cargo tree --locked -p minimize -e normal,build --prefix none > tree.txt
+          cargo tree --locked --workspace -e normal,build --prefix none > tree.txt
           if grep -E '^(cc|cmake|bindgen|[A-Za-z0-9_-]+-sys) ' tree.txt; then
-            echo "::error::a native-build crate is in minimize's dependency tree (see the lines above)"; exit 1
+            echo "::error::a native-build crate is in the workspace dependency tree (see the lines above)"; exit 1
           fi
           echo "no native-build crate among $(sort -u tree.txt | wc -l) unique packages"
 

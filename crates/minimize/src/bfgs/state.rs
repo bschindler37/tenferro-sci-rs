@@ -408,12 +408,15 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
         // the first-trial formula of `scalar_search_wolfe1`, at every iteration
         let alpha0 = initial_step(self.f, Some(self.f_old), gd0);
         self.trials = Wolfe1Trials::new(WOLFE1_MAXITER);
-        match MoreThuente::start(cfg.line_search(), self.f, gd0, alpha0) {
-            Ok((ls, LsStep::Evaluate { alpha })) => {
-                self.ls = Some(ls);
-                self.set_trial(ctx, alpha);
-            }
-            Ok((_, LsStep::Done(_))) | Err(_) => self.search_failed(),
+        // `MoreThuente::start` always answers `Evaluate` (the search cannot be done before its first trial), so only the
+        // `Err` case (an invalid start: a non-descent direction or a bad step) needs a second branch.
+        if let Ok((ls, LsStep::Evaluate { alpha })) =
+            MoreThuente::start(cfg.line_search(), self.f, gd0, alpha0)
+        {
+            self.ls = Some(ls);
+            self.set_trial(ctx, alpha);
+        } else {
+            self.search_failed();
         }
     }
 
