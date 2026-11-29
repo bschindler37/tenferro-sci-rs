@@ -665,7 +665,8 @@ pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     for j in 1..n {
         let step = |a1: T, a2: T| add(mul(mul(inv, int::<T>(j)), a1), -a2);
         an = step(anm1, anm2);
-        if !an.is_finite() {
+        // (Where `2/x` itself overflows, so does `Y_(j+1)`.)
+        if !an.is_finite() && inv.is_finite() {
             an = mul(step(anm1 * down, anm2 * down), up);
         }
         anm2 = anm1;
