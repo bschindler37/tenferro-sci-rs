@@ -337,6 +337,22 @@ cases:
   previously did so only below `f64::MIN_POSITIVE`).
   `tests/elementary.rs::df64::xprec_defects_are_handled` checks them.
 
+## xprec: `Df64::sin` and `cos` are wrong beyond about 3.4e9 and panic from about 9.6e14
+
+- **Affects:** xprec 0.2.3 and 0.2.4 (`src/circular.rs`, unchanged between them).
+- **Cause:** `reduce_mod_pi2` takes `n = round(x.hi * 2/π)` with `2/π` in one `f64` and the
+  sector as `n as i32`: the sector saturates for `n > 2^31` (`x > 3.37e9`), and from about
+  `2^49` the rounding of `x.hi * 2/π` leaves a remainder above `π/4`, which the kernels'
+  `assert!(x.hi.abs() <= 0.7854)` (`circular.rs:78`, `:111`) turns into a panic.
+- **Evidence** (Arb, python-flint 0.9.0): `Df64::from(4e9).sin()` is `-0.7392870259917508`,
+  `sin(4e9) = +0.7392870259917508`; `Df64::from(1e14).sin()` is `-0.97783`, `sin(1e14) =
+  -0.20941`; `Df64::from(9.6e14).sin()` and every `m 2^k >= 9.57e14` panic. Found through
+  `specials::sici` (tenferro-sci-benchmark, 2026-11-28), which evaluated `sin` of the low word of
+  `x` beyond `2^50` and panicked for `x` from about `8e29`.
+- **Upstream:** not reported.
+- **Here:** `generic/reduce.rs` reduces modulo `2π` exactly (Payne–Hanek) before any `Df64`
+  `sin` or `cos` of a large argument; `Y_n`, `J_n` (Hankel's phase) and `Si`, `Ci` use it.
+
 ## xprec: `Df64::sqrt` loses digits below about 1e-292
 
 - **Affects:** xprec 0.2.3.

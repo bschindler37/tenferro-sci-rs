@@ -24,6 +24,7 @@ pub(crate) mod legendre;
 pub(crate) mod lgam1p;
 pub(crate) mod orthogonal;
 pub(crate) mod poch;
+pub(crate) mod reduce;
 pub(crate) mod stirling2;
 #[rustfmt::skip]
 #[allow(clippy::excessive_precision, clippy::approx_constant)]
