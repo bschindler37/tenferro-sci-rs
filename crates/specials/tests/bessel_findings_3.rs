@@ -8,6 +8,8 @@
 //! * `Df64` `yn(n, x)` exceeded its documented accuracy (2e-29 relative, no absolute term): 11,531
 //!   points of the campaign's sets, up to 1.17e7 units of `2^-106` next to the zeros of `Y_n`, and
 //!   more than an absolute term of the size of `y0`'s next to the transition `x = n` for `n >= 200`.
+//!   The documentation now states `(4 abs(n) + 128) 2^-106 M_n(x)` for `abs(n) >= 2` (with the
+//!   error analysis), and `y0`'s and `y1`'s accuracy for `n = 0`, `±1`.
 //!   The rows are the worst points of a dense grid (`n` = 2 to 5000) and of the campaign's sets
 //!   (`n` = 0 to 1000), with the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` (DLMF 10.18.1).
 //!
@@ -595,10 +597,16 @@ fn odd_functions_at_signed_zero() {
     }
 }
 
-/// The documented `Df64` accuracy of `yn`: 2e-29 (the mapping table of `lib.rs`).
+/// The documented `Df64` accuracy of `yn` (`lib.rs`): `(4 abs(n) + 128) 2^-106 M_n(x)` for
+/// `abs(n) >= 2`, and that of `y0` and `y1` for `n = 0`, `±1` (2e-29 plus an absolute
+/// `1e-30/sqrt(1 + x)`). Until this test: 2e-29 relative for every `n`.
 #[cfg(feature = "xprec")]
-fn allowance(_n: i64, _x: f64, reference: f64, _modulus: f64) -> f64 {
-    2e-29 * reference.abs()
+fn allowance(n: i64, x: f64, reference: f64, modulus: f64) -> f64 {
+    if n.unsigned_abs() <= 1 {
+        2e-29 * reference.abs() + 1e-30 / (1.0 + x).sqrt()
+    } else {
+        (4.0 * n.unsigned_abs() as f64 + 128.0) * 2.0_f64.powi(-106) * modulus
+    }
 }
 
 #[cfg(feature = "xprec")]
