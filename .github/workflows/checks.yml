@@ -152,6 +152,14 @@ jobs:
       - name: Compare the regenerated BFGS data with the committed CSVs
         run: uv run scripts/gen_minimize_bfgs_reference.py --check
 
+      # The zoom line-search data (scalar_search_wolfe2): ids, options, warnings, reasons, parity classes, call counts, the order and
+      # kind of every request, the zoom state and the None-ness of every column exactly; every other float within one calibrated
+      # constant, SCIPY_REPRO_RTOL = 1e-12 relative (phi' of line runs: max(1e-12 |phi'|, 4 n eps dphi_scale)); the observed maximum
+      # per column is printed. The frozen BFGS inputs (bfgs42_inputs.csv) are read, never regenerated. A run whose request sequence
+      # differs on this platform moves to parity = outcome with the reason in its note; the constant is never loosened.
+      - name: Compare the regenerated zoom line-search data with the committed CSVs
+        run: uv run scripts/gen_minimize_zoom_reference.py --check
+
   # minimize must stay pure Rust at build time (REPOSITORY_RULES: no C, C++ or Fortran build dependency). colmat is pinned with
   # default-features = false because its default `npy` feature pulls npyz -> ... -> psm -> cc; Cargo unions features across the workspace, and
   # `cargo tree -p minimize` does not see a sibling crate's features, so the tree is taken with --workspace: any member that enables colmat's defaults
