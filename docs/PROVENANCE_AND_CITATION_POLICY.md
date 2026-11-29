@@ -67,12 +67,13 @@ actual dependencies. The relationship vocabulary is that of tenferro-rs:
 - **Port**: reimplementation of a specific upstream library, following its
   public API and algorithms.
 - **Derived (license)**: contains code following the upstream implementation
-  closely enough to carry its license terms. In this repository the term also
-  covers behaviour *derived by reading* the upstream source without copying
-  it, where the notice is kept for that reason; such rows say so.
-- **Original**: (an addition to the tenferro-rs vocabulary) written
-  independently from a published algorithm or formula; no source code was
-  translated.
+  closely enough to carry its license terms. In this repository the term
+  **also** covers behaviour *derived by reading* the upstream source without
+  copying it, where the notice is kept for that reason (a departure from
+  tenferro-rs, accepted in #50); such rows say so.
+- **Original**: (an addition to the tenferro-rs vocabulary, accepted in #50)
+  written independently from a published algorithm or formula; no source code
+  was translated.
 - **Inspired**: architecture, data structures, or API design modeled on the
   upstream; implementation independent.
 - **Compatible**: interoperates with the upstream's conventions; validated
@@ -86,7 +87,8 @@ Components with more than one provenance relationship get one row per
 relationship; the role is stated only on the first row. A **Port** row is
 also a derived work and names its license files; **Derived (license)** rows
 are used for the further lineage a port carries (for example Cephes through
-xsf) and for behaviour derived by reading. The last column names
+xsf) and for behaviour derived by reading. The last column (**License
+file**, an addition to the tenferro-rs table, accepted in #50) names
 the license or notice file in the crate directory that backs the row (all
 paths are relative to the crate); the crate's own `LICENSE-MIT` and
 `LICENSE-APACHE` are not listed.
@@ -135,8 +137,8 @@ Each license file lists the source files it applies to, as the file itself says.
 | `specials` `f64` kernels | | Cephes Math Library (S. L. Moshier) as carried in xsf `include/xsf/cephes/*` | Derived (license), via xsf | `LICENSE-BSD-3-Clause-cephes`: states `Files: include/xsf/cephes/*` (xsf's directory, not only Moshier's code). Rust files whose headers name a `cephes/` header: `beta.rs`, `ellip.rs` (`ellpk.h`), `erfinv.rs`, `fresnl.rs`, `gamma.rs`, `hyp2f1.rs`, `lanczos.rs`, `ndtr.rs`, `ndtri.rs`, `owens_t.rs`, `poch.rs`, `polevl.rs`, `psi.rs`, `sindg.rs`, `tandg.rs`, `unity.rs`, `zeta.rs`, `zetac.rs`. Of these, `lanczos.rs` (Maddock, from Boost) and `owens_t.rs` (Sobotta) are not Moshier's code; their own headers say so |
 | `specials` `f64` kernels | | Zhang and Jin, *Computation of Special Functions* (Wiley, 1996), Fortran code, through xsf's `specfun.h` and `legendre.h` | Derived (license), via xsf (C++ translation by SciPy) | `LICENSE-NOTICE-zhang-jin-specfun`: `src/xsf/specfun.rs` (`chgm`, `cgama`, `gamma2`, `psi_spec`, `lpmv`, `lpmv0`) and the routines `lqn`, `lqmn` of `src/xsf/legendre.rs` (after LQNA, LQMNA) |
 | `specials` `f64` kernels | | Steven G. Johnson's [Faddeeva package](http://ab-initio.mit.edu/Faddeeva) (MIT) as adapted in xsf `include/xsf/faddeeva.h` | Derived (license), via xsf | `LICENSE-MIT-faddeeva`: `src/xsf/faddeeva.rs` (as the file states) |
-| `specials` `f64` kernels | | Boost `lanczos.hpp` (John Maddock), through xsf `include/xsf/cephes/lanczos.h` | Derived (license), via xsf | `LICENSE-BSL-1.0-boost`: `src/xsf/lanczos.rs` (as the file states; see the note below on `owens_t.rs`) |
-| `specials` `f64` kernels | | [JuliaMath/SpecialFunctions.jl](https://github.com/JuliaMath/SpecialFunctions.jl) (MIT), `trigamma`, as reproduced in xsf `include/xsf/trigamma.h` | Derived (license), via xsf | `LICENSE-MIT-julia-specialfunctions`: states no scope; the headers of `src/xsf/trigamma.rs` and `src/xsf/mod.rs` apply it to `trigamma.rs` |
+| `specials` `f64` kernels | | Boost (John Maddock): `lanczos.hpp` through xsf `include/xsf/cephes/lanczos.h`, and the rational approximation on [1, 2] of Boost's digamma through xsf `include/xsf/cephes/psi.h`; plus Benjamin Sobotta's Owen's T code through xsf `include/xsf/cephes/owens_t.h` | Derived (license), via xsf | `LICENSE-BSL-1.0-boost`, which names three scopes: `src/xsf/lanczos.rs`, `src/xsf/owens_t.rs`, and the rational approximation on [1, 2] in `src/xsf/psi.rs` (not the rest of that file). The headers of `lanczos.rs`, `owens_t.rs` and `psi.rs` cite it |
+| `specials` `f64` kernels | | [JuliaMath/SpecialFunctions.jl](https://github.com/JuliaMath/SpecialFunctions.jl) (MIT), `trigamma`, as reproduced in xsf `include/xsf/trigamma.h` | Derived (license), via xsf | `LICENSE-MIT-julia-specialfunctions`: states no scope; the headers of `src/xsf/trigamma.rs` and `src/xsf/mod.rs` apply it to `trigamma.rs`, and `tests/xsf_regressions.rs` cites it for the trigamma reference values taken from SpecialFunctions.jl `test/gamma.jl` (at the commit named there) |
 | `specials` `Df64` path (`src/generic/`) | Precision-adaptive algorithms, generic over `Real` | NIST DLMF formulas; constants from double-double tables generated with mpmath | Original: written independently from the formulas, no code translated (`src/generic/mod.rs`) | — |
 | `specials` (re-exports) | `fermi_dirac`, `bose_einstein`, `clausen`, `debye`, `coulomb`, `whittaker`, `marcum_q`, `dawson`, `fresnel`, `voigt`, `parabolic_cylinder` | [`few_special_functions`](https://crates.io/crates/few_special_functions) 0.2.1 (MIT per crates.io; repository [MartinMikkelsen/few_special_functions](https://github.com/MartinMikkelsen/few_special_functions)) | Backend (re-exported, pinned exactly in the root `Cargo.toml`); its own provenance is not mapped here (its README states a lineage of FewSpecialFunctions.jl and M. R. Zaghloul's code, not verified here) | — |
 | `specials` | Double-double scalar `Df64` (feature `xprec`) | [`xprec`](https://crates.io/crates/xprec) 0.2.3 (MIT per crates.io; repository [tuwien-cms/xprec-rs](https://github.com/tuwien-cms/xprec-rs)) | Backend (optional dependency) | — |
@@ -155,22 +157,6 @@ family and the Faddeeva-based functions, `owens_t`, orthogonal polynomials
 and `hyp2f1`, Legendre functions and `specfun`, elementary helpers (`log`,
 `log_exp`, `sindg`, `tandg`, `lambertw`), and the families re-exported from
 `few_special_functions`.
-
-**Notes for the maintainer: places where the license files and the headers
-do not line up.** This file states what the license files say; no license
-file is edited by this change.
-
-- `src/xsf/owens_t.rs` and `src/xsf/mod.rs` say that file is Benjamin
-  Sobotta's Owen's T code under the Boost Software License 1.0 and cite
-  `LICENSE-BSL-1.0-boost`, but that file's own first lines say it applies to
-  `src/xsf/lanczos.rs` only.
-- `src/xsf/psi.rs` says its rational approximation on [1, 2] was taken by xsf
-  from Boost, but no header ties `psi.rs` to `LICENSE-BSL-1.0-boost`, whose
-  scope is `lanczos.rs` only.
-- `tests/xsf_regressions.rs` (trigamma, around line 400) takes reference
-  values from SpecialFunctions.jl's `test/gamma.jl` (a named commit), and the
-  file cites `LICENSE-BSD-3-Clause-xsf`, not `LICENSE-MIT-julia-specialfunctions`.
-  Whether the MIT notice should also cover that test is for the maintainer.
 
 ## Algorithm origins
 
