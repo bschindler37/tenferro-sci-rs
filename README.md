@@ -96,3 +96,7 @@ contributors coordinate in the tenferro Matrix room
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
 [MIT license](LICENSE-MIT) at your option. Code ported from other projects
 keeps its upstream license as well; each such crate declares it.
+
+Which external projects each crate builds on, the algorithm-origin references
+and how to cite them are in the
+[Provenance and Citation Policy](docs/PROVENANCE_AND_CITATION_POLICY.md).
