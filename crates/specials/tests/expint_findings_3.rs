@@ -18,6 +18,10 @@
 //! FLINT 3.6.0), checked against mpmath 1.3.0 to 1e-60, as double-double pairs. The rows are
 //! `Df64` inputs; without the `xprec` feature only the `f64` signed-zero assertions run.
 
+// `Si` near `abs(x) = 2^466` rounds to the `f64` of `π/2`: those are reference values, not
+// approximations of the constant.
+#![allow(clippy::approx_constant)]
+
 #[cfg(feature = "xprec")]
 use xprec::Df64;
 
