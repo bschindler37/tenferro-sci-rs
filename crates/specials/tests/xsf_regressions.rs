@@ -396,7 +396,8 @@ fn binom_k_above_1e8_abs_n_test() {
 fn trigamma_real<T: Num>() {
     let rtol = 1e-14;
     let pi = core::f64::consts::PI;
-    // Reference values from
+    // Reference values from SpecialFunctions.jl `test/gamma.jl` (MIT License,
+    // `LICENSE-MIT-julia-specialfunctions`), at the commit named in
     // https://github.com/JuliaMath/SpecialFunctions.jl/blob/c9ff36085c9008b9bdaa457e745f459a1827e52e/test/gamma.jl#L30-L44
     // and from mpmath (the last two).
     let cases = [
