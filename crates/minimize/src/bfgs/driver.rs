@@ -23,7 +23,8 @@ pub struct Report<V> {
     pub x: V,
     /// `f` at `x`.
     pub f: f64,
-    /// The gradient at `x`.
+    /// The gradient at `x`. The exception: if the very first evaluation was rejected as non-finite, no gradient was stored and this
+    /// is a clone of `x0` (the buffer the state was created with), not a gradient.
     pub grad: V,
     /// Why the run ended.
     pub termination: Termination,
