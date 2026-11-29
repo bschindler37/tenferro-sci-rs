@@ -25,7 +25,7 @@
 mod bfgs_common;
 
 use bfgs_common::*;
-use minimize::bfgs::{inverse_update, search_direction, InverseHessian};
+use minimize::bfgs::{inverse_update, search_direction, InverseHessian, Termination};
 
 fn mat(h: &[f64], n: usize) -> InverseHessian {
     InverseHessian::from_row_major(n, h).expect("n*n entries")
@@ -34,13 +34,25 @@ fn mat(h: &[f64], n: usize) -> InverseHessian {
 fn check_run(id: &str) {
     let run = run_by_id(id);
     assert!(run.parity, "{id}: not a parity run");
-    assert_eq!(
-        run.steps.len(),
-        run.nit
-            .saturating_sub(usize::from(run.steps.len() < run.nit && run.nit > 0))
-            .max(run.steps.len())
-            .min(run.nit),
-        "{id}: a step per iteration with an update"
+    // A step per iteration that ends in an update. A run that stops on a break after the step (`GradTol`, `StepTol`) ends
+    // before that iteration's update, so it has `nit - 1` steps (none for `nit = 0`); a `MaxIter` run has `nit` steps, or
+    // `nit - 1` when the gradient tolerance was met on the last allowed iteration (`rosen2_maxiter_eq_nit`).
+    let ends_before_update = run.nit.saturating_sub(1);
+    let expected: &[usize] = match run.expected_termination() {
+        Termination::GradTol | Termination::StepTol => &[ends_before_update],
+        Termination::MaxIter => &[run.nit, ends_before_update],
+        other => panic!("{id}: a parity run ends with {other:?}"),
+    };
+    assert!(
+        expected.contains(&run.steps.len()),
+        "{id}: nit = {}, termination {:?}: {} steps, expected one of {expected:?}",
+        run.nit,
+        run.expected_termination(),
+        run.steps.len()
+    );
+    assert!(
+        run.steps.iter().enumerate().all(|(i, st)| st.k == i),
+        "{id}: the steps are the iterations 0, 1, ... in order"
     );
     let mut errors: Vec<String> = Vec::new();
     for st in &run.steps {
