@@ -42,8 +42,6 @@ const NEAR_POLE: f64 = 1e10;
 fn noise_prefix(id: &str) -> Option<usize> {
     match id {
         "froissart_45_three_doublets" | "froissart_50_eight_doublets" => Some(20),
-        // which support points the clean_up of the fit removes is decided by rounding noise
-        "froissart_50_cleanup_in_fit" => Some(5),
         "exhaust_points_rtol0" => Some(4),
         _ => None,
     }
@@ -126,6 +124,235 @@ fn max_abs_y(r: &Row) -> f64 {
         .fold(0.0, f64::max)
 }
 
+fn same_values<T: Conv>(got: &[T], want: &[T]) -> bool {
+    got.len() == want.len()
+        && got
+            .iter()
+            .zip(want)
+            .all(|(g, w)| same_value(g.to_c64(), w.to_c64()))
+}
+
+fn same_c64s(got: &[C], want: &[C]) -> bool {
+    got.len() == want.len() && got.iter().zip(want).all(|(g, w)| same_value(*g, *w))
+}
+
+/// `froissart_50_cleanup_in_fit` (`rtol = 0`, `max_terms = 50`, `clean_up = true`, `clean_up_tol = 1e-5`): the fit cannot
+/// converge, after about 20 terms every residual is rounding, and the `clean_up` inside the fit then works on poles that are
+/// rounding artefacts. Measured: SciPy flags 8 doublets, our fit 8 on macOS arm64 and 9 on Linux x86_64 (#52, #55).
+///
+/// * Stable: the 8 *deep* spurious poles. Their `|res| / dist` is between 7.7e-10 and 6.1e-8 times the threshold
+///   `clean_up_tol * gmean(|f|)` (4.38e-7), about 8 decades of margin, so no platform's rounding loses one. The greedy
+///   selection before the clean-up is stable too.
+/// * Not stable: the count *beyond* those 8. On macOS arm64 the next pole is 4.4 times above the threshold and is not flagged
+///   (8 doublets); on Linux x86_64 one more pole falls below it (9). Where the boundary falls for the shallow poles is
+///   rounding noise, so there is no exact count to assert (the first version of this row asserted 8 and failed on Linux CI).
+/// * Not stable: *which* support points are dropped. For each spurious pole the clean-up drops the support point nearest to
+///   it, but the position of a rounding-level pole is whatever the SVD noise (smallest singular values about 1e-16) puts
+///   there: arm64 drops samples {159, 189, 29, 128, 47, 103, 89, 94}, SciPy keeps 89 and drops 105 and 144. Comparing the
+///   support points of the result with SciPy's would only test the agreement of two machines' rounding, so this row does not.
+///   The same holds for the weights, the poles and everything computed from them. (Whether the fit itself drops a support
+///   point with an exactly zero weight is rounding as well; see `n_support` below.)
+///
+/// So the row asserts (1) `n_kept`, (2) `doublets >= SciPy's count` and `doublets == plain.clean_up(tol)`, (3) `n_support`,
+/// (4) that the clean-up inside the fit is exactly `clean_up(1e-5)` applied to the same fit afterwards (the wiring), and
+/// (5) the first 4 greedy picks before the clean-up against the reference, on whatever platform the test runs. Not gated by
+/// `cfg`. There is no upper bound on the count: it would be fitted to two observations. The failure output has a line
+/// `froissart_50_cleanup_in_fit: ...` with the counts and the 10 ratios `|res| / dist / (tol * gmean|f|)` closest to the
+/// threshold for the fit without clean-up (below 1 is flagged).
+///
+/// `n_support`: the AAA iteration adds one support point per iteration (`max_terms = 50`); the final weights drop every
+/// support point whose weight is exactly zero (SciPy's "front drop"; `compute_weights` here does the same), which leaves
+/// `pre` points (`pre` = support points of the fit without clean-up, in `max_terms - 1 ..= max_terms`); and the clean-up
+/// removes, for each spurious pole, its nearest support point. That is *not* one point per doublet: two spurious poles with
+/// the same nearest point remove it once (a boolean `drop` mask in `Aaa::clean_up`; SciPy 1.16.3 `AAA.clean_up`,
+/// `_bary_rational.py` lines 563-568, does `closest_spt_point = np.argmin(...)` then `np.delete(self._support_points,
+/// closest_spt_point)`, and `np.delete` with a repeated index deletes once, so this is the algorithm, not a port difference).
+/// So `n_support = pre - distinct`, `distinct` = the number of different nearest points, `1 <= distinct <= doublets`; the test
+/// recomputes that set from the poles of the fit without clean-up. Observed: Linux x86_64 9 doublets removed 7 points
+/// (`pre = 50`, 43 left, not `50 - 9 = 41`; CI run 46321251208). SciPy had one exactly zero weight on
+/// this input (49 support points without clean-up) and on its run the 8 nearest points were distinct (41 = 49 - 8), which is
+/// asserted from the data as `50 - 8 - 1`, not as a rule. macOS arm64 has no zero weight and 8 distinct points (50 and 42).
+fn cleanup_in_fit_row<T: Conv>(r: &Row, fit: &Aaa<T>) {
+    let id = r.id();
+    let x: Vec<T> = to_scalar(&r.c64s("x"));
+    let y: Vec<T> = to_scalar(&r.c64s("y"));
+    let cfg = config(r);
+    let (tol, max_terms) = (cfg.clean_up_tol, cfg.max_terms);
+    let report = fit.report();
+    let scipy_doublets = r.usize("warn_doublets");
+
+    // the same input without the in-fit clean-up
+    let plain_cfg = AaaConfig {
+        clean_up: false,
+        ..cfg
+    };
+    let mut plain =
+        Aaa::fit_best_effort(&x, &y, &plain_cfg).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let pre = plain.support_points().len();
+    let picks_sp: Vec<C> = plain.support_points().iter().map(|v| v.to_c64()).collect();
+    let picks_sv: Vec<C> = plain.support_values().iter().map(|v| v.to_c64()).collect();
+
+    // the ratios `clean_up` compares with the threshold, for the poles of the fit without clean-up; and the set of support points
+    // that are the nearest one of a flagged pole (`clean_up` removes that set: two poles with the same nearest point remove it
+    // once, so the number of removed points can be smaller than the number of doublets)
+    let (ratios, removed) = {
+        let (pz, pv) = plain.samples();
+        let gmean =
+            (pv.iter().map(|v| v.to_c64().norm().ln()).sum::<f64>() / pv.len() as f64).exp();
+        let (poles, res) = (plain.poles().unwrap(), plain.residues().unwrap());
+        let mut v: Vec<f64> = poles
+            .iter()
+            .zip(&res)
+            .map(|(p, rs)| {
+                let d = pz
+                    .iter()
+                    .map(|z| (*p - z.to_c64()).norm())
+                    .fold(f64::INFINITY, f64::min);
+                rs.norm() / d / (tol * gmean)
+            })
+            .collect();
+        let mut removed = std::collections::BTreeSet::new();
+        for (p, ratio) in poles.iter().zip(&v) {
+            if *ratio < 1.0 {
+                let mut nearest = (0, f64::INFINITY);
+                for (k, s) in plain.support_points().iter().enumerate() {
+                    let d = (s.to_c64() - *p).norm();
+                    if d < nearest.1 {
+                        nearest = (k, d);
+                    }
+                }
+                removed.insert(nearest.0);
+            }
+        }
+        v.sort_by(|a, b| a.ln().abs().total_cmp(&b.ln().abs()));
+        v.truncate(10);
+        v.sort_by(f64::total_cmp);
+        let text = v
+            .iter()
+            .map(|r| format!("{r:.3e}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (text, removed.len())
+    };
+    let count = plain.clean_up(tol).unwrap_or_else(|e| panic!("{id}: {e}"));
+    eprintln!(
+        "{id}: pre = {pre}, doublets = {} (post-hoc {count}, SciPy {scipy_doublets}), distinct support points removed = {removed}, support points after = {}; \
+         10 poles closest to the threshold, ratio |res|/dist/(tol*gmean|f|), below 1 is flagged: {ratios}",
+        report.froissart_doublets,
+        fit.support_points().len()
+    );
+
+    // (1) the samples the fit kept, and the reference constant
+    assert_eq!(
+        fit.samples().0.len(),
+        r.usize("n_kept"),
+        "{id}: samples kept"
+    );
+    assert_eq!(
+        fit.samples().1.len(),
+        r.usize("n_kept"),
+        "{id}: values kept"
+    );
+    assert_eq!(
+        r.c64s("sp").len(),
+        max_terms - scipy_doublets - 1,
+        "{id}: SciPy's support points"
+    );
+
+    // (2) the doublets: the 8 deep ones are never lost; the count beyond them is noise (see above); and the count is the one
+    // of the clean-up applied afterwards
+    assert_eq!(report.froissart_doublets, count, "{id}: count");
+    assert!(
+        report.froissart_doublets >= scipy_doublets,
+        "{id}: {} doublets, fewer than SciPy's {scipy_doublets}",
+        report.froissart_doublets
+    );
+
+    // (3) n_support = max_terms - doublets - (zero-weight drops), see the doc comment
+    assert!(
+        (max_terms - 1..=max_terms).contains(&pre),
+        "{id}: support points before the clean-up: {pre}"
+    );
+    // every doublet removes at most one point and several can share the same nearest point, so the count of removed points is
+    // the number of distinct nearest points, not the number of doublets
+    assert!(
+        (1..=report.froissart_doublets).contains(&removed),
+        "{id}: {removed} distinct points removed for {} doublets",
+        report.froissart_doublets
+    );
+    assert_eq!(
+        fit.support_points().len(),
+        pre - removed,
+        "{id}: support points after the clean-up"
+    );
+
+    // (4) the clean-up inside the fit is `clean_up(1e-5)` of the fit without it: bitwise equal on this platform
+    assert!(
+        same_values(fit.support_points(), plain.support_points()),
+        "{id}: in-fit clean-up != clean_up(): support points"
+    );
+    assert!(
+        same_values(fit.support_values(), plain.support_values()),
+        "{id}: in-fit clean-up != clean_up(): support values"
+    );
+    assert!(
+        same_values(fit.weights(), plain.weights()),
+        "{id}: in-fit clean-up != clean_up(): weights"
+    );
+    assert!(
+        same_values(fit.samples().0, plain.samples().0)
+            && same_values(fit.samples().1, plain.samples().1),
+        "{id}: samples"
+    );
+    assert_eq!(fit.errors(), plain.errors(), "{id}: errors");
+    let (a, b) = (fit.report(), plain.report());
+    assert_eq!(
+        (a.converged, a.iterations, a.max_terms),
+        (b.converged, b.iterations, b.max_terms),
+        "{id}: report"
+    );
+    assert!(
+        a.max_error == b.max_error && a.atol == b.atol,
+        "{id}: report errors"
+    );
+    assert!(
+        same_c64s(&fit.poles().unwrap(), &plain.poles().unwrap())
+            && same_c64s(&fit.residues().unwrap(), &plain.residues().unwrap())
+            && same_c64s(&fit.roots().unwrap(), &plain.roots().unwrap()),
+        "{id}: poles, residues, roots"
+    );
+    let grid: Vec<T> = to_scalar(&r.c64s("grid"));
+    assert!(
+        same_values(&fit.eval(&grid), &plain.eval(&grid)),
+        "{id}: evaluation"
+    );
+
+    // (5) the first 4 greedy picks before the clean-up: SciPy's, from the row of the same input with clean_up = false
+    let base = row("froissart_50_eight_doublets");
+    assert!(!base.flag("clean_up"), "{id}: base row");
+    assert!(
+        base.c64s("x") == r.c64s("x") && base.c64s("y") == r.c64s("y"),
+        "{id}: the base row is the same input"
+    );
+    // SciPy's weights have an exact zero at the first pick (sample 189), which it drops, so its list starts at our second
+    // pick when ours has no zero weight (`pre = 50`), and at our first when ours drops it too (`pre = 49`).
+    let (base_sp, base_sv) = (base.c64s("sp"), base.c64s("sv"));
+    assert_eq!(
+        base_sp.len(),
+        max_terms - 1,
+        "{id}: SciPy's support points without clean-up"
+    );
+    let front = pre - base_sp.len();
+    assert!(
+        same_c64s(&picks_sp[front..front + 4], &base_sp[..4]),
+        "{id}: first 4 greedy picks"
+    );
+    assert!(
+        same_c64s(&picks_sv[front..front + 4], &base_sv[..4]),
+        "{id}: values of the first 4 greedy picks"
+    );
+}
+
 fn run_ok_case<T: Conv>(r: &Row) -> Worst {
     let id = r.id();
     let x: Vec<T> = to_scalar(&r.c64s("x"));
@@ -133,6 +360,10 @@ fn run_ok_case<T: Conv>(r: &Row) -> Worst {
     let cfg = config(r);
     let fit = Aaa::fit_best_effort(&x, &y, &cfg).unwrap_or_else(|e| panic!("{id}: {e}"));
     let scale = max_abs_y(r);
+    if id == "froissart_50_cleanup_in_fit" {
+        cleanup_in_fit_row(r, &fit);
+        return Worst::default();
+    }
     let noise = noise_prefix(id);
     let mut w = Worst::default();
 
