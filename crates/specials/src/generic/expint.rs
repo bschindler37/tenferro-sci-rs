@@ -313,15 +313,22 @@ fn aux_fg<T: Real>(x: T) -> (T, T) {
         return (f, g);
     }
     // e^(ix) E₁(ix) = 1/f_cf with f_cf = b0 + a1/(b1 + ...), b_j = (2j + 1) + i x, a_j = -j^2.
+    // Lentz's method only counts the terms: its product of one factor per term accumulates the
+    // roundings of every step (up to about 200 units of 2^-106 in `f` and 380 in `g` at x = 4,
+    // where it takes 187 terms), and `Ci = f sin x - g cos x` cancels next to its zeros to the
+    // absolute error of the two terms. The fraction is then evaluated backward with twice the
+    // terms plus 10, where Lentz's stopping test has not yet reached the truncation error: within
+    // 5.3 units in `f` and `g` on 4000 points of [4, 80] (4N + 10 terms give the same maximum).
     let tiny = k::<T>(1e-100);
     let recip = |re: T, im: T| {
         let n2 = re * re + im * im;
         (re / n2, -im / n2)
     };
-    let (mut fr, mut fi) = (T::one(), x);
-    let (mut cr, mut ci) = (fr, fi);
+    let (mut cr, mut ci) = (T::one(), x);
     let (mut dr, mut di) = (T::zero(), T::zero());
+    let mut terms: u32 = 1;
     for j in 1..100_000 {
+        terms = j;
         let jf = f64::from(j);
         let a = -k::<T>(jf * jf);
         let br = k::<T>(2.0 * jf + 1.0);
@@ -341,16 +348,23 @@ fn aux_fg<T: Real>(x: T) -> (T, T) {
         let (r, i) = recip(dr, di);
         dr = r;
         di = i;
-        // delta = C D; f = f delta
+        // delta = C D
         let (er, ei) = (cr * dr - ci * di, cr * di + ci * dr);
-        let (nr, ni) = (fr * er - fi * ei, fr * ei + fi * er);
-        fr = nr;
-        fi = ni;
         if (er - T::one()).abs() <= eps && ei.abs() <= eps {
             break;
         }
     }
-    let (wr, wi) = recip(fr, fi);
+    // Backward: t_m = b_m, t_(j-1) = b_(j-1) + a_j / t_j, f_cf = t_0.
+    let m = 2 * terms + 10;
+    let (mut tr, mut ti) = (k::<T>(2.0 * f64::from(m) + 1.0), x);
+    for j in (1..=m).rev() {
+        let jf = f64::from(j);
+        let (rr, ri) = recip(tr, ti);
+        let a = -k::<T>(jf * jf);
+        tr = k::<T>(2.0 * jf - 1.0) + a * rr;
+        ti = x + a * ri;
+    }
+    let (wr, wi) = recip(tr, ti);
     (-wi, wr)
 }
 
