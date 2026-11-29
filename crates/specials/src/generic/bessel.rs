@@ -656,8 +656,18 @@ pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     let mut anm1 = y1(x);
     let inv = div(k::<T>(2.0), x);
     let mut an = anm1;
+    // 2^-64 and 2^64: where the step overflows, it is repeated on the values scaled by 2^-64
+    // (exact: they are far above the subnormal range) and scaled back. The product
+    // `(2j/x) Y_j` can overflow while `Y_(j+1) = (2j/x) Y_j - Y_(j-1)` does not (by up to a
+    // factor `1 + x^2/(4j^2)`: `yn(1000, 373.53)` was `-inf`, `Y_1000 = -1.79769e308`).
+    let down = k::<T>(2.0_f64.powi(-64));
+    let up = k::<T>(2.0_f64.powi(64));
     for j in 1..n {
-        an = add(mul(mul(inv, int::<T>(j)), anm1), -anm2);
+        let step = |a1: T, a2: T| add(mul(mul(inv, int::<T>(j)), a1), -a2);
+        an = step(anm1, anm2);
+        if !an.is_finite() {
+            an = mul(step(anm1 * down, anm2 * down), up);
+        }
         anm2 = anm1;
         anm1 = an;
         if !an.is_finite() {

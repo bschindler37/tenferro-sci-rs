@@ -5,8 +5,18 @@
 //! Cephes Math Library Release 2.8: June, 2000. Copyright 1984, 1987,
 //! 2000 by Stephen L. Moshier; C++ translation by SciPy developers (2024).
 //!
-//! Deviation from upstream: NaN and infinities instead of `sf_error`; the
-//! order is an `i64`.
+//! Deviations from upstream:
+//!
+//! * NaN and infinities instead of `sf_error`; the order is an `i64`.
+//! * xsf's step `r * anm1 / x - anm2` overflows to `-inf` before `Y_n(x)` does: the product
+//!   `r * anm1` overflows for `x > 1` while the quotient by `x` is finite, and the quotient can
+//!   round to `-inf` while the difference with `anm2` does not. `yn(200, 4.19)` was `-inf`, where
+//!   `Y_200 = -7.4e307` (the window reaches 0.7 % above the overflow point of `Y_200`, 0.9 % for
+//!   `n = 500` and 0.6 % for `n = 1000`; `docs/upstream-issues.md`). Where the step is infinite,
+//!   this port repeats it on the values scaled by `2^-64`, which is exact (they are far above the
+//!   subnormal range), and scales back: the result is that of the same operations without an
+//!   exponent limit, `-inf` only where `Y_n(x)` itself overflows. Wherever xsf's step is finite
+//!   the result is xsf's bit for bit.
 
 use super::j0::y0;
 use super::j1::y1;
@@ -45,6 +55,9 @@ pub(crate) fn yn(n: i64, x: f64) -> f64 {
     let mut an;
     loop {
         an = r * anm1 / x - anm2;
+        if an.is_infinite() {
+            an = (r * TWO_M64 * anm1 / x - anm2 * TWO_M64) * TWO_P64;
+        }
         anm2 = anm1;
         anm1 = an;
         r += 2.0;
@@ -56,3 +69,11 @@ pub(crate) fn yn(n: i64, x: f64) -> f64 {
 
     sign * an
 }
+
+/// `2^-64` and `2^64`, for an exact rescaling of a step that overflows. The step overflows only
+/// where `|r anm1| > 2^1023 x`, so the scaled product `r 2^-64 anm1` is above `2^959 x >= 2^-115`
+/// and the scaled quotient above `2^959`: neither is subnormal, and with `r < 2^64` the product
+/// is below `f64::MAX`. `anm2 2^-64` is inexact only for `|anm2| < 2^-958`, where it is
+/// negligible against the quotient.
+const TWO_M64: f64 = 5.421010862427522e-20;
+const TWO_P64: f64 = 18446744073709551616.0;

@@ -790,6 +790,29 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   (`Y_2` overflows). The `Df64` `Y_1` had `f64` accuracy in the same range (the double-double
   division of `2/π` by `x` overflows) and now scales the quotient by `2^600`.
 
+## scipy/xsf: `yn(n, x)` is `-inf` above the overflow point of `Y_n`, where `Y_n(x)` is finite
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`); unchanged on xsf `main` `45447c5`.
+- **Cause:** the forward recurrence `an = r * anm1 / x - anm2` overflows before `Y_n` does. For
+  `x > 1` the product `r * anm1` overflows while the quotient by `x` is finite; for any `x` the
+  quotient can round to `-inf` while the difference with `anm2` does not (by up to a factor
+  `1 + x^2/(4 n^2)`).
+- **Evidence** (Arb, python-flint 0.9.0, the recurrence in ball arithmetic, checked against mpmath
+  1.3.0; `tests/bessel_findings_2.rs`; found by tenferro-sci-benchmark, 2026-11-29): `yn(200, 4.19)`
+  is `-inf` where `Y_200 = -7.438448904968949e307`, `yn(1000, 375.0)` is `-inf` where
+  `Y_1000 = -4.7068251787105434e306`. The window starts at the overflow point of `Y_n` and reaches
+  a few doubles above it at `n = 50`, 9e-10 relative at `n = 100`, 0.7 % at `n = 200`, 0.9 % at
+  `n = 500` and 0.6 % at `n = 1000`. `scipy.special.yn` is not this function (it calls the AMOS
+  wrapper).
+- **Upstream:** not reported (a draft is prepared, not posted).
+- **Here:** where the step is infinite, `yn` repeats it on the values scaled by `2^-64` (exact) and
+  scales back, so it is `-inf` only where `Y_n(x)` overflows; elsewhere the result is xsf's bit for
+  bit (compared with the compiled xsf headers on 179k inputs per order for `n` = 2 to 1000: every
+  difference is an input where xsf returns an infinity). For every `n` from 2 to 1000, 22 points
+  at and around the overflow point have no class mismatch left (Arb), and the newly finite values
+  are within `n + 0.2` ulp. The `Df64` recurrence had the same defect in a narrower window (the
+  product `(2j/x) Y_j` overflows first; `yn(1000, 373.53)` was `-inf`) and now does the same.
+
 ## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
 
 - **Affects:** SciPy 1.16.3 (`scipy.special.kn`, through `cyl_bessel_k`).
