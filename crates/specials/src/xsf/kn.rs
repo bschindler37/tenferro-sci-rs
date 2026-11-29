@@ -24,7 +24,11 @@
 //!   overflow, both terms are scaled by `2^-512` (exactly) and `exp(-x)` is
 //!   applied at the end as `2^-q exp(-r)`, so `kn` is `+inf` only where `K_n(x)`
 //!   overflows. Where the scaled values stay finite the result is bit for bit
-//!   that of the plain recurrence.
+//!   that of the plain recurrence. Where the rescaled value is within
+//!   `exp(r) <= sqrt(2)` of `f64::MAX`, it is quartered (exactly) before the
+//!   product with `exp(-r)`, which overflowed (`n >= 1200`: `kn(2000, 1212.86)`
+//!   was `5.09e89` for `5.64e89`). The error bound (`1.25 n + 16` ulp) and its
+//!   analysis are in the documentation of `crate::kn`.
 //! * `ln(x/2)` is `k0::ln_half` (xsf's `log(0.5 * x)` rounds the half of an odd
 //!   subnormal `x`, and is `-inf` at `2^-1074`, where `kn(0, x)` and `kn(1, x)`
 //!   were NaN).
@@ -210,7 +214,15 @@ fn unscale_exp(v: f64, e: i64, x: f64) -> f64 {
     const LN2_LO: f64 = 2.3190468138462996e-17;
     let q = (x * core::f64::consts::LOG2_E).round();
     let r = (-q).mul_add(LN2_HI, x) - q * LN2_LO;
-    ldexp(v * (-r).exp(), e - q as i64)
+    let p = v * (-r).exp();
+    if p.is_infinite() {
+        // `v` is within a factor `exp(r) <= sqrt(2)` of `f64::MAX` (the recurrence rescales only
+        // when the next term overflows): quarter it, which is exact, so that `ldexp` does not
+        // read the bits of `inf` (`kn(2000, 1212.86)` was 5.09e89 for 5.64e89, `Df64` `+inf`).
+        ldexp(v * 0.25 * (-r).exp(), e - q as i64 + 2)
+    } else {
+        ldexp(p, e - q as i64)
+    }
 }
 
 /// `v 2^k` for a positive normal `v`, rounded once.

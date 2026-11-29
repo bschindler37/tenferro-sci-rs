@@ -842,9 +842,17 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   terms are scaled by `2^-512` where `exp(x) K_j(x)` would overflow) and applies `exp(-x)` at the
   end as `2^-q exp(-r)`, so it is `+inf` only where `K_n(x)` overflows: before
   tenferro-sci-benchmark found it (2026-11-28), `kn(1000, 527.5077850690734)` was `+inf` where
-  `K_1000 = 6.7655e113` (Arb). Its relative error grows linearly in `n` (Arb, 1338 points of
-  `[2^-1074, 1000]`: 73 ulp at `n = 100`, 559 ulp at `n = 1000`). The asymptotic expansion is not
-  ported.
+  `K_1000 = 6.7655e113` (Arb). Its relative error grows linearly in `n`. The first statement
+  of it (73 ulp at `n = 100`, 559 at `n = 1000`, "up to 0.75 ulp per order"; `Df64` 3e-30 up to
+  `n = 200`, `1.5e-32 n` above) came from 1338 points and was exceeded on the sets of
+  tenferro-sci-benchmark (2026-11-29: 107 ulp at `n = 100`, 588 at 1000; `Df64` 275 units of
+  `2^-106` at `n = 100`, 527 at 200, 1111 at 500, 1678 at 1000). The bound is now
+  `1.25 n + 16` ulp and `(3.5 n + 40) 2^-106`, from an error analysis of the recurrence (the
+  documentation of `kn`) checked on a dense grid of `n` from 2 to 5000. The same check found
+  that where the rescaled value ended within `sqrt(2)` of `f64::MAX`, the final product with
+  `exp(-r)` overflowed (`n >= 1200`): `f64` read the bits of `inf` (`kn(2000, 1212.86)` was
+  `5.09e89` for `5.64e89`) and `Df64` returned `+inf`; the value is now quartered first. The
+  asymptotic expansion is not ported.
 
 ## scipy/xsf: `kn(2, x)` is `+inf` for `1.05e-154 < x < 1.49e-154`, where `K_2(x)` is finite
 
@@ -871,8 +879,15 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Upstream:** not reported.
 - **Here:** `ln(x/2)` is `ln x - ln 2` where `0.5 * x` is inexact (`xsf::k0::ln_half`); where it
   is exact the result is xsf's bit for bit. The `Df64` series (`generic/bessel.rs`) had the same
-  defect in `ln(x/2)` (3.1e28 units of `2^-106` at `3 * 2^-1074`) and takes `ln x - ln 2` below
-  `2^-1021`.
+  defect in `ln(x/2)` (3.1e28 units of `2^-106` at `3 * 2^-1074`). Its first fix took
+  `ln x - ln 2` below `2^-1021` only, but a double-double also rounds its half where its low word
+  is an odd multiple of `2^-1074`, which a high word from `2^-1021` up can carry:
+  tenferro-sci-benchmark (2026-11-29) measured 1.27e13 units at `(2^-1021, 2^-1074)`, 2.0e11 at
+  `(2^-1015, 2^-1074)`, 6.2e6 at `(2^-1000, -2^-1074)` and 6.1e3 at `(2^-990, 3 * 2^-1074)` in
+  `K_0`, `K_0e`, `kn(0, .)`, `Y_0` and `yn(0, .)` (`tests/bessel_findings_2.rs`). It now tests
+  the halving itself (`h + h == x`, both words), as the `f64` kernel does: at most 1.11 units
+  (`K_0`) and 2.17 (`Y_0`) on 303 pairs with odd low words and high words in
+  `[2^-1021, 2^-960]`.
 
 ## scipy/xsf: `y1(x)` is `-inf` for `3.54e-309 <= x < 5.56e-309`
 
@@ -886,6 +901,29 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   above that range the result is xsf's bit for bit. `Y_0` and `yn(n >= 2, .)` are correct there
   (`Y_2` overflows). The `Df64` `Y_1` had `f64` accuracy in the same range (the double-double
   division of `2/π` by `x` overflows) and now scales the quotient by `2^600`.
+
+## scipy/xsf: `yn(n, x)` is `-inf` above the overflow point of `Y_n`, where `Y_n(x)` is finite
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`); unchanged on xsf `main` `45447c5`.
+- **Cause:** the forward recurrence `an = r * anm1 / x - anm2` overflows before `Y_n` does. For
+  `x > 1` the product `r * anm1` overflows while the quotient by `x` is finite; for any `x` the
+  quotient can round to `-inf` while the difference with `anm2` does not (by up to a factor
+  `1 + x^2/(4 n^2)`).
+- **Evidence** (Arb, python-flint 0.9.0, the recurrence in ball arithmetic, checked against mpmath
+  1.3.0; `tests/bessel_findings_2.rs`; found by tenferro-sci-benchmark, 2026-11-29): `yn(200, 4.19)`
+  is `-inf` where `Y_200 = -7.438448904968949e307`, `yn(1000, 375.0)` is `-inf` where
+  `Y_1000 = -4.7068251787105434e306`. The window starts at the overflow point of `Y_n` and reaches
+  a few doubles above it at `n = 50`, 9e-10 relative at `n = 100`, 0.7 % at `n = 200`, 0.9 % at
+  `n = 500` and 0.6 % at `n = 1000`. `scipy.special.yn` is not this function (it calls the AMOS
+  wrapper).
+- **Upstream:** not reported (a draft is prepared, not posted).
+- **Here:** where the step is infinite, `yn` repeats it on the values scaled by `2^-64` (exact) and
+  scales back, so it is `-inf` only where `Y_n(x)` overflows; elsewhere the result is xsf's bit for
+  bit (compared with the compiled xsf headers on 179k inputs per order for `n` = 2 to 1000: every
+  difference is an input where xsf returns an infinity). For every `n` from 2 to 1000, 22 points
+  at and around the overflow point have no class mismatch left (Arb), and the newly finite values
+  are within `n + 0.2` ulp. The `Df64` recurrence had the same defect in a narrower window (the
+  product `(2j/x) Y_j` overflows first; `yn(1000, 373.53)` was `-inf`) and now does the same.
 
 ## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
 

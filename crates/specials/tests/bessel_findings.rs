@@ -836,30 +836,23 @@ fn eval_df64(f: &str, n: i64, x: Df64) -> Df64 {
 /// its recurrence, which grows linearly in `n`.
 fn tol_f64(f: &str, n: i64, why: &str) -> f64 {
     if why == "kn" && f == "kn" && n > 2 {
-        KN_F64_ULP_PER_ORDER * n as f64
+        1.25 * n as f64 + 16.0
     } else {
         2.0
     }
 }
 
-/// The `f64` recurrence of `kn` loses up to this many ulps per order: measured against Arb on
-/// 1338 points of `[2^-1074, 1000]`, 73 ulp at `n = 100`, 131 at 200, 285 at 500, 559 at 1000.
-const KN_F64_ULP_PER_ORDER: f64 = 0.75;
-
 /// The `Df64` relative tolerance of the mapping table in `lib.rs`: 1e-30 for `K`, 2e-29 for `Y`,
-/// 3e-30 for `kn` up to `n = 200` and `KN_DF64_PER_ORDER * n` above.
+/// `(3.5 n + 40) 2^-106` for `kn` (the bounds of `kn` and their analysis are in its
+/// documentation).
 #[cfg(feature = "xprec")]
 fn tol_df64(f: &str, n: i64) -> f64 {
     match f {
         "y0" | "y1" | "yn" => 2e-29,
-        "kn" => (KN_DF64_PER_ORDER * n.unsigned_abs() as f64).max(3e-30),
+        "kn" => (3.5 * n.unsigned_abs() as f64 + 40.0) * 2.0_f64.powi(-106),
         _ => 1e-30,
     }
 }
-
-/// Measured as above: `2.5e-30` at `n = 200`, `5.2e-30` at 500, `8.3e-30` at 1000.
-#[cfg(feature = "xprec")]
-const KN_DF64_PER_ORDER: f64 = 1.5e-32;
 
 /// The ulp of a finite `f64` `v` (`2^-1074` in the subnormal range).
 fn ulp(v: f64) -> f64 {

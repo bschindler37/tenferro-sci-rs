@@ -37,9 +37,10 @@
 //!   `exp(-x)` at the end as `2^-q exp(-r)`, so it neither overflows nor
 //!   underflows while `K_n(x)` is in range.
 //!
-//! `ln(x/2)` is `ln x - ln 2` where the half of `x` is inexact (below
-//! `2^-1021`), and `a/x` is scaled by `2^600` where `1/x` overflows the
-//! double-double division (below `2^-1000`).
+//! `ln(x/2)` is `ln x - ln 2` where the half of `x` is inexact (one of its
+//! words an odd multiple of `2^-1074`: the high word below `2^-1021`, or the
+//! low word of any `x`), and `a/x` is scaled by `2^600` where `1/x` overflows
+//! the double-double division (below `2^-1000`).
 //!
 //! Accuracy near the zeros of `J` and `Y` is absolute (about `1e-31` times the
 //! amplitude `1/√x` of the oscillation), as in any evaluation that does not
@@ -83,13 +84,20 @@ fn int<T: Real>(n: u64) -> T {
     k(n as f64)
 }
 
-/// `ln(x/2)` for `x > 0`. Below `2^-1021` the half of `x` can be inexact (its high word is
-/// subnormal; `2^-1074` halves to 0), so it is `ln x - ln 2` there.
+/// `ln(x/2)` for `x > 0`: `ln(x/2)` where halving `x` is exact, `ln x - ln 2` where it is not.
+///
+/// The test is on the halving itself, not on the size of `x`: a double-double rounds its half
+/// wherever one of its words is an odd multiple of `2^-1074`. That is the high word below
+/// `2^-1021`, but also a low word such as `±2^-1074`, which a high word from `2^-1021` up can
+/// carry. The rounded half is off by `2^-1075`, a relative error of `2^-1075/x` that `ln` passes
+/// on as `2^-1075/(x ln(2/x))`: 1.3e13 units of `2^-106` in `K_0(2^-1021 + 2^-1074)`, 6e3 at
+/// `2^-990 + 3 * 2^-1074`, below one unit from a high word of about `2^-978` up.
 fn ln_half<T: Real>(x: T) -> T {
-    if x.approx_f64() < 2.0_f64.powi(-1021) {
-        ln(x) - T::LN_2()
+    let h = x * k(0.5);
+    if h + h == x {
+        ln(h)
     } else {
-        ln(x * k(0.5))
+        ln(x) - T::LN_2()
     }
 }
 
@@ -619,7 +627,16 @@ fn unscale_exp<T: Real>(v: T, e: i64, x: T) -> T {
         r = r - k::<T>(q) * k::<T>(p);
     }
     let shift = e - q as i64;
-    super::ldexp(mul(v, (-r).exp()), shift.clamp(-4000, 4000) as i32)
+    let p = mul(v, (-r).exp());
+    if p.is_infinite() {
+        // `v` is within `exp(r) <= sqrt(2)` of the overflow threshold (the recurrence rescales
+        // only when the next term overflows): quarter it (exactly) first. `kn(2000, 1212.86)` was
+        // `+inf` for 5.64e89.
+        let p = mul(v * k::<T>(0.25), (-r).exp());
+        super::ldexp(p, (shift + 2).clamp(-4000, 4000) as i32)
+    } else {
+        super::ldexp(p, shift.clamp(-4000, 4000) as i32)
+    }
 }
 
 /// `Y_n(x)` for any integer `n` (`Y_(-n) = (-1)^n Y_n`): `-inf` (times
@@ -648,8 +665,19 @@ pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     let mut anm1 = y1(x);
     let inv = div(k::<T>(2.0), x);
     let mut an = anm1;
+    // 2^-64 and 2^64: where the step overflows, it is repeated on the values scaled by 2^-64
+    // (exact: they are far above the subnormal range) and scaled back. The product
+    // `(2j/x) Y_j` can overflow while `Y_(j+1) = (2j/x) Y_j - Y_(j-1)` does not (by up to a
+    // factor `1 + x^2/(4j^2)`: `yn(1000, 373.53)` was `-inf`, `Y_1000 = -1.79769e308`).
+    let down = k::<T>(2.0_f64.powi(-64));
+    let up = k::<T>(2.0_f64.powi(64));
     for j in 1..n {
-        an = add(mul(mul(inv, int::<T>(j)), anm1), -anm2);
+        let step = |a1: T, a2: T| add(mul(mul(inv, int::<T>(j)), a1), -a2);
+        an = step(anm1, anm2);
+        // (Where `2/x` itself overflows, so does `Y_(j+1)`.)
+        if !an.is_finite() && inv.is_finite() {
+            an = mul(step(anm1 * down, anm2 * down), up);
+        }
         anm2 = anm1;
         anm1 = an;
         if !an.is_finite() {
