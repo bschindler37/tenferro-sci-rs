@@ -160,12 +160,18 @@ fn same_c64s(got: &[C], want: &[C]) -> bool {
 /// `froissart_50_cleanup_in_fit: ...` with the counts and the 10 ratios `|res| / dist / (tol * gmean|f|)` closest to the
 /// threshold for the fit without clean-up (below 1 is flagged).
 ///
-/// `n_support`: the AAA iteration adds one support point per iteration (`max_terms = 50`), the clean-up drops one per doublet,
-/// and the final weights drop every support point whose weight is exactly zero (SciPy's "front drop"; `compute_weights`
-/// here does the same). So `n_support = max_terms - doublets - zero_weight_drops`. SciPy had one exactly zero weight on this
-/// input (49 support points without clean-up, 41 with: `50 - 8 - 1`), macOS arm64 has none (50 and 42). Whether the zero
-/// occurs is rounding, so the test asserts SciPy's number from the data, and for ours `n_support = pre - doublets` exactly
-/// (`pre` = support points of the fit without clean-up) with `pre` in `max_terms - 1 ..= max_terms`.
+/// `n_support`: the AAA iteration adds one support point per iteration (`max_terms = 50`); the final weights drop every
+/// support point whose weight is exactly zero (SciPy's "front drop"; `compute_weights` here does the same), which leaves
+/// `pre` points (`pre` = support points of the fit without clean-up, in `max_terms - 1 ..= max_terms`); and the clean-up
+/// removes, for each spurious pole, its nearest support point. That is *not* one point per doublet: two spurious poles with
+/// the same nearest point remove it once (a boolean `drop` mask in `Aaa::clean_up`; SciPy 1.16.3 `AAA.clean_up`,
+/// `_bary_rational.py` lines 563-568, does `closest_spt_point = np.argmin(...)` then `np.delete(self._support_points,
+/// closest_spt_point)`, and `np.delete` with a repeated index deletes once, so this is the algorithm, not a port difference).
+/// So `n_support = pre - distinct`, `distinct` = the number of different nearest points, `1 <= distinct <= doublets`; the test
+/// recomputes that set from the poles of the fit without clean-up. Observed: Linux x86_64 9 doublets removed 7 points
+/// (`pre = 50`, 43 left, not `50 - 9 = 41`; CI run 46321251208). SciPy had one exactly zero weight on
+/// this input (49 support points without clean-up) and on its run the 8 nearest points were distinct (41 = 49 - 8), which is
+/// asserted from the data as `50 - 8 - 1`, not as a rule. macOS arm64 has no zero weight and 8 distinct points (50 and 42).
 fn cleanup_in_fit_row<T: Conv>(r: &Row, fit: &Aaa<T>) {
     let id = r.id();
     let x: Vec<T> = to_scalar(&r.c64s("x"));
@@ -186,9 +192,10 @@ fn cleanup_in_fit_row<T: Conv>(r: &Row, fit: &Aaa<T>) {
     let picks_sp: Vec<C> = plain.support_points().iter().map(|v| v.to_c64()).collect();
     let picks_sv: Vec<C> = plain.support_values().iter().map(|v| v.to_c64()).collect();
 
-    // diagnostic (captured, shown only when the test fails): the ratios `clean_up` compares with the threshold, for the 10
-    // poles of the fit without clean-up that are closest to it (in log scale), sorted
-    let ratios = {
+    // the ratios `clean_up` compares with the threshold, for the poles of the fit without clean-up; and the set of support points
+    // that are the nearest one of a flagged pole (`clean_up` removes that set: two poles with the same nearest point remove it
+    // once, so the number of removed points can be smaller than the number of doublets)
+    let (ratios, removed) = {
         let (pz, pv) = plain.samples();
         let gmean =
             (pv.iter().map(|v| v.to_c64().norm().ln()).sum::<f64>() / pv.len() as f64).exp();
@@ -204,17 +211,32 @@ fn cleanup_in_fit_row<T: Conv>(r: &Row, fit: &Aaa<T>) {
                 rs.norm() / d / (tol * gmean)
             })
             .collect();
+        let mut removed = std::collections::BTreeSet::new();
+        for (p, ratio) in poles.iter().zip(&v) {
+            if *ratio < 1.0 {
+                let mut nearest = (0, f64::INFINITY);
+                for (k, s) in plain.support_points().iter().enumerate() {
+                    let d = (s.to_c64() - *p).norm();
+                    if d < nearest.1 {
+                        nearest = (k, d);
+                    }
+                }
+                removed.insert(nearest.0);
+            }
+        }
         v.sort_by(|a, b| a.ln().abs().total_cmp(&b.ln().abs()));
         v.truncate(10);
         v.sort_by(f64::total_cmp);
-        v.iter()
+        let text = v
+            .iter()
             .map(|r| format!("{r:.3e}"))
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", ");
+        (text, removed.len())
     };
     let count = plain.clean_up(tol).unwrap_or_else(|e| panic!("{id}: {e}"));
     eprintln!(
-        "{id}: pre = {pre}, doublets = {} (post-hoc {count}, SciPy {scipy_doublets}), support points after = {}; \
+        "{id}: pre = {pre}, doublets = {} (post-hoc {count}, SciPy {scipy_doublets}), distinct support points removed = {removed}, support points after = {}; \
          10 poles closest to the threshold, ratio |res|/dist/(tol*gmean|f|), below 1 is flagged: {ratios}",
         report.froissart_doublets,
         fit.support_points().len()
@@ -251,9 +273,16 @@ fn cleanup_in_fit_row<T: Conv>(r: &Row, fit: &Aaa<T>) {
         (max_terms - 1..=max_terms).contains(&pre),
         "{id}: support points before the clean-up: {pre}"
     );
+    // every doublet removes at most one point and several can share the same nearest point, so the count of removed points is
+    // the number of distinct nearest points, not the number of doublets
+    assert!(
+        (1..=report.froissart_doublets).contains(&removed),
+        "{id}: {removed} distinct points removed for {} doublets",
+        report.froissart_doublets
+    );
     assert_eq!(
         fit.support_points().len(),
-        pre - report.froissart_doublets,
+        pre - removed,
         "{id}: support points after the clean-up"
     );
 
