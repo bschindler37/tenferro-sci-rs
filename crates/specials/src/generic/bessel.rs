@@ -627,7 +627,16 @@ fn unscale_exp<T: Real>(v: T, e: i64, x: T) -> T {
         r = r - k::<T>(q) * k::<T>(p);
     }
     let shift = e - q as i64;
-    super::ldexp(mul(v, (-r).exp()), shift.clamp(-4000, 4000) as i32)
+    let p = mul(v, (-r).exp());
+    if p.is_infinite() {
+        // `v` is within `exp(r) <= sqrt(2)` of the overflow threshold (the recurrence rescales
+        // only when the next term overflows): quarter it (exactly) first. `kn(2000, 1212.86)` was
+        // `+inf` for 5.64e89.
+        let p = mul(v * k::<T>(0.25), (-r).exp());
+        super::ldexp(p, (shift + 2).clamp(-4000, 4000) as i32)
+    } else {
+        super::ldexp(p, shift.clamp(-4000, 4000) as i32)
+    }
 }
 
 /// `Y_n(x)` for any integer `n` (`Y_(-n) = (-1)^n Y_n`): `-inf` (times

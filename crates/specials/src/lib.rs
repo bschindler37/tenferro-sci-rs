@@ -88,7 +88,7 @@
 //! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
-//! | `kn(n, x)` | [`kn`] | 3e-30 up to `abs(n) = 200`, `1.5e-32 abs(n)` above (linear cost in `abs(n)`); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise, whose error grows by up to 0.75 ulp per order (`docs/upstream-issues.md`) |
+//! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost in `abs(n)`; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise, within `1.25 abs(n) + 16` ulp (`docs/upstream-issues.md`) |
 //! | `yn(n, x)` | [`yn`] | 2e-29 (linear cost in `abs(n)`) |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
@@ -2600,10 +2600,26 @@ pub fn k1e<T: Real>(x: T) -> T {
 /// from `k0e` and `k1e` (xsf's own `kn` is inaccurate above `x = 2` and returns `+∞` for every
 /// `abs(n) > 31`; `scipy.special.kn` calls the real-order `cyl_bessel_k` instead;
 /// `docs/upstream-issues.md`). The recurrence carries a binary exponent and applies `exp(-x)` at
-/// the end, so the result is `+∞` or `0` only where `K_n(x)` overflows or underflows. Its
-/// relative error grows linearly in `abs(n)`: 73 ulp at `n = 100`, 559 at `n = 1000` (`Df64`:
-/// `8.3e-30` at `n = 1000`). `Df64` runs the same recurrence from its own `K_0` and `K_1` for
-/// every `n`. The cost is linear in `abs(n)` until the result overflows.
+/// the end, so the result is `+∞` or `0` only where `K_n(x)` overflows or underflows (within the
+/// error below of `f64::MAX`, the classification follows the computed value). `Df64` runs the
+/// same recurrence from its own `K_0` and `K_1` for every `n`. The cost is linear in `abs(n)`
+/// until the result overflows.
+///
+/// # Accuracy
+///
+/// The relative error grows linearly in `abs(n)` and is below `1.25 abs(n) + 16` ulp in `f64`
+/// and `(3.5 abs(n) + 40) 2^-106` (about `4.3e-32 abs(n) + 4.9e-31`) in `Df64`. Every term of
+/// the recurrence is positive, so no step amplifies an earlier relative error; each step adds its
+/// own roundings. The rounding of `2/x` is the same in every step, and `K_n` depends on it
+/// through a polynomial of degree `n - 1`: it contributes up to `n` times its relative error, at
+/// most one ulp per order in `f64` and 2.8 units of `2^-106` (the largest error of xprec's `2/x`
+/// on 2e5 random arguments) in `Df64`. The other roundings of a step change sign from step to
+/// step and add up like a random walk (about `3 sqrt(n)` ulp or units), and the start values and
+/// the final `exp(-x)` add a few ulp or about 25 units. The worst case, with every rounding at
+/// its bound and of the same sign, is about `4 abs(n)` ulp (`Df64`: 14 units per order). Measured
+/// against Arb on a dense grid of `n` from 2 to 5000 and on the sets of tenferro-sci-benchmark:
+/// at most 107 ulp at `n = 100`, 588 at `n = 1000`, 2137 at `n = 5000` (`Df64`: 275 units of
+/// `2^-106` at `n = 100`, 1688 at `n = 1000`, 6361 at `n = 5000`).
 ///
 /// # Examples
 ///

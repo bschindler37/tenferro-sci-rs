@@ -1162,11 +1162,12 @@ fn df64_matches_arb_at_the_second_benchmark_findings() {
     );
 }
 
-// The accuracy of `kn` stated in its documentation (`lib.rs`) before this test: `f64` "up to 0.75
-// ulp per order", `Df64` `3e-30` up to `abs(n) = 200` and `1.5e-32 abs(n)` above.
-const KN_F64_ULP_PER_ORDER: f64 = 0.75;
-const KN_F64_ULP: f64 = 2.0;
+// The accuracy of `kn` stated in its documentation (`lib.rs`): `1.25 abs(n) + 16` ulp in `f64` and
+// `(3.5 abs(n) + 40) 2^-106` in `Df64` (until this test: "up to 0.75 ulp per order", and `3e-30`
+// up to `abs(n) = 200`, `1.5e-32 abs(n)` above).
+const KN_F64_ULP_PER_ORDER: f64 = 1.25;
+const KN_F64_ULP: f64 = 16.0;
 #[cfg(feature = "xprec")]
 fn kn_df64_tol(n: f64) -> f64 {
-    (1.5e-32 * n).max(3e-30)
+    (3.5 * n + 40.0) * 2.0_f64.powi(-106)
 }

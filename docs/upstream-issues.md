@@ -738,9 +738,17 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   terms are scaled by `2^-512` where `exp(x) K_j(x)` would overflow) and applies `exp(-x)` at the
   end as `2^-q exp(-r)`, so it is `+inf` only where `K_n(x)` overflows: before
   tenferro-sci-benchmark found it (2026-11-28), `kn(1000, 527.5077850690734)` was `+inf` where
-  `K_1000 = 6.7655e113` (Arb). Its relative error grows linearly in `n` (Arb, 1338 points of
-  `[2^-1074, 1000]`: 73 ulp at `n = 100`, 559 ulp at `n = 1000`). The asymptotic expansion is not
-  ported.
+  `K_1000 = 6.7655e113` (Arb). Its relative error grows linearly in `n`. The first statement
+  of it (73 ulp at `n = 100`, 559 at `n = 1000`, "up to 0.75 ulp per order"; `Df64` 3e-30 up to
+  `n = 200`, `1.5e-32 n` above) came from 1338 points and was exceeded on the sets of
+  tenferro-sci-benchmark (2026-11-29: 107 ulp at `n = 100`, 588 at 1000; `Df64` 275 units of
+  `2^-106` at `n = 100`, 527 at 200, 1111 at 500, 1678 at 1000). The bound is now
+  `1.25 n + 16` ulp and `(3.5 n + 40) 2^-106`, from an error analysis of the recurrence (the
+  documentation of `kn`) checked on a dense grid of `n` from 2 to 5000. The same check found
+  that where the rescaled value ended within `sqrt(2)` of `f64::MAX`, the final product with
+  `exp(-r)` overflowed (`n >= 1200`): `f64` read the bits of `inf` (`kn(2000, 1212.86)` was
+  `5.09e89` for `5.64e89`) and `Df64` returned `+inf`; the value is now quartered first. The
+  asymptotic expansion is not ported.
 
 ## scipy/xsf: `kn(2, x)` is `+inf` for `1.05e-154 < x < 1.49e-154`, where `K_2(x)` is finite
 
