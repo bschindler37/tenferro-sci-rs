@@ -58,6 +58,20 @@ fn eval<T: Real>(name: &str, a: &[T]) -> T {
         "elliprj" => specials::elliprj(a[0], a[1], a[2], a[3]),
         "elliprg" => specials::elliprg(a[0], a[1], a[2]),
         "agm" => specials::agm(a[0], a[1]),
+        "j0" => specials::j0(a[0]),
+        "j1" => specials::j1(a[0]),
+        "y0" => specials::y0(a[0]),
+        "y1" => specials::y1(a[0]),
+        "i0" => specials::i0(a[0]),
+        "i0e" => specials::i0e(a[0]),
+        "i1" => specials::i1(a[0]),
+        "i1e" => specials::i1e(a[0]),
+        "k0" => specials::k0(a[0]),
+        "k0e" => specials::k0e(a[0]),
+        "k1" => specials::k1(a[0]),
+        "k1e" => specials::k1e(a[0]),
+        "kn" => specials::kn(a[0].approx_f64() as i64, a[1]),
+        "yn" => specials::yn(a[0].approx_f64() as i64, a[1]),
         _ => unreachable!("{name}"),
     }
 }
@@ -122,6 +136,32 @@ const TOL: [(&str, f64, f64, f64, f64); 30] = [
     ("agm", 1e-15, 1e-15, 1e-30, 0.0),
 ];
 
+/// The integer-order Bessel functions (#12), same columns as `TOL`. Worst measured (f64 vs
+/// mpmath, f64 vs SciPy, Df64 vs mpmath): j0 9.2e-17 / 0 / 4.6e-30, j1 1.5e-16 / 3.7e-25 /
+/// 3.6e-30, y0 8.0e-16 / 0 / 3.4e-30, y1 2.2e-16 / 0 / 4.3e-30, i0 4.4e-16 / 0 / 3.3e-31, i0e
+/// 4.4e-16 / 0 / 3.2e-31, i1 4.3e-16 / 0 / 3.2e-31, i1e 4.1e-16 / 0 / 3.2e-31, k0 4.6e-16 / 0 /
+/// 1.4e-31, k0e 6.1e-16 / 0 / 1.5e-31, k1 4.3e-16 / 0 / 1.2e-31, k1e 3.0e-16 / 0 / 1.3e-31, kn
+/// 1.1e-14 (n = 100, recurrence) / 2e-14 / 7.7e-31, yn 6.0e-15 / 1.2e-13 / 5.0e-30. J and Y are
+/// compared with an absolute allowance next to their zeros (`refdata::jacobi_scale`: 100 eps
+/// times the amplitude `1/sqrt(1 + |x|)` for `f64`, 24 2^-105 for `Df64`). The tolerances are
+/// 2x or more above the measurements.
+const TOL_BESSEL: [(&str, f64, f64, f64, f64); 14] = [
+    ("j0", 3e-16, 1e-14, 2e-29, 0.0),
+    ("j1", 5e-16, 1e-14, 2e-29, 0.0),
+    ("y0", 3e-15, 1e-14, 2e-29, 0.0),
+    ("y1", 1e-15, 1e-14, 2e-29, 0.0),
+    ("i0", 1e-15, 1e-14, 1e-30, 0.0),
+    ("i0e", 1e-15, 1e-14, 1e-30, 0.0),
+    ("i1", 1e-15, 1e-14, 1e-30, 0.0),
+    ("i1e", 1e-15, 1e-14, 1e-30, 0.0),
+    ("k0", 2e-15, 1e-14, 1e-30, 0.0),
+    ("k0e", 2e-15, 1e-14, 1e-30, 0.0),
+    ("k1", 2e-15, 1e-14, 1e-30, 0.0),
+    ("k1e", 2e-15, 1e-14, 1e-30, 0.0),
+    ("kn", 3e-14, 1e-13, 3e-30, 0.0),
+    ("yn", 2e-14, 3e-13, 2e-29, 0.0),
+];
+
 /// Tolerances of the exponential integral family (#10), in the layout of [`TOL`].
 /// The measured worst errors are in the mapping table of `lib.rs`.
 const TOL_EXPINT: [(&str, f64, f64, f64, f64); 10] = [
@@ -181,6 +221,16 @@ fn scipy_comparable(name: &str, a: &[f64]) -> bool {
         "zetac" => a[0] < 127.0,
         "binom" => a[1] <= 1e8 * a[0].abs(),
         "stirling2" => a[0] <= 50.0,
+        // SciPy 1.16.3 predates xsf's fixes of the large-argument tails of j0, y0, j1, y1
+        // (gh-25199 family: x >= 10 lost digits, 3e-13 at j0(123456.789)) and of i0, i1 near
+        // the overflow threshold (scipy/scipy#25823, #25824: inf above 709.78).
+        "j0" | "j1" | "y0" | "y1" => a[0].abs() < 10.0,
+        "i0" | "i1" => a[0].abs() < 709.0,
+        // SciPy 1.16.3 returns 0 for kn(n, x >= 700) where K_n(x) is 5e-306 (an overflow
+        // test of its AMOS wrapper, `docs/upstream-issues.md`), and its yn for x >= 710 has
+        // the large-argument loss of y0, y1 (1e-12 at x = 1e4).
+        "kn" => a[1] < 600.0,
+        "yn" => a[1] <= 300.0,
         // SciPy 1.16.3 predates xsf's fixes of the overflow and subnormal ranges of Ei (710 <= x <= 716.35
         // gave inf) and E_n (x above 709.78 gave 0); the real branch k = -1 of lambertw returns NaN for
         // z below 1e-300 (xsf has -751 at -5e-324).
@@ -230,7 +280,7 @@ fn f64_floor(name: &str, a: &[f64], reference: f64, tol: f64, floor: f64) -> f64
 
 #[test]
 fn f64_matches_mpmath_and_scipy() {
-    for &(name, tol_mp, tol_sp, _, floor) in TOL.iter().chain(&TOL_EXPINT) {
+    for &(name, tol_mp, tol_sp, _, floor) in TOL.iter().chain(&TOL_BESSEL).chain(&TOL_EXPINT) {
         for r in rows(name).iter().filter(|r| r.is_f64()) {
             let a: Vec<f64> = r.args_as();
             let got = eval(name, &a);
@@ -264,7 +314,7 @@ fn f64_matches_mpmath_and_scipy() {
 #[cfg(feature = "xprec")]
 #[test]
 fn df64_matches_mpmath() {
-    for &(name, _, _, tol, _) in TOL.iter().chain(&TOL_EXPINT) {
+    for &(name, _, _, tol, _) in TOL.iter().chain(&TOL_BESSEL).chain(&TOL_EXPINT) {
         for r in rows(name) {
             let a: Vec<Df64> = r.args_as();
             let got = eval(name, &a);

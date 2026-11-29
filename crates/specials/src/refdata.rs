@@ -166,6 +166,20 @@ pub fn data(name: &str) -> (&'static str, usize) {
         "lqn_d" => (include_str!("../tests/data/lqn_d.csv"), 2),
         "lqmn" => (include_str!("../tests/data/lqmn.csv"), 3),
         "lqmn_d" => (include_str!("../tests/data/lqmn_d.csv"), 3),
+        "j0" => (include_str!("../tests/data/j0.csv"), 1),
+        "j1" => (include_str!("../tests/data/j1.csv"), 1),
+        "y0" => (include_str!("../tests/data/y0.csv"), 1),
+        "y1" => (include_str!("../tests/data/y1.csv"), 1),
+        "i0" => (include_str!("../tests/data/i0.csv"), 1),
+        "i0e" => (include_str!("../tests/data/i0e.csv"), 1),
+        "i1" => (include_str!("../tests/data/i1.csv"), 1),
+        "i1e" => (include_str!("../tests/data/i1e.csv"), 1),
+        "k0" => (include_str!("../tests/data/k0.csv"), 1),
+        "k0e" => (include_str!("../tests/data/k0e.csv"), 1),
+        "k1" => (include_str!("../tests/data/k1.csv"), 1),
+        "k1e" => (include_str!("../tests/data/k1e.csv"), 1),
+        "kn" => (include_str!("../tests/data/kn.csv"), 2),
+        "yn" => (include_str!("../tests/data/yn.csv"), 2),
         _ => panic!("no reference data for {name}"),
     }
 }
@@ -275,6 +289,10 @@ pub fn error<T: Real>(got: T, reference: (f64, f64), floor: f64) -> f64 {
 /// `max(1, |dn|)`. Callers turn `C ε scale` into the `floor` of [`error`]
 /// for their relative tolerance `tol` with [`jacobi_floor`].
 pub fn jacobi_scale(name: &str, u: f64, m: f64, reference: f64) -> f64 {
+    if matches!(name, "j0" | "j1" | "y0" | "y1") {
+        // Amplitude of the oscillation of J and Y (#12): absolute accuracy near zeros.
+        return 1.0 / (1.0 + u.abs()).sqrt();
+    }
     if !matches!(name, "ellipj_sn" | "ellipj_cn" | "ellipj_dn") {
         return 0.0;
     }
@@ -383,6 +401,18 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
         "spence" => (include_str!("../tests/data/xsref/spence.csv"), 1),
         "lambertw" => (include_str!("../tests/data/xsref/lambertw.csv"), 2),
         "pmv" => (include_str!("../tests/data/xsref/pmv.csv"), 3),
+        "j0" => (include_str!("../tests/data/xsref/j0.csv"), 1),
+        "j1" => (include_str!("../tests/data/xsref/j1.csv"), 1),
+        "y0" => (include_str!("../tests/data/xsref/y0.csv"), 1),
+        "y1" => (include_str!("../tests/data/xsref/y1.csv"), 1),
+        "i0" => (include_str!("../tests/data/xsref/i0.csv"), 1),
+        "i0e" => (include_str!("../tests/data/xsref/i0e.csv"), 1),
+        "i1" => (include_str!("../tests/data/xsref/i1.csv"), 1),
+        "i1e" => (include_str!("../tests/data/xsref/i1e.csv"), 1),
+        "k0" => (include_str!("../tests/data/xsref/k0.csv"), 1),
+        "k0e" => (include_str!("../tests/data/xsref/k0e.csv"), 1),
+        "k1" => (include_str!("../tests/data/xsref/k1.csv"), 1),
+        "k1e" => (include_str!("../tests/data/xsref/k1e.csv"), 1),
         _ => panic!("no xsref table for {name}"),
     };
     text.lines()
