@@ -71,7 +71,7 @@ const K0_B: [f64; 25] = [
 ];
 
 /// `ln(x/2)` for `x > 0`: xsf's `log(0.5 * x)` where `0.5 * x` is exact, and `ln x - ln 2` where
-/// it is not (odd subnormal `x`, about `2^-1022` and below; `0.5 * 2^-1074` rounds to 0). The
+/// it is not (an odd multiple of `2^-1074` below `2^-1021`; `0.5 * 2^-1074` rounds to 0). The
 /// difference is one rounding of a number near `-745`, below one ulp of `K_0`, `K_1` there.
 pub(super) fn ln_half(x: f64) -> f64 {
     let h = 0.5 * x;

@@ -351,7 +351,8 @@ cases:
   `x` beyond `2^50` and panicked for `x` from about `8e29`.
 - **Upstream:** not reported.
 - **Here:** `generic/reduce.rs` reduces modulo `2π` exactly (Payne–Hanek) before any `Df64`
-  `sin` or `cos` of a large argument; `Y_n`, `J_n` (Hankel's phase) and `Si`, `Ci` use it.
+  `sin` or `cos` of a large argument: the phase of Hankel's expansions of `J` and `Y`, and the
+  trigonometric integrals of tenferro-sci-rs#10.
 
 ## xprec: `Df64::sqrt` loses digits below about 1e-292
 
