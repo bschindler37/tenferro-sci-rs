@@ -874,9 +874,9 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   `cchk = delta1 * dalpha` and `qchk = delta2 * dalpha` are not, so for `dalpha < 0` the test `a_j > b - cchk or a_j < a + cchk`
   reads `a_j > b + 0.2 |dalpha| or a_j < a - 0.2 |dalpha|`: it rejects only points beyond the bracket widened by 20%
   (10% for the quadratic), and accepts points near an end or slightly outside the bracket. `dalpha < 0` holds from the start
-  when `_zoom(alpha1, alpha0, ...)` is entered through `derphi(alpha1) >= 0`, and after every `a_hi = a_lo` swap. In the 98
-  recorded runs and a search of 1800 more (`tests/data/zoom/README.md`) no trial left the bracket; 12 came within the nominal
-  safeguard distance of an end.
+  when `_zoom(alpha1, alpha0, ...)` is entered through `derphi(alpha1) >= 0`, and after every `a_hi = a_lo` swap. In the 104
+  recorded runs (57 of them enter zoom) and a search of 1800 more (`tests/data/zoom/README.md`) no trial left the bracket
+  (`zoom_out` = 0); 13 came within the nominal safeguard distance of an end (`zoom_near`).
 - **Upstream:** not reported.
 - **Here:** `linesearch::zoom` keeps the signed safeguards, as the parity with SciPy requires; the tests do not assert that
   zoom trials stay inside the bracket.

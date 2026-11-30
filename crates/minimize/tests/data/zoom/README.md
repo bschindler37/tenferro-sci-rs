@@ -80,7 +80,7 @@ of the generator (`PROBES`), which lists φ and φ' calls only.
   inside it but closer than the nominal safeguard distance to an end (0.2·|a_hi − a_lo| after a cubic trial,
   0.1·|a_hi − a_lo| after a quadratic one, none after bisection). SciPy's safeguards use the **signed**
   `dalpha = a_hi − a_lo`, so for `dalpha < 0` they accept points slightly outside the bracket and near its ends.
-  **Totals in this data: `zoom_out` = 0, `zoom_near` = 13.** A search of 1800 runs (mt1–mt6, `wt`, `reg12157`
+  **Totals in this data (104 runs, 57 of which enter zoom): `zoom_out` = 0, `zoom_near` = 13.** A search of 1800 runs (mt1–mt6, `wt`, `reg12157`
   × α₁ ∈ {1e-3 … 1} × 25 (c1, c2) pairs) found no run with a trial outside the bracket, so there is no
   `zoom_outside` case; the tests do not assume it never happens.
 - `parity`: `exact` (the request sequence is replayed), `outcome` (the path is decided by platform rounding: only reason and
