@@ -5,7 +5,8 @@
 //! algorithm (not read off the implementation): `Converged` at a bracketing trial and in zoom,
 //! `MaxIterLastTrial`, `ZoomMaxIter` after exactly 11 zoom trials, `RoundingErrors` after exactly one
 //! phi request, `NonFiniteStep` (phi = -alpha, `maxiter` 1100: the doubling overflows after
-//! 2^1023), `NonFiniteValue` on phi and on phi'; `maxiter = 0`; that after `Done` every tell returns the
+//! 2^1023), `NonFiniteValue` on a NaN phi, a -inf phi and a non-finite phi'; a +inf phi is a failed trial (in
+//! bracketing and in zoom) and a `MaxIterLastTrial` can carry it; `maxiter = 0`; that after `Done` every tell returns the
 //! same `Done`; that a tell that does not answer the pending request returns the pending step and
 //! changes nothing; and that `ExtraCondition` is never requested with the extra condition off.
 //!
@@ -248,25 +249,26 @@ fn non_finite_step_when_the_doubling_overflows() {
     assert_eq!((run.term.phi_evals, run.term.dphi_evals), (1024, 1024));
 }
 
-#[test]
-fn non_finite_phi_stops_the_search_and_keeps_best() {
-    // phi = -a: phi(1), phi'(1), then phi(2) = NaN
-    let f = |a: f64| {
+/// phi = -a: phi(1), phi'(1), then phi(2) = `bad`; returns the run.
+fn stop_on_phi(bad: f64) -> Run {
+    let f = move |a: f64| {
         if a < 2.0 {
             eval("lin_neg", a)
         } else {
-            (f64::NAN, f64::NAN)
+            (bad, -1.0)
         }
     };
-    let run = drive(&ZoomConfig::DEFAULT, (0.0, -1.0), 1.0, f, never);
+    drive(&ZoomConfig::DEFAULT, (0.0, -1.0), 1.0, f, never)
+}
+
+fn check_phi_stop(run: &Run) {
     assert_eq!(
         run.kinds(),
         "fgfd",
-        "the path: phi(1), phi'(1), phi(2) = NaN, done"
+        "the path: phi(1), phi'(1), phi(2) = non-finite, done"
     );
     assert_eq!(run.term.reason, Reason::NonFiniteValue);
     assert_eq!(run.term.alpha, 2.0);
-    assert!(run.term.phi.is_nan());
     assert_eq!(
         run.term.best,
         Point {
@@ -276,36 +278,186 @@ fn non_finite_phi_stops_the_search_and_keeps_best() {
         },
         "the last finite best"
     );
+    // the answered non-finite phi is counted: phi(1) and phi(2), phi'(1)
     assert_eq!((run.term.phi_evals, run.term.dphi_evals), (2, 1));
     assert_eq!(run.zoom.best(), run.term.best);
+    assert_eq!(run.term.dphi, None);
+}
+
+#[test]
+fn nan_phi_stops_the_search_and_keeps_best() {
+    let run = stop_on_phi(f64::NAN);
+    check_phi_stop(&run);
+    assert!(run.term.phi.is_nan());
+}
+
+#[test]
+fn negative_infinite_phi_stops_the_search_and_keeps_best() {
+    let run = stop_on_phi(f64::NEG_INFINITY);
+    check_phi_stop(&run);
+    assert_eq!(run.term.phi, f64::NEG_INFINITY);
+}
+
+/// A +inf phi is a failed trial (zoom's rule, as in SciPy; `MoreThuente` stops on it): the Armijo test fails at the
+/// first trial, the search enters zoom on (0, 1) with `phi_hi = +inf` and asks for no phi'.
+#[test]
+fn positive_infinite_phi_fails_armijo_in_bracketing() {
+    let cfg = ZoomConfig::DEFAULT;
+    let (mut zoom, step) = Zoom::start(&cfg, 25.0, -10.0, 1.0).expect("start");
+    assert_eq!(
+        step,
+        Step::Phi { alpha: 1.0 },
+        "the path: phi(1) is asked first"
+    );
+    assert_eq!(zoom.phase(), Phase::Bracketing);
+    let next = zoom.tell_phi(&cfg, f64::INFINITY);
+    assert!(
+        matches!(next, Step::Phi { .. }),
+        "no Dphi for a +inf phi, and the search goes on: {next:?}"
+    );
+    assert_eq!(zoom.phase(), Phase::Zoom);
+    assert_eq!(
+        zoom.bracket(),
+        Some((0.0, 1.0)),
+        "(a_lo, a_hi) = (alpha0, alpha1)"
+    );
+    assert_eq!(
+        zoom.best(),
+        Point {
+            alpha: 0.0,
+            phi: 25.0,
+            dphi: -10.0
+        },
+        "best stays the origin"
+    );
+    // quadmin(0, 25, -10, 1, +inf) = a_lo is rejected by the safeguard: bisection
+    assert_eq!(next, Step::Phi { alpha: 0.5 });
+}
+
+/// A +inf phi inside zoom is a shrink: `a_hi` takes the trial, no phi' is asked, and the old `a_hi` (here
+/// phi = +inf too) becomes `a_rec`/`phi_rec`, which the next cubic sees: with `fc = +inf` it has no minimizer and the
+/// quadratic is used.
+#[test]
+fn positive_infinite_phi_in_zoom_shrinks_the_bracket() {
+    let cfg = ZoomConfig::DEFAULT;
+    let (mut zoom, step) = Zoom::start(&cfg, 25.0, -10.0, 1.0).expect("start");
+    assert_eq!(
+        step,
+        Step::Phi { alpha: 1.0 },
+        "the path: phi(1) is asked first"
+    );
+    let next = zoom.tell_phi(&cfg, f64::INFINITY);
+    assert_eq!(
+        next,
+        Step::Phi { alpha: 0.5 },
+        "the path: the first zoom trial"
+    );
+    assert_eq!(zoom.phase(), Phase::Zoom);
+    // phi(0.5) = +inf again: a_hi = 0.5, no phi'; a_rec, phi_rec = (1, +inf); the cubic of the next iteration has
+    // fb = fc = +inf (a NaN coefficient: no minimizer), the quadratic returns a_lo, rejected: bisection
+    let next = zoom.tell_phi(&cfg, f64::INFINITY);
+    assert_eq!(
+        next,
+        Step::Phi { alpha: 0.25 },
+        "no Dphi; bisection of (0, 0.5)"
+    );
+    assert_eq!(
+        zoom.bracket(),
+        Some((0.0, 0.5)),
+        "a_hi takes the +inf trial"
+    );
+    // phi(0.25) = 30 >= phi_lo = 25: a_hi = 0.25 and a_rec, phi_rec = (0.5, +inf), the OLD a_hi. The cubic through
+    // (0, 25, -10), (0.25, 30), (0.5, +inf) has no minimizer; the quadratic through (0, 25, -10), (0.25, 30) has B = 120
+    // and its minimum 1/24 passes the 0.1 * 0.25 safeguard. A port that kept another a_rec (finite) would get a cubic
+    // step instead.
+    let next = zoom.tell_phi(&cfg, 30.0);
+    let Step::Phi { alpha } = next else {
+        panic!("a zoom trial without phi' is expected, got {next:?}")
+    };
+    assert!(
+        rel_err(alpha, 1.0 / 24.0) <= 1e-12,
+        "alpha = {alpha:e}, the quadratic minimum is 1/24"
+    );
+    assert_eq!(
+        zoom.bracket(),
+        Some((0.0, 0.25)),
+        "a_hi takes the trial again"
+    );
 }
 
 #[test]
 fn non_finite_dphi_stops_the_search_and_keeps_best() {
-    // phi = -a: phi(1), phi'(1), phi(2) finite, phi'(2) = +inf
+    // phi = -a: phi(1), phi'(1), phi(2) finite, phi'(2) = NaN, +inf or -inf
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let f = move |a: f64| {
+            if a < 2.0 {
+                eval("lin_neg", a)
+            } else {
+                (-a, bad)
+            }
+        };
+        let run = drive(&ZoomConfig::DEFAULT, (0.0, -1.0), 1.0, f, never);
+        assert_eq!(
+            run.kinds(),
+            "fgfgd",
+            "the path: phi(1), phi'(1), phi(2), phi'(2) = {bad}, done"
+        );
+        assert_eq!(run.term.reason, Reason::NonFiniteValue, "phi' = {bad}");
+        assert_eq!((run.term.alpha, run.term.phi), (2.0, -2.0));
+        assert!(
+            run.term
+                .dphi
+                .is_some_and(|d| d.is_nan() == bad.is_nan() && (d.is_nan() || d == bad)),
+            "phi' = {bad}: {:?}",
+            run.term.dphi
+        );
+        assert_eq!(
+            run.term.best,
+            Point {
+                alpha: 1.0,
+                phi: -1.0,
+                dphi: -1.0
+            }
+        );
+        assert_eq!((run.term.phi_evals, run.term.dphi_evals), (2, 2));
+    }
+}
+
+/// SciPy evaluates phi(alpha1) at the end of every bracketing iteration and returns the last one untested when
+/// `maxiter` runs out, so a `MaxIterLastTrial` can carry phi = +inf (a +inf is a failed trial, not a stop). A caller that
+/// applies the returned step must check it.
+#[test]
+fn max_iter_last_trial_can_be_positive_infinity() {
+    // phi = -a up to 4, +inf beyond; maxiter = 3: phi(1), phi'(1), phi(2), phi'(2), phi(4), phi'(4), phi(8) = +inf
+    let cfg = ZoomConfig::new(1e-4, 0.9, f64::INFINITY, 3).expect("valid");
     let f = |a: f64| {
-        if a < 2.0 {
+        if a <= 4.0 {
             eval("lin_neg", a)
         } else {
-            (-a, f64::INFINITY)
+            (f64::INFINITY, f64::INFINITY)
         }
     };
-    let run = drive(&ZoomConfig::DEFAULT, (0.0, -1.0), 1.0, f, never);
+    let run = drive(&cfg, (0.0, -1.0), 1.0, f, never);
     assert_eq!(
         run.kinds(),
-        "fgfgd",
-        "the path: phi(1), phi'(1), phi(2), phi'(2) = inf, done"
+        "fgfgfgfd",
+        "the path: three tested trials, then phi(8) = +inf, untested"
     );
-    assert_eq!(run.term.reason, Reason::NonFiniteValue);
-    assert_eq!((run.term.alpha, run.term.phi), (2.0, -2.0));
-    assert_eq!(run.term.dphi, Some(f64::INFINITY));
+    assert_eq!(run.phis(), vec![1.0, 2.0, 4.0, 8.0]);
+    assert_eq!(run.term.reason, Reason::MaxIterLastTrial);
+    assert_eq!(
+        (run.term.alpha, run.term.phi, run.term.dphi),
+        (8.0, f64::INFINITY, None)
+    );
+    assert_eq!((run.term.phi_evals, run.term.dphi_evals), (4, 3));
     assert_eq!(
         run.term.best,
         Point {
-            alpha: 1.0,
-            phi: -1.0,
+            alpha: 4.0,
+            phi: -4.0,
             dphi: -1.0
-        }
+        },
+        "best is the last accepted trial, finite"
     );
 }
 

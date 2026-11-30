@@ -15,6 +15,11 @@
 //!
 //! No test passes on a search that requests nothing: each group asserts first that it replayed at
 //! least the number of runs and recorded requests the data holds for it.
+//!
+//! A +inf phi is a failed trial (zoom's rule, as in SciPy; unlike `MoreThuente`, whose contract is #38's blanket
+//! non-finite rule): the runs that hit one are `parity = exact` and are replayed like any other, with no special
+//! case. A replay must not assume that the trial points of a run are distinct (`inf_reversed` requests phi(a_lo)
+//! again after a +inf trial).
 
 mod zoom_common;
 
@@ -189,4 +194,57 @@ fn replay_reaches_every_exit() {
         );
         assert_eq!(n, in_data, "runs ending in {reason:?}: replayed vs data");
     }
+}
+
+/// The +inf runs are replayed as ordinary exact runs, and there are enough of them: a replay that skipped them would
+/// not test the rule.
+#[test]
+fn replay_covers_the_positive_infinite_phi_runs() {
+    let inf_runs: Vec<Case> = with_parity("exact")
+        .into_iter()
+        .filter(|c| {
+            c.reqs
+                .iter()
+                .any(|r| r.kind == 'f' && r.value == f64::INFINITY)
+        })
+        .collect();
+    assert!(
+        inf_runs.len() >= 8,
+        "only {} exact runs hit a +inf phi",
+        inf_runs.len()
+    );
+    for id in [
+        "nonfinite_inf",
+        "nonfinite_inf_late",
+        "inf_in_zoom",
+        "inf_becomes_rec",
+        "inf_reversed",
+        "maxiter_inf_last_trial",
+    ] {
+        assert!(
+            inf_runs.iter().any(|c| c.id == id),
+            "{id} is not an exact +inf run"
+        );
+    }
+    let mut infs = 0;
+    for case in &inf_runs {
+        let trace = replay_case(case).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!trace.rows.is_empty(), "{}: nothing was requested", case.id);
+        check_final(case, &trace);
+        infs += trace
+            .rows
+            .iter()
+            .filter(|r| r.kind == 'f' && r.rec.value == f64::INFINITY)
+            .count();
+    }
+    let want: usize = inf_runs
+        .iter()
+        .map(|c| {
+            c.reqs
+                .iter()
+                .filter(|r| r.kind == 'f' && r.value == f64::INFINITY)
+                .count()
+        })
+        .sum();
+    assert_eq!(infs, want, "+inf phi answers replayed vs the data");
 }

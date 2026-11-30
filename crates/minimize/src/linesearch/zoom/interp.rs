@@ -40,8 +40,11 @@ mod tests {
         id: String,
         cubic: bool,
         args: [f64; 7],
-        /// the proposed rule's result (equal to SciPy's on every `agrees` row)
+        /// `rule_result`: the rule of the port (SciPy's function under numpy's floating-point error semantics, the
+        /// generator's `port_cubicmin`/`port_quadmin`); equal to SciPy's result on every row (`rule_differs` = 0)
         expected: Option<f64>,
+        /// a cubic whose coefficient is at rounding level: SciPy's value depends on the platform's `np.dot`, no claim
+        noise: bool,
     }
 
     fn parse(cell: &str) -> Option<f64> {
@@ -67,7 +70,7 @@ mod tests {
                 .position(|h| *h == name)
                 .unwrap_or_else(|| panic!("interp.csv has no column {name}"))
         };
-        let (c_id, c_fn, c_res) = (col("id"), col("fn"), col("rule_result"));
+        let (c_id, c_fn, c_res, c_noise) = (col("id"), col("fn"), col("rule_result"), col("noise"));
         let names = ["a", "fa", "fpa", "b", "fb", "c", "fc"].map(col);
         lines
             .map(|l| {
@@ -83,15 +86,17 @@ mod tests {
                     cubic: cells[c_fn] == "cubic",
                     args,
                     expected: parse(cells[c_res]),
+                    noise: cells[c_noise] == "1",
                 }
             })
             .collect()
     }
 
-    /// Checks every row of one function; returns (rows checked, rows with a value).
+    /// Checks every row of one function that claims a value (all but the `noise` rows); returns (rows checked, rows with
+    /// a value). The `fb = +inf` and `fc = +inf` rows are in it: `quadmin` returns the finite `a` there, as SciPy.
     fn check_all(cubic: bool, f: impl Fn(&[f64; 7]) -> Option<f64>) -> (usize, usize) {
         let (mut n, mut with_value) = (0usize, 0usize);
-        for row in rows().iter().filter(|r| r.cubic == cubic) {
+        for row in rows().iter().filter(|r| r.cubic == cubic && !r.noise) {
             n += 1;
             let got = f(&row.args);
             match (got, row.expected) {

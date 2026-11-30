@@ -12,6 +12,10 @@
 //! is accepted. Nothing here asserts that zoom trials stay inside the bracket or that bracketing steps
 //! strictly increase: at the cap SciPy evaluates phi(amax) twice.
 //!
+//! **Not every answered phi is finite**: a +inf phi is a failed trial (the Armijo test fails: no phi' request, the bracketing
+//! phase hands over to zoom or zoom shrinks `a_hi` to the trial), and the properties hold on those runs too; a replay must
+//! not assume distinct trial points (`inf_reversed` requests phi(a_lo) again).
+//!
 //! Non-vacuity: each property counts the runs, steps or requests it checked and asserts the count
 //! reaches the number the data holds (as SciPy's tests assert `c > 3`).
 
@@ -433,5 +437,75 @@ fn extra_condition_is_asked_exactly_where_scipy_consulted_it() {
     assert!(
         want >= 4 && asked == want,
         "ExtraCondition requests {asked}, SciPy's consults {want}"
+    );
+}
+
+/// A +inf phi never asks for phi' and always fails the test: in zoom `a_hi` takes the trial, in bracketing the search enters
+/// zoom with it as `a_hi`; and `best` is untouched by it.
+#[test]
+fn a_positive_infinite_phi_is_a_failed_trial() {
+    let all = replayed();
+    let want: usize = all
+        .iter()
+        .map(|(c, _)| {
+            c.core_reqs()
+                .filter(|r| r.kind == 'f' && r.value == f64::INFINITY)
+                .count()
+        })
+        .sum();
+    assert!(want >= 8, "only {want} +inf phi answers in the exact runs");
+    let (mut in_bracketing, mut in_zoom) = (0, 0);
+    for (c, t) in &all {
+        for (k, row) in t.rows.iter().enumerate() {
+            if row.kind != 'f' || row.rec.value != f64::INFINITY {
+                continue;
+            }
+            assert!(
+                !matches!(row.after, Step::Dphi { .. }),
+                "{}: request {k}: phi' asked after a +inf phi",
+                c.id
+            );
+            assert_eq!(
+                row.best_after, row.best_before,
+                "{}: request {k}: a +inf phi changed best",
+                c.id
+            );
+            if row.phase_before == Phase::Zoom {
+                let (_, hi) = row.bracket_after.expect("still in zoom or done");
+                if !matches!(row.after, Step::Done(_)) {
+                    assert_eq!(
+                        hi, row.asked,
+                        "{}: request {k}: a_hi after a +inf zoom trial",
+                        c.id
+                    );
+                }
+                in_zoom += 1;
+            } else {
+                if !matches!(row.after, Step::Done(_)) {
+                    assert_eq!(
+                        row.phase_after,
+                        Phase::Zoom,
+                        "{}: request {k}: no zoom after a +inf trial",
+                        c.id
+                    );
+                    let (_, hi) = row.bracket_after.expect("bracket");
+                    assert_eq!(
+                        hi, row.asked,
+                        "{}: request {k}: a_hi after a +inf bracketing trial",
+                        c.id
+                    );
+                }
+                in_bracketing += 1;
+            }
+        }
+    }
+    assert_eq!(
+        in_bracketing + in_zoom,
+        want,
+        "+inf answers checked vs the data"
+    );
+    assert!(
+        in_bracketing >= 1 && in_zoom >= 1,
+        "bracketing {in_bracketing}, zoom {in_zoom}"
     );
 }

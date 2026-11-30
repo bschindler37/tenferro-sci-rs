@@ -1,13 +1,19 @@
-//! The runs where the port stops and SciPy does not (the non-finite rule of #38).
+//! The runs where the port stops and SciPy does not.
 //!
-//! Validates: for each row of `divergences.csv` the port ends with `NonFiniteValue` at the first
-//! non-finite request, with `best` equal to the last finite best, while SciPy (which does not inspect
-//! values) carries on; SciPy's outcome is recorded next to it. The recorded requests before the first
-//! non-finite value are replayed (kind and step within `STEP_TOL`), then the non-finite value is fed.
+//! Validates: for each row of `divergences.csv` the port ends with `NonFiniteValue` at the first stopping request, with
+//! `best` equal to the last finite best, while SciPy (which does not inspect values) carries on; SciPy's outcome is
+//! recorded next to it. The recorded requests before the first stopping value are replayed (kind and step within
+//! `STEP_TOL`), then the stopping value is fed.
 //!
-//! Rows: a +inf phi (SciPy treats it as "Armijo fails" and succeeds or zooms), a NaN phi (SciPy
-//! asks for phi' and returns a NaN-valued step after the bracketing loop), at the first request and
-//! after finite trials, and the frozen BFGS fallback inputs of `inf_region` and `nan_region`.
+//! **What stops the search** (zoom's rule): a NaN phi, a -inf phi, or a non-finite phi' (NaN or +-inf). A **+inf phi
+//! is not a stop**: it is a failed trial (the Armijo test fails and the bracket shrinks, as in SciPy), and those runs
+//! (`nonfinite_inf`, `nonfinite_inf_late`, every `inf_region` call) are exact parity runs replayed in `zoom_replay.rs`.
+//! #38's blanket rule (any non-finite value stops the search) remains the contract of `MoreThuente`; this is a
+//! documented zoom-specific difference.
+//!
+//! Rows: a NaN phi at the first request and after finite trials (SciPy asks for phi' and returns a NaN-valued step after
+//! the bracketing loop), a -inf phi after finite trials, a phi' = +inf after a finite phi, and the frozen BFGS fallback
+//! input of `nan_region`. The data must hold all three kinds of stop: the test asserts it.
 
 mod zoom_common;
 
@@ -36,7 +42,7 @@ fn run_until_nonfinite(case: &Case) -> Outcome {
             Step::Dphi { alpha } => ('g', alpha),
             Step::ExtraCondition { point } => ('x', point.alpha),
             Step::Done(t) => panic!(
-                "{}: finished ({:?}) after {k} requests, before the first non-finite value",
+                "{}: finished ({:?}) after {k} requests, before the first stopping value",
                 case.id, t.reason
             ),
         };
@@ -47,7 +53,7 @@ fn run_until_nonfinite(case: &Case) -> Outcome {
             case.id,
             rec.alpha
         );
-        if rec.kind != 'x' && !rec.value.is_finite() {
+        if stops(rec) {
             assert!(
                 matches!(kind, 'f' | 'g'),
                 "{}: a non-finite verdict",
@@ -84,7 +90,7 @@ fn run_until_nonfinite(case: &Case) -> Outcome {
         }
         step = next;
     }
-    panic!("{}: no non-finite value in the recorded requests", case.id);
+    panic!("{}: no stopping value in the recorded requests", case.id);
 }
 
 #[test]
@@ -93,6 +99,7 @@ fn nonfinite_values_stop_the_search_at_the_first_nonfinite_request() {
     assert!(!rows.is_empty(), "divergences.csv is empty");
     let cases = load_cases();
     let (mut checked, mut with_prefix) = (0, 0);
+    let mut kinds: Vec<&str> = Vec::new();
     for row in &rows {
         let case = cases
             .iter()
@@ -119,8 +126,34 @@ fn nonfinite_values_stop_the_search_at_the_first_nonfinite_request() {
         // the offending trial
         let bad = case
             .core_reqs()
-            .find(|r| r.kind != 'x' && !r.value.is_finite())
-            .expect("a non-finite request");
+            .find(|r| stops(r))
+            .expect("a stopping request");
+        match bad.kind {
+            'f' => assert!(
+                out.done.phi.is_nan() == bad.value.is_nan()
+                    && (bad.value.is_nan() || out.done.phi == bad.value),
+                "{}: phi of the offending trial {:e}, recorded {:e}",
+                row.id,
+                out.done.phi,
+                bad.value
+            ),
+            _ => assert!(
+                out.done.dphi.is_some_and(
+                    |d| d.is_nan() == bad.value.is_nan() && (d.is_nan() || d == bad.value)
+                ),
+                "{}: phi' of the offending trial {:?}, recorded {:e}",
+                row.id,
+                out.done.dphi,
+                bad.value
+            ),
+        }
+        kinds.push(if bad.kind == 'g' {
+            "dphi"
+        } else if bad.value.is_nan() {
+            "nan_phi"
+        } else {
+            "neg_inf_phi"
+        });
         assert!(
             rel_err(out.done.alpha, bad.alpha) <= STEP_TOL,
             "{}: alpha",
@@ -161,18 +194,24 @@ fn nonfinite_values_stop_the_search_at_the_first_nonfinite_request() {
         checked += 1;
     }
     assert_eq!(checked, rows.len(), "rows checked");
+    assert_eq!(
+        rows.len(),
+        with_parity("divergence").len(),
+        "every divergence run has a row"
+    );
+    for kind in ["nan_phi", "neg_inf_phi", "dphi"] {
+        assert!(
+            kinds.contains(&kind),
+            "no divergence run stops on {kind}: that kind of stop would not be tested"
+        );
+    }
     let want_prefix = rows
         .iter()
         .filter(|r| {
             cases
                 .iter()
                 .find(|c| c.id == r.id)
-                .map(|c| {
-                    c.core_reqs()
-                        .take_while(|q| q.kind == 'x' || q.value.is_finite())
-                        .count()
-                        > 0
-                })
+                .map(|c| c.core_reqs().take_while(|q| !stops(q)).count() > 0)
                 .unwrap_or(false)
         })
         .count();

@@ -9,6 +9,10 @@
 //! the rounding exit (SciPy returns `old_phi0` there, an upstream oddity); and the extra-condition
 //! closure reaches the core.
 //!
+//! A +inf phi is a failed trial (zoom's rule), so the closed-form +inf runs (`inf5`, `inf_late`, `inf_zoom`, `inf_rev`,
+//! `inf_rec`, `lin_neg_inf600`) go through the driver comparison like any other; the NaN, -inf and phi' = non-finite runs
+//! end with `Failed(NonFiniteValue)` (last test).
+//!
 //! No test passes on a search that requests nothing: each first asserts that the closures were called
 //! as often as the data says.
 
@@ -167,6 +171,18 @@ fn driver_matches_scipy_on_the_closed_form_runs() {
         }
     }
     assert_eq!(calls, want_calls, "closure calls over all runs vs the data");
+    let inf_runs = cases
+        .iter()
+        .filter(|c| {
+            c.reqs
+                .iter()
+                .any(|r| r.kind == 'f' && r.value == f64::INFINITY)
+        })
+        .count();
+    assert!(
+        inf_runs >= 6,
+        "only {inf_runs} closed-form +inf runs went through the driver"
+    );
 }
 
 /// The driver is the ask/tell loop plus argument handling: a loop written by hand over `Zoom`
@@ -301,4 +317,70 @@ fn extra_condition_closure_reaches_the_core() {
         cases.iter().map(|c| c.nx).sum::<usize>(),
         "consults over all runs"
     );
+}
+
+/// NaN phi, -inf phi and a non-finite phi' end the driver with `Failed(NonFiniteValue)`: the closures are called exactly as
+/// SciPy's boundary was up to and including the first stopping request, and not after it; `alpha` is `None`.
+#[test]
+fn driver_stops_on_nan_negative_infinity_and_nonfinite_dphi() {
+    let cases: Vec<Case> = load_cases()
+        .into_iter()
+        .filter(|c| {
+            c.source == "closed"
+                && c.kind == "scalar"
+                && c.parity == "divergence"
+                && has_eval(&c.func)
+        })
+        .collect();
+    assert!(
+        cases.len() >= 4,
+        "only {} closed-form divergence runs",
+        cases.len()
+    );
+    let mut stopped = 0;
+    for case in &cases {
+        let (rep, log, _) = run_driver(case);
+        let stop = case
+            .reqs
+            .iter()
+            .position(stops)
+            .expect("a stopping request");
+        let expected = &case.reqs[..=stop];
+        assert!(!log.is_empty(), "{}: nothing was evaluated", case.id);
+        assert_eq!(
+            log.len(),
+            expected.len(),
+            "{}: closure calls vs SciPy's boundary calls up to the first stopping request",
+            case.id
+        );
+        for (k, ((kind, alpha), rec)) in log.iter().zip(expected).enumerate() {
+            assert_eq!(*kind, rec.kind, "{}: call {k}: kind", case.id);
+            assert!(
+                rel_err(*alpha, rec.alpha) <= STEP_TOL,
+                "{}: call {k}: step",
+                case.id
+            );
+        }
+        assert_eq!(
+            rep.outcome,
+            Wolfe2Outcome::Failed(Reason::NonFiniteValue),
+            "{}: outcome",
+            case.id
+        );
+        assert_eq!(rep.alpha, None, "{}: alpha", case.id);
+        let count = |k: char| expected.iter().filter(|r| r.kind == k).count();
+        assert_eq!(
+            (rep.phi_evals, rep.dphi_evals),
+            (count('f'), count('g')),
+            "{}: counts include the stopping answer",
+            case.id
+        );
+        assert!(
+            rep.best.phi.is_finite() && rep.best.dphi.is_finite(),
+            "{}: best is finite",
+            case.id
+        );
+        stopped += 1;
+    }
+    assert_eq!(stopped, cases.len());
 }

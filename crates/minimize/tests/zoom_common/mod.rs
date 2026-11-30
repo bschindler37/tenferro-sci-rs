@@ -332,6 +332,16 @@ impl Case {
     }
 }
 
+/// Whether the port stops with `NonFiniteValue` at this recorded request: a NaN or -inf phi, or a non-finite phi'. A +inf phi is
+/// a failed trial (zoom's rule, as in SciPy), not a stop.
+pub fn stops(r: &Req) -> bool {
+    match r.kind {
+        'f' => r.value.is_nan() || r.value == f64::NEG_INFINITY,
+        'g' => !r.value.is_finite(),
+        _ => false,
+    }
+}
+
 /// `|a - b| / max(|a|, |b|)`, 0 for equal values (including both zero or both infinite).
 pub fn rel_err(a: f64, b: f64) -> f64 {
     if a == b {
@@ -393,6 +403,12 @@ pub fn has_eval(name: &str) -> bool {
             | "nan5"
             | "inf_late"
             | "nan_late"
+            | "lin_neg_inf600"
+            | "neginf_late"
+            | "dphi_inf"
+            | "inf_zoom"
+            | "inf_rev"
+            | "inf_rec"
             | "wt"
             | "reg12157"
             | "mt1"
@@ -439,6 +455,53 @@ pub fn eval(name: &str, a: f64) -> (f64, f64) {
             } else {
                 (f64::NAN, f64::NAN)
             }
+        }
+        // -a up to 600, then +inf: the last bracketing trial (1024) of `maxiter_inf_last_trial`
+        "lin_neg_inf600" => {
+            if a <= 600.0 {
+                (-a, -1.0)
+            } else {
+                (f64::INFINITY, f64::INFINITY)
+            }
+        }
+        // phi = -inf from 16 on, phi' finite
+        "neginf_late" => {
+            if a < 16.0 {
+                (-a, -1.0)
+            } else {
+                (f64::NEG_INFINITY, -1.0)
+            }
+        }
+        // phi = -a, phi' = +inf from 4 on
+        "dphi_inf" => {
+            if a < 4.0 {
+                (-a, -1.0)
+            } else {
+                (-a, f64::INFINITY)
+            }
+        }
+        // (a - 0.3)^2 with +inf on 0.25 < a < 0.35
+        "inf_zoom" => (
+            if 0.25 < a && a < 0.35 {
+                f64::INFINITY
+            } else {
+                (a - 0.3) * (a - 0.3)
+            },
+            2.0 * (a - 0.3),
+        ),
+        // (a - 0.8)^2 with +inf on 0.7 < a < 0.9
+        "inf_rev" => (
+            if 0.7 < a && a < 0.9 {
+                f64::INFINITY
+            } else {
+                (a - 0.8) * (a - 0.8)
+            },
+            2.0 * (a - 0.8),
+        ),
+        // mt1 with +inf on 1.2 < a < 1.8
+        "inf_rec" => {
+            let (p, d) = eval("mt1", a);
+            (if 1.2 < a && a < 1.8 { f64::INFINITY } else { p }, d)
         }
         "wt" => (-a + 0.05 * (a * a), -1.0 + 0.05 * 2.0 * a),
         // gh-12157, minimum at 4/3
