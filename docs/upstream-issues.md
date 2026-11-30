@@ -842,3 +842,57 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   times the scale of the support points before comparing. A caller who wants only the poles near the data filters by
   magnitude.
 
+
+## scipy: `scalar_search_wolfe2` returns `old_phi0` as its third value when the step is 0
+
+- **Affects:** SciPy v1.16.3 `scipy/optimize/_linesearch.py::scalar_search_wolfe2`, the "Rounding errors prevent the
+  line search from converging" exit (and the `alpha0 > amax` exit).
+- **Evidence:** every other exit returns `(alpha, phi(alpha), phi0, derphi(alpha))`. This one executes `phi0 = old_phi0`
+  before `return alpha_star, phi_star, phi0, derphi_star`, so the documented third value, "phi at 0", is the previous
+  function value, or `None`. With `phi(a) = (a - 5)**2`, `amax=0` returns `(None, 25.0, None, None)`, and
+  `phi0=old_phi0=25` returns `(None, 25.0, 25.0, None)` (`tests/data/zoom/cases.csv`, `rounding_amax0`,
+  `rounding_phi0_eq_old`).
+- **Upstream:** not reported. `line_search_wolfe2` passes the value on as `old_fval`; BFGS ignores it, because it stops on
+  the `None` step.
+- **Here:** `Wolfe2Report::phi0` is φ(0) in every outcome.
+
+## scipy: the `alpha0 > amax` exit of `scalar_search_wolfe2` is dead for `amax >= 0`
+
+- **Affects:** SciPy v1.16.3 `scalar_search_wolfe2`, the test `amax is not None and alpha0 > amax` at the top of the
+  bracketing loop.
+- **Evidence:** `alpha1` is capped at `amax` before the loop and after every doubling, and `alpha0` only takes earlier
+  values of `alpha1`, so `alpha0 <= amax`. The branch fires only for `amax < 0`, where SciPy first evaluates
+  `phi(amax)` (`amax=-1` on `(a - 5)**2`: `(None, 25.0, None, None)` with the "could not find a solution" warning).
+  The generator of `tests/data/zoom` asserts that no recorded run with `amax >= 0` or `None` reaches it.
+- **Upstream:** not reported (harmless).
+- **Here:** `ZoomConfig::new` refuses `amax < 0` and NaN (`ConfigError::InvalidAmax`), so the exit has no `Reason`.
+
+## scipy: the safeguards of `_zoom` use the signed `a_hi - a_lo`
+
+- **Affects:** SciPy v1.16.3 `scipy/optimize/_linesearch.py::_zoom`.
+- **Evidence:** `dalpha = a_hi - a_lo` is signed. `a` and `b` are sorted (`a, b = a_hi, a_lo` if `dalpha < 0`), but
+  `cchk = delta1 * dalpha` and `qchk = delta2 * dalpha` are not, so for `dalpha < 0` the test `a_j > b - cchk or a_j < a + cchk`
+  reads `a_j > b + 0.2 |dalpha| or a_j < a - 0.2 |dalpha|`: it rejects only points beyond the bracket widened by 20%
+  (10% for the quadratic), and accepts points near an end or slightly outside the bracket. `dalpha < 0` holds from the start
+  when `_zoom(alpha1, alpha0, ...)` is entered through `derphi(alpha1) >= 0`, and after every `a_hi = a_lo` swap. In the 104
+  recorded runs (57 of them enter zoom) and a search of 1800 more (`tests/data/zoom/README.md`) no trial left the bracket
+  (`zoom_out` = 0); 13 came within the nominal safeguard distance of an end (`zoom_near`).
+- **Upstream:** not reported.
+- **Here:** `linesearch::zoom` keeps the signed safeguards, as the parity with SciPy requires; the tests do not assert that
+  zoom trials stay inside the bracket.
+
+## scipy: `_quadmin` with a `+inf` function value returns a finite point, and exactly `a_lo` in a reversed bracket
+
+- **Affects:** SciPy v1.16.3 `_quadmin` (and `_cubicmin`), with plain Python floats and with NumPy scalars alike. An observation, not a bug:
+  `errstate(raise)` flags operations that *produce* an infinity or a NaN, not one that propagates from an infinite input.
+- **Evidence:** `_quadmin(0.0, 25.0, -10.0, 1.0, inf)` computes `B = inf`, `xmin = 0 - (-10)/(2*inf) = 0.0` without any exception
+  (`inf - 25` raises no flag), a finite value. In `_zoom` a `+inf` φ is a failed trial (the Armijo test fails), so this is reachable:
+  with `phi_hi = +inf` the quadratic step is exactly `a_lo`. For `dalpha < 0` (zoom entered through `derphi >= 0`) the signed
+  `qchk = 0.1 * dalpha` accepts it, so φ(`a_lo`) is requested again and the bracket collapses: `inf_reversed` in
+  `tests/data/zoom` (11 zoom trials, `_zoom` returns `None`). With `dalpha > 0` the same point is rejected and the search bisects.
+  `_cubicmin` with an infinite `fb` or `fc` gives `None` (an `inf/inf` or `inf - inf` raises `invalid`).
+- **Upstream:** not reported.
+- **Here:** the port follows SciPy: `cubicmin`/`quadmin` return `None` where numpy's `errstate` would raise and propagate an infinity that comes
+  from an infinite input (`quadmin` with `fb = +inf` returns the finite `a`), and a `+inf` φ is a failed trial in zoom
+  (`Reason::NonFiniteValue` is for NaN φ, `-inf` φ and a non-finite φ'; this differs from `MoreThuente`, whose contract is #38's blanket
+  rule). `tests/data/zoom/interp.csv` has `rule_differs` = 0 on all rows; the rule is `port_cubicmin`/`port_quadmin` of the generator.
