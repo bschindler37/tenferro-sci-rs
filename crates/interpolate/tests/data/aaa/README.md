@@ -7,11 +7,34 @@ commit `b9105ccc2237f57acb1060202cd77f6dd264fb34` (the commit tag `v1.16.3` poin
 `56e567e70ccad213d04ab04e7cfe7365562a71f1`). The generator refuses to run against any other copy of that file (it checks the
 sha256 `5fbaad29…70f02`, which is also the sha256 of the file at that commit).
 
-`cases.csv` is the only file: 38 rows (the `#` header lines record SciPy, NumPy, Python, platform and date). Generate with
-`uv run scripts/gen_interpolate_aaa_reference.py` from the repository root; `--check` regenerates in memory and compares
-(inputs, options and the structure of every outcome exactly; the numbers within `1e-6` relative / `1e-9` absolute, the weights
+Two files. `cases.csv`: 38 rows (the `#` header lines record SciPy, NumPy, Python, platform and date). `inputs.csv`: the
+frozen inputs, see below. Generate with `uv run scripts/gen_interpolate_aaa_reference.py` from the repository root; `--check`
+regenerates in memory and compares (options and the structure of every outcome exactly; the numbers within `1e-6` relative / `1e-9` absolute, the weights
 not at all because they are defined up to a scalar factor; the four rounding-level fits below, with their `.after` rows, by input, options, status and samples kept only). Regenerating is a separate commit. Produced on Linux x86_64,
 Python 3.12.3, SciPy 1.16.3, NumPy 2.3.5.
+
+## The inputs file and the three modes (#56)
+
+`inputs.csv` holds the inputs `x`, `y` of every case, committed once: header `id,x_re,x_im,y_re,y_im`, one row per case
+(the 34 `fit` rows, in the order of the case table; an `after_clean_up` row takes its input from the `fit` row named by
+`input_of` and has no row of its own), `repr(float)`, `;`-joined lists, `inf`/`-inf`/`nan` spelled out, a `#` header with the
+generator, the versions and the date. Real and complex rows alike, also the ones that are plain `linspace`. The numpy formulas
+that first produced them involve transcendental functions whose last bit depends on the CPU, so regenerating them made
+`--check` pass or fail with the runner (#56). They are now data, not recomputed.
+
+| Mode | What it does |
+|---|---|
+| default (no flag) | reads `inputs.csv`, runs SciPy, rewrites `cases.csv`; first asserts that the input columns of the result are string-identical to `inputs.csv` |
+| `--check` | reads `inputs.csv`, runs SciPy 1.16.3, compares with the committed `cases.csv` (exactly on options and structure, within tolerance on the numbers, as below); writes nothing; fails if `inputs.csv` is missing, its column header is wrong or its rows differ from the case table, or if the input columns of `cases.csv` differ from `inputs.csv` |
+| `--write-inputs` | the bless: recomputes the inputs with numpy and rewrites `inputs.csv` (then regenerate `cases.csv`) |
+
+Re-blessing `inputs.csv` is a deliberate, reviewed action: it changes the inputs every downstream row is computed from. CI never
+does it. The Rust tests read the inputs from `cases.csv`; the string identity with `inputs.csv` is asserted by the generator, so
+the two cannot drift.
+
+On macOS (Accelerate) three rows (`pole_on_interval`, `tan_spiral`, `froissart_30_none_found` and its `.after`) differ from the
+data written on Linux (OpenBLAS) beyond the `--check` tolerance, with identical inputs and support points; `--check` is, for now,
+a Linux contract.
 
 Format: one row per call (`snapshot = fit`) or per call of `r.clean_up(tol)` on the object of an earlier row
 (`snapshot = after_clean_up`, `input_of` names it). Floats are `repr(float)`, vectors `;`-separated, complex vectors two columns
