@@ -242,7 +242,6 @@ impl BfgsConfig {
     }
 
     /// The zoom configuration of the `wolfe2` fallback (`c1`, `c2`, `amax = 1e100`, `maxiter = 10`, no extra condition).
-    #[allow(dead_code)] // used by the fallback of the next commit
     pub(crate) fn zoom_line_search(&self) -> &ZoomConfig {
         &self.zoom
     }
