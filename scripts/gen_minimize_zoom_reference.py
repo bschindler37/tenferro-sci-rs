@@ -28,16 +28,16 @@ operand types, result) for `interp.csv`. Nothing SciPy computes is changed.
 The generator asserts the facts the Rust tests depend on and fails loudly if SciPy disagrees (see
 `check_facts`): the probe table `PROBES` (request sequences, return values, counts), the zoom
 exhaustion count of 11, that each safeguard case exercises its safeguard, that SciPy's `alpha0 > amax`
-branch never fires for `amax >= 0`, and that the proposed `None` rule of the Rust `cubicmin`/`quadmin`
-agrees with SciPy on every recorded call (a disagreement is marked `rule_differs` and reported).
+branch never fires for `amax >= 0`, and that the rule of the Rust `cubicmin`/`quadmin` (`port_cubicmin`/`port_quadmin`)
+agrees with SciPy on every recorded and edge call (`rule_differs` = 0).
 
 Outputs (committed; regenerating them is a separate commit), all in crates/minimize/tests/data/zoom/:
 
 * cases.csv         -- one row per run
 * requests.csv      -- every boundary call of every run, in order
 * lines.csv         -- x, p, gfk, old_fval, old_old_fval of the line runs
-* interp.csv        -- every _cubicmin/_quadmin call, plus edge rows, with the proposed Rust rule
-* divergences.csv   -- runs where the Rust port stops (NonFiniteValue) where SciPy does not
+* interp.csv        -- every _cubicmin/_quadmin call, plus edge rows, with the Rust rule (port_cubicmin / port_quadmin)
+* divergences.csv   -- runs where the Rust port stops (NaN phi, -inf phi, non-finite phi') where SciPy does not
 * bfgs42_inputs.csv -- INPUT, not output: the frozen wolfe2 inputs of the BFGS fallback calls
 
 mpmath is imported only through #42's problem module (gen_minimize_bfgs_reference.py); the zoom data uses none of it.
@@ -307,6 +307,31 @@ def nan_late(a):
     return ((-a, -1.0) if a < 16 else (NAN, NAN))
 
 
+def lin_neg_inf600(a):  # -a up to 600, then +inf: the last bracketing trial (1024) is +inf
+    return ((-a, -1.0) if a <= 600 else (INF, INF))
+
+
+def neginf_late(a):  # -a, then phi = -inf from 16 on (phi' stays finite)
+    return ((-a, -1.0) if a < 16 else (-INF, -1.0))
+
+
+def dphi_inf(a):  # phi = -a, phi' = +inf from 4 on (phi stays finite)
+    return ((-a, -1.0) if a < 4 else (-a, INF))
+
+
+def inf_zoom(a):  # (a - 0.3)^2, +inf on 0.25 < a < 0.35: the first zoom trial (0.3) lands in the band
+    return ((INF if 0.25 < a < 0.35 else (a - 0.3) * (a - 0.3)), 2 * (a - 0.3))
+
+
+def inf_rev(a):  # (a - 0.8)^2, +inf on 0.7 < a < 0.9: zoom is entered through phi' >= 0 on (1, 0), the first trial (0.8) is +inf
+    return ((INF if 0.7 < a < 0.9 else (a - 0.8) * (a - 0.8)), 2 * (a - 0.8))
+
+
+def inf_rec(a):  # mt1 with +inf on 1.2 < a < 1.8: a +inf trial later becomes a_rec, the cubic sees fc = +inf
+    p, d = mt1(a)
+    return ((INF if 1.2 < a < 1.8 else p), d)
+
+
 def wt(a):  # test_wolfe_terminate
     return (-a + 0.05 * (a * a), -1 + 0.05 * 2 * a)
 
@@ -371,7 +396,8 @@ mt6 = _yanai(1e-3, 1e-2)
 
 FUNCS = {
     "sq5": sq5, "sq0p8": sq0p8, "sq0p3": sq0p3, "lin_neg": lin_neg, "asc": asc, "inf5": inf5, "nan5": nan5,
-    "inf_late": inf_late, "nan_late": nan_late, "wt": wt, "reg12157": reg12157,
+    "inf_late": inf_late, "nan_late": nan_late, "lin_neg_inf600": lin_neg_inf600, "neginf_late": neginf_late,
+    "dphi_inf": dphi_inf, "inf_zoom": inf_zoom, "inf_rev": inf_rev, "inf_rec": inf_rec, "wt": wt, "reg12157": reg12157,
     "mt1": mt1, "mt2": mt2, "mt3": mt3, "mt4": mt4, "mt5": mt5, "mt6": mt6,
 }  # fmt: skip
 MT_FUNCS = ["mt1", "mt2", "mt3", "mt4", "mt5", "mt6"]
@@ -414,7 +440,9 @@ DSCALE = {
     "sq5": _one_term("sq5"), "sq0p8": _one_term("sq0p8"), "sq0p3": _one_term("sq0p3"),
     "lin_neg": lambda a: (1.0, 1), "asc": lambda a: (abs(2 * a) + 1.0, 2),
     "inf5": _one_term("inf5"), "nan5": _one_term("nan5"), "inf_late": _one_term("inf_late"),
-    "nan_late": _one_term("nan_late"), "wt": lambda a: (1.0 + abs(0.05 * 2 * a), 2),
+    "nan_late": _one_term("nan_late"), "lin_neg_inf600": _one_term("lin_neg_inf600"),
+    "neginf_late": _one_term("neginf_late"), "dphi_inf": _one_term("dphi_inf"), "inf_zoom": _one_term("inf_zoom"),
+    "inf_rev": _one_term("inf_rev"), "inf_rec": lambda a: (abs(FUNCS["inf_rec"](a)[1]), 4), "wt": lambda a: (1.0 + abs(0.05 * 2 * a), 2),
     "reg12157": lambda a: (abs(FUNCS["reg12157"](a)[1]), 1),
     "mt1": _mt1_scale, "mt2": _mt2_scale, "mt3": _mt3_scale,
     "mt4": _yanai_scale(1e-3, 1e-3), "mt5": _yanai_scale(1e-2, 1e-3), "mt6": _yanai_scale(1e-3, 1e-2),
@@ -513,7 +541,37 @@ def seq_of(rec: Rec, kinds="fg") -> str:
     return "".join(r.kind for r in rec.rows if r.kind in kinds)
 
 
-def commit(rec: Rec, *, cid, group, source, kind, fn, extra="none", parity="exact", note="", line=None):
+# A run is a divergence from SciPy where the Rust port stops: some request answers NaN phi, -inf phi or a non-finite phi'.
+# A +inf phi is a failed trial (the Armijo test fails), as in SciPy: it is not a divergence.
+def _stops(r: Row) -> bool:
+    if r.kind == "f":
+        return math.isnan(r.value) or r.value == -INF
+    return r.kind == "g" and not math.isfinite(r.value)
+
+
+# A cubic whose coefficient A is nonzero but at rounding level (relative to the values it interpolates) is decided by noise:
+# np.dot / BLAS rounding differs by platform and so can its accept/reject decision. A run with such a call is `parity = outcome`.
+NOISE_REL = 1e-13
+
+
+def cubic_noise(args) -> bool:
+    a, fa, fpa, b, fb, c, fc = args
+    if not all(map(math.isfinite, args)):
+        return False
+    db, dc = b - a, c - a
+    if db == 0 or dc == 0 or db == dc:
+        return False
+    try:
+        denom = (db * dc) ** 2 * (db - dc)
+        A = (dc**2 * (fb - fa - fpa * db) - db**2 * (fc - fa - fpa * dc)) / denom
+        h = max(abs(db), abs(dc))
+        scale = max(abs(fa), abs(fb), abs(fc), abs(fpa) * h, 1e-300)
+        return 0.0 < abs(A) * h**3 / scale < NOISE_REL
+    except (OverflowError, ZeroDivisionError):
+        return False
+
+
+def commit(rec: Rec, *, cid, group, source, kind, fn, extra="none", parity=None, note="", line=None):
     a = rec.args
     rows = rec.rows
     d_f = [r for r in rows if r.phase == "d" and r.kind == "f"]
@@ -528,6 +586,14 @@ def commit(rec: Rec, *, cid, group, source, kind, fn, extra="none", parity="exac
     reason = _reason(rec.ret, warning)
     zo, zn = zoom_stats(rec)
     nf, ng, nx = (sum(1 for r in rows if r.kind == k) for k in "fgx")
+    if parity is None:
+        parity = "divergence" if any(_stops(r) for r in rows) else "exact"
+        noisy = [c for c in rec.interps if c["fn"] == "cubic" and cubic_noise(c["args"])]
+        if parity == "exact" and noisy:
+            parity = "outcome"
+            note = (note + "; " if note else "") + (
+                f"a zoom cubic call has a rounding-level coefficient A (relative < {NOISE_REL:g}): its accept/reject decision, "
+                "hence the path, depends on the platform's np.dot rounding")  # fmt: skip
     row = dict(
         id=cid, group=group, source=source, kind=kind, fn=fn, c1=fmt(a["c1"]), c2=fmt(a["c2"]), amax=fmt(a["amax"]),
         maxiter=a["maxiter"], extra=extra, phi0_given=int(phi0_given), dphi0_given=int(dphi0_given),
@@ -552,7 +618,7 @@ def commit(rec: Rec, *, cid, group, source, kind, fn, extra="none", parity="exac
 
 
 def scalar_case(cid, group, fn, *, phi=None, dphi=None, source="closed", phi0=None, old_phi0=None, dphi0=None,
-                c1=1e-4, c2=0.9, amax=None, maxiter=10, extra=None, parity="exact", note="", sc=None):  # fmt: skip
+                c1=1e-4, c2=0.9, amax=None, maxiter=10, extra=None, parity=None, note="", sc=None):  # fmt: skip
     """`phi0`/`dphi0` None: SciPy evaluates them (the driver rows). `sc`: name in DSCALE."""
     if phi is None:
         phi, dphi = (lambda a: FUNCS[fn](a)[0]), (lambda a: FUNCS[fn](a)[1])
@@ -567,7 +633,7 @@ def scalar_case(cid, group, fn, *, phi=None, dphi=None, source="closed", phi0=No
 
 
 def line_case(cid, group, source, fn, f, fprime, x, p, gfk, old_fval, old_old_fval, *, c1=1e-4, c2=0.9, amax=None,
-              maxiter=10, dscale, parity="exact", note=""):  # fmt: skip
+              maxiter=10, dscale, parity=None, note=""):  # fmt: skip
     """The exact call SciPy's tests make: line_search_wolfe2(f, fprime, x, p, gfk, old_fval, old_old_fval, ...)."""
     kw = dict(c1=c1, c2=c2, amax=amax)
     if maxiter != 10:
@@ -747,12 +813,28 @@ def group_edge():
     # zoom entered through phi'(alpha1) >= 0: dalpha < 0 from the start
     S("zoom_reversed", "edge", "sq0p8", phi0=0.64, dphi0=-1.6, c2=0.1, note="phi'(1) = 0.4 >= 0 and not Wolfe (c2 = 0.1): "
       "zoom(1; 0), dalpha < 0")  # fmt: skip
-    S("nonfinite_inf", "edge", "inf5", phi0=25.0, dphi0=-10.0, parity="divergence", note="+inf for alpha > 0.5")
-    S("nonfinite_nan", "edge", "nan5", phi0=25.0, dphi0=-10.0, parity="divergence", note="NaN for alpha > 0.5")
-    S("nonfinite_inf_late", "edge", "inf_late", phi0=0.0, dphi0=-1.0, parity="divergence",
-      note="-alpha, +inf from 16: the first non-finite request is the fifth")  # fmt: skip
-    S("nonfinite_nan_late", "edge", "nan_late", phi0=0.0, dphi0=-1.0, parity="divergence",
+    # +inf phi is a failed trial (parity exact); NaN, -inf phi and a non-finite phi' are divergences (derived in commit)
+    S("nonfinite_inf", "edge", "inf5", phi0=25.0, dphi0=-10.0, note="+inf for alpha > 0.5: phi(1) fails Armijo")
+    S("nonfinite_nan", "edge", "nan5", phi0=25.0, dphi0=-10.0, note="NaN for alpha > 0.5")
+    S("nonfinite_inf_late", "edge", "inf_late", phi0=0.0, dphi0=-1.0,
+      note="-alpha, +inf from 16: phi(16) fails Armijo after four finite trials")  # fmt: skip
+    S("nonfinite_nan_late", "edge", "nan_late", phi0=0.0, dphi0=-1.0,
       note="-alpha, NaN from 16: the first non-finite request is the fifth")  # fmt: skip
+    S("nonfinite_neginf_phi", "edge", "neginf_late", phi0=0.0, dphi0=-1.0,
+      note="-alpha, phi = -inf from 16: the first non-finite request is the fifth")  # fmt: skip
+    S("nonfinite_dphi", "edge", "dphi_inf", phi0=0.0, dphi0=-1.0,
+      note="phi = -alpha with phi' = +inf from 4: phi'(4) is non-finite after finite phi")  # fmt: skip
+    # +inf phi inside zoom, and the cases it makes reachable (quadmin / cubicmin with an infinite value)
+    S("inf_in_zoom", "edge", "inf_zoom", phi0=0.09, dphi0=-0.6, note="the first zoom trial (0.3) is +inf: a_hi takes it, "
+      "the cubic sees fb = +inf, the quadratic returns a_lo, bisection")  # fmt: skip
+    p0_, d0_ = FUNCS["mt1"](0.0)
+    S("inf_becomes_rec", "edge", "inf_rec", phi0=p0_, dphi0=d0_, old_phi0=p0_ - 1.0 * d0_ / 2.02, c1=1e-4, c2=0.1,
+      note="a +inf zoom trial becomes a_rec: a later cubic call has fc = +inf")  # fmt: skip
+    S("inf_reversed", "edge", "inf_rev", phi0=0.64, dphi0=-1.6, c2=0.1, note="zoom entered through phi' >= 0 on (1; 0), the "
+      "first trial (0.8) is +inf, quadmin returns a_lo exactly and the signed safeguard accepts it: phi(a_lo) is requested "
+      "again and the bracket collapses (11 zoom trials)")  # fmt: skip
+    S("maxiter_inf_last_trial", "edge", "lin_neg_inf600", phi0=0.0, dphi0=-1.0, note="phi = -alpha up to 600 then +inf, "
+      "maxiter = 10: the last bracketing trial (1024) is +inf and is returned untested")  # fmt: skip
     S("negative_amax", "edge", "sq5", amax=-1, parity="refused", note="amax = -1: SciPy evaluates phi(-1) and warns; "
       "the Rust configuration is refused (InvalidAmax)")  # fmt: skip
 
@@ -802,57 +884,102 @@ def group_bfgs42(path: Path):
     for r in rows:
         prob = bfgsgen.PROBLEMS[specs[r["source_run"]].problem]
         x, p, g = read_vec(r["x"]), read_vec(r["p"]), read_vec(r["gfk"])
-        div = r["source_run"] in BFGS42_ALL
         # the call _line_search_wolfe12 makes at the fallback: c1, c2 and amax = 1e100
         line_case(r["id"], "bfgs42", "frozen_bfgs", prob.pid, prob.f, prob.g, x, p, g, float(r["old_fval"]),
                   float(r["old_old_fval"]), amax=1e100, dscale=dot_scale(prob.g, x, p),
-                  parity="divergence" if div else "exact",
                   note=f"wolfe2 fallback inputs of the BFGS run {r['source_run']} (call {r['call']}), frozen")  # fmt: skip
 
 
 # ----------------------------------------------------------------------------------------------
-# interp.csv: the proposed None rule of the Rust cubicmin/quadmin, evaluated on every call
+# interp.csv: the rule of the Rust cubicmin/quadmin (port_cubicmin, port_quadmin), evaluated on every call
 # ----------------------------------------------------------------------------------------------
 
 
+class FpRaise(ArithmeticError):
+    """What numpy's `np.errstate(divide='raise', over='raise', invalid='raise')` raises."""
+
+
+def _chk(r, x, y):
+    if math.isnan(r):
+        if not (math.isnan(x) or math.isnan(y)):
+            raise FpRaise("invalid")  # inf - inf, 0 * inf, 0 / 0 ...: a NaN made of non-NaN operands
+    elif math.isinf(r) and math.isfinite(x) and math.isfinite(y):
+        raise FpRaise("overflow")  # finite operands rounded to +-inf
+    return r  # an inf that comes from an inf operand propagates silently
+
+
+def _add(x, y):
+    return _chk(x + y, x, y)
+
+
+def _sub(x, y):
+    return _chk(x - y, x, y)
+
+
+def _mul(x, y):
+    return _chk(x * y, x, y)
+
+
+def _div(x, y):
+    if y == 0.0:
+        if math.isnan(x):
+            return math.nan
+        if math.isinf(x):  # inf / 0 = inf, no flag
+            return math.copysign(math.inf, x) * math.copysign(1.0, y)
+        raise FpRaise("invalid" if x == 0.0 else "divide")  # 0 / 0, or finite / 0
+    return _chk(x / y, x, y)
+
+
+def _sqrt(x):
+    if x < 0.0:
+        raise FpRaise("invalid")
+    return math.sqrt(x) if math.isfinite(x) else x
+
+
 def _cube(x):
+    return _mul(_mul(x, x), x)
+
+
+def port_quadmin(a, fa, fpa, b, fb):
+    """The rule of the Rust `quadmin`: SciPy's `_quadmin` under numpy's floating-point error semantics, on plain floats.
+
+    `None` where numpy's errstate raises (divide: a finite nonzero number over 0; overflow: finite operands that round to
+    +-inf; invalid: a NaN made from non-NaN operands such as inf - inf, 0 * inf, 0 / 0) or where the result is not finite.
+    An +-inf that merely propagates from an +-inf *input* raises nothing: with `fb = +inf`, `B = +inf` and
+    `xmin = a - C/(2B) = a`, a finite value. Operation order is SciPy's. Python floats differ from numpy scalars in one
+    corner, `+-inf / 0` (ZeroDivisionError there, +-inf here), which needs a zero-width bracket and an infinite value and is
+    not in the data; no recorded or edge row distinguishes the two kinds."""
     try:
-        return x**3
-    except OverflowError:  # Python raises where numpy and Rust give inf
-        return math.inf if x > 0 else -math.inf
-
-
-def rule_cubic(a, fa, fpa, b, fb, c, fc):
-    """The proposed rule, in numpy's operation order on plain floats: None if any intermediate is
-    non-finite or a division has a zero denominator or the radical is negative."""
-    C = fpa
-    db, dc = b - a, c - a
-    denom = (db * dc) * (db * dc) * (db - dc)
-    d00, d01, d10, d11 = dc * dc, -(db * db), -_cube(dc), _cube(db)
-    v0, v1 = fb - fa - C * db, fc - fa - C * dc
-    A = d00 * v0 + d01 * v1
-    B = d10 * v0 + d11 * v1
-    if not all(map(math.isfinite, (db, dc, denom, d00, d01, d10, d11, v0, v1, A, B))) or denom == 0.0:
+        db = _sub(b, _mul(a, 1.0))
+        d2 = _mul(db, db)
+        num = _sub(_sub(fb, fa), _mul(fpa, db))
+        B = _div(num, d2)
+        xmin = _sub(a, _div(fpa, _mul(2.0, B)))
+    except FpRaise:
         return None
-    A, B = A / denom, B / denom
-    if not (math.isfinite(A) and math.isfinite(B)):
-        return None
-    radical = B * B - 3 * A * C
-    if not math.isfinite(radical) or radical < 0.0 or A == 0.0:
-        return None
-    xmin = a + (-B + math.sqrt(radical)) / (3 * A)
     return xmin if math.isfinite(xmin) else None
 
 
-def rule_quad(a, fa, fpa, b, fb):
-    db = b - a * 1.0
-    d2 = db * db
-    if not (math.isfinite(db) and math.isfinite(d2)) or d2 == 0.0:
+def port_cubicmin(a, fa, fpa, b, fb, c, fc):
+    """The rule of the Rust `cubicmin`: SciPy's `_cubicmin` under the same semantics as `port_quadmin`, in SciPy's operation
+    order. The 2x2 `np.dot` is written out in row order and is *not* checked (numpy checks ufuncs, not BLAS): it propagates
+    inf and NaN silently, and the first checked operation after it (`A /= denom`, `B*B - 3*A*C`, the square root, the final
+    division) raises or gives a non-finite `xmin`, i.e. `None`."""
+    try:
+        C = fpa
+        db, dc = _sub(b, a), _sub(c, a)
+        t = _mul(db, dc)
+        denom = _mul(_mul(t, t), _sub(db, dc))
+        d00, d01, d10, d11 = _mul(dc, dc), -_mul(db, db), -_cube(dc), _cube(db)
+        v0 = _sub(_sub(fb, fa), _mul(C, db))
+        v1 = _sub(_sub(fc, fa), _mul(C, dc))
+        A = d00 * v0 + d01 * v1
+        B = d10 * v0 + d11 * v1
+        A, B = _div(A, denom), _div(B, denom)
+        radical = _sub(_mul(B, B), _mul(_mul(3.0, A), C))
+        xmin = _add(a, _div(_add(-B, _sqrt(radical)), _mul(3.0, A)))
+    except FpRaise:
         return None
-    B = (fb - fa - fpa * db) / d2
-    if not math.isfinite(B) or B == 0.0:
-        return None
-    xmin = a - fpa / (2.0 * B)
     return xmin if math.isfinite(xmin) else None
 
 
@@ -875,6 +1002,8 @@ EDGE_CUBIC = {
     "regular": (0.0, 1.0, -1.0, 1.0, 0.5, 0.5, 0.3),
     "overflow": (0.0, 1.0, -1.0, 1e200, 1.0, 2e200, 2.0),
     "fb_inf": (0.0, 1.0, -1.0, 1.0, INF, 0.5, 0.3),
+    "fc_inf": (0.0, 1.0, -1.0, 1.0, 0.5, 0.5, INF),
+    "fb_fc_inf": (0.0, 1.0, -1.0, 1.0, INF, 0.5, INF),
     "fc_nan": (0.0, 1.0, -1.0, 1.0, 0.5, 0.5, NAN),
 }
 EDGE_QUAD = {
@@ -905,9 +1034,10 @@ def interp_rows() -> list[dict]:
                 rows.append(dict(id=f"edge_{fn}_{name}", k=0 if types_ == "python" else 1, fn=fn, args=args,
                                  types=types_, result=None if res is None else float(res)))  # fmt: skip
     for r in rows:
-        rule = (rule_cubic if r["fn"] == "cubic" else rule_quad)(*r["args"])
+        rule = (port_cubicmin if r["fn"] == "cubic" else port_quadmin)(*r["args"])
         r["rule_result"] = rule
         r["rule"] = "agrees" if same_result(r["result"], rule) else "rule_differs"
+        r["noise"] = int(r["fn"] == "cubic" and cubic_noise(r["args"]))
     return rows
 
 
@@ -976,34 +1106,59 @@ def check_facts():
     # zoom_reversed enters zoom with a_hi < a_lo
     zr = [x for x in by_id["zoom_reversed"]["_rows"] if x.phase == "z"][0]
     assert zr.zhi < zr.zlo and zr.zi == 0
-    # divergence runs reach a non-finite value; refused runs are the amax < 0 ones
+    # a run is a divergence exactly if some request answers NaN phi, -inf phi or a non-finite phi'; +inf phi is a failed trial
     for r in RUNS:
-        nonfinite = any(not math.isfinite(x.value) for x in r["_rows"] if x.kind in "fg")
-        if r["parity"] == "divergence":
-            if r["id"].startswith("bfgs42_"):
-                continue
-            assert nonfinite, f"{r['id']}: divergence run without a non-finite value"
+        stops = any(_stops(x) for x in r["_rows"])
+        assert (r["parity"] == "divergence") == stops or r["parity"] == "refused", f"{r['id']}: parity {r['parity']}, stops {stops}"
+    n_inf = sum(1 for r in RUNS if any(x.kind == "f" and x.value == INF for x in r["_rows"]))
+    assert n_inf >= 8, f"only {n_inf} runs hit a +inf phi"
+    for cid in ("nonfinite_inf", "nonfinite_inf_late") + tuple(r["id"] for r in RUNS if r["id"].startswith("bfgs42_inf_region")):
+        assert by_id[cid]["parity"] == "exact", f"{cid}: +inf phi runs are parity runs"
+    for cid in ("nonfinite_nan", "nonfinite_nan_late", "nonfinite_neginf_phi", "nonfinite_dphi", "bfgs42_nan_region_14"):
+        assert by_id[cid]["parity"] == "divergence", f"{cid}: must be a divergence"
+    # +inf phi inside zoom; a +inf trial that becomes a_rec (the cubic sees fc = +inf); the reversed bracket collapse (H.2)
+    iz = by_id["inf_in_zoom"]["_rows"]
+    assert any(x.phase == "z" and x.kind == "f" and x.value == INF for x in iz)
+    assert any(c["fn"] == "cubic" and c["args"][4] == INF for c in by_id["inf_in_zoom"]["_interps"]), "cubic with fb = +inf"
+    assert any(c["fn"] == "cubic" and c["args"][6] == INF for c in by_id["inf_becomes_rec"]["_interps"]), "cubic with fc = +inf"
+    assert any(c["fn"] == "cubic" and c["args"][4] == INF for c in by_id["inf_becomes_rec"]["_interps"])
+    rv = [x for x in by_id["inf_reversed"]["_rows"] if x.phase == "z" and x.kind == "f"]
+    assert rv[0].zhi < rv[0].zlo and rv[0].zi == 0 and rv[0].value == INF, "reversed bracket, first zoom trial +inf"
+    assert any(x.alpha == rv[0].zlo for x in rv[1:]), "phi(a_lo) is requested again after the +inf trial"
+    assert len({x.alpha for x in rv}) < len(rv), "the replay must not assume distinct trial points"
+    ml = by_id["maxiter_inf_last_trial"]
+    assert ml["reason"] == "MaxIterLastTrial" and ml["scipy_alpha"] == "1024.0" and ml["scipy_phi"] == "inf" and ml["scipy_dphi"] == "none"
+    # quadmin / cubicmin with an infinite value: the rule matches SciPy
+    for r in INTERP:
+        assert r["rule"] == "agrees", f"{r['id']}#{r['k']}: rule_differs: SciPy {r['result']} vs rule {r['rule_result']}"
     # coverage of SciPy's exits
     reasons = {r["reason"] for r in RUNS}
     for need in ("Converged", "MaxIterLastTrial", "ZoomMaxIter", "RoundingErrors", "cfg_InvalidAmax"):
         assert need in reasons, f"no run ends in {need}"
 
 
+def g6(x) -> str:
+    """Floats in free text: six significant digits, so that a last-digit platform difference cannot change the text."""
+    return f"{x:.6g}"
+
+
 def write_divergences() -> list[dict]:
     def outcome(r):
         a = r["_rec"].ret[0]
         warn = "no warning" if r["warning"] == "none" else "warning " + r["warning"]
-        return f"returns alpha={fmt(a)} ({warn})" if a is not None else f"returns None ({warn})"
+        return f"returns alpha={g6(a)} ({warn})" if a is not None else f"returns None ({warn})"
 
     out = []
     for r in RUNS:
         if r["parity"] != "divergence":
             continue
-        first = next(x for x in r["_rows"] if x.kind in "fg" and not math.isfinite(x.value))
+        first = next(x for x in r["_rows"] if _stops(x))
+        what = {"f": "phi", "g": "phi'"}[first.kind]
         sign = "NaN" if math.isnan(first.value) else "+inf" if first.value > 0 else "-inf"
         out.append(dict(id=r["id"], scipy_outcome=clean(outcome(r)), rust_reason="NonFiniteValue",
-                        why=clean(f"first non-finite value: {first.kind} = {sign} at alpha {fmt(first.alpha)} (request "
-                                  f"{r['_rows'].index(first)}); #38 stops the search there; SciPy does not inspect values")))  # fmt: skip
+                        why=clean(f"first stopping value: {what} = {sign} at alpha {g6(first.alpha)} (request "
+                                  f"{r['_rows'].index(first)}); the port stops there (NaN phi, -inf phi, non-finite phi'); "
+                                  "SciPy does not inspect values")))  # fmt: skip
     return out
 
 
@@ -1016,7 +1171,7 @@ CASE_COLS = ["id", "group", "source", "kind", "fn", "c1", "c2", "amax", "maxiter
              "reason", "nf", "ng", "nx", "zoom_out", "zoom_near", "parity", "note"]  # fmt: skip
 REQ_COLS = ["id", "k", "kind", "phase", "alpha", "value", "dphi_scale", "dphi_n", "zi", "zlo", "zhi", "zsrc"]
 LINE_COLS = ["id", "n", "x", "p", "gfk", "old_fval", "old_old_fval"]
-INTERP_COLS = ["id", "k", "fn", "a", "fa", "fpa", "b", "fb", "c", "fc", "operand_types", "result", "rule_result", "rule"]
+INTERP_COLS = ["id", "k", "fn", "a", "fa", "fpa", "b", "fb", "c", "fc", "operand_types", "result", "rule_result", "rule", "noise"]
 DIV_COLS = ["id", "scipy_outcome", "rust_reason", "why"]
 
 
@@ -1038,16 +1193,19 @@ def texts() -> dict[str, str]:
     for l in LINES:
         lines += ",".join(str(l[c]) for c in LINE_COLS) + "\n"
     interp = HEADER + ("# every _cubicmin / _quadmin call of the runs plus edge rows (id edge_*); result = SciPy's, "
-                       "rule_result = the proposed None rule of the Rust port (deviation 7: None on a non-finite intermediate or a zero denominator) on plain floats; "
-                       "rule = agrees | rule_differs\n") + ",".join(INTERP_COLS) + "\n"  # fmt: skip
+                       "rule_result = port_cubicmin / port_quadmin of the generator, the rule of the Rust port (SciPy's function under numpy's "
+                       "floating-point error semantics) on plain floats; rule = agrees | rule_differs; noise = 1 for a cubic whose coefficient is "
+                       "at rounding level (its value depends on the platform's np.dot: no value is claimed for it)\n") + ",".join(INTERP_COLS) + "\n"  # fmt: skip
     for r in INTERP:
         a = list(r["args"])
         names = ["a", "fa", "fpa", "b", "fb"] + (["c", "fc"] if r["fn"] == "cubic" else [])
         cols = {n: fmt(v) for n, v in zip(names, a)}
         cols.update(c=cols.get("c", "none"), fc=cols.get("fc", "none"))
         interp += ",".join([r["id"], str(r["k"]), r["fn"], cols["a"], cols["fa"], cols["fpa"], cols["b"], cols["fb"], cols["c"],
-                            cols["fc"], r["types"], fmt(r["result"]), fmt(r["rule_result"]), r["rule"]]) + "\n"  # fmt: skip
-    div = HEADER + "# runs where the Rust port stops (NonFiniteValue) and SciPy does not (the #38 rule)\n" + ",".join(DIV_COLS) + "\n"
+                            cols["fc"], r["types"], fmt(r["result"]), fmt(r["rule_result"]), r["rule"], str(r["noise"])]) + "\n"  # fmt: skip
+    div = (HEADER + "# runs where the Rust port stops (NonFiniteValue) and SciPy does not: NaN phi, -inf phi, non-finite phi' (zoom rule: "
+           "a +inf phi is a failed trial, as in SciPy, not a divergence; #38's blanket rule remains the MoreThuente contract)\n"
+           + ",".join(DIV_COLS) + "\n")
     for d in DIVERGENCES:
         div += ",".join(d[c] for c in DIV_COLS) + "\n"
     return {"cases.csv": cases, "requests.csv": req, "lines.csv": lines, "interp.csv": interp, "divergences.csv": div}
@@ -1062,7 +1220,7 @@ EXACT_COLS = {
                   "warning", "reason", "nf", "ng", "nx", "zoom_out", "zoom_near", "parity", "note"},
     "requests.csv": {"id", "k", "kind", "phase", "dphi_n", "zi", "zsrc"},
     "lines.csv": {"id", "n"},
-    "interp.csv": {"id", "k", "fn", "operand_types", "rule"},
+    "interp.csv": {"id", "k", "fn", "operand_types", "rule", "noise"},
     "divergences.csv": set(DIV_COLS),
 }  # fmt: skip
 
@@ -1113,7 +1271,37 @@ class Stat:
                 self.max_rel = max(self.max_rel, abs(x - y) / max(abs(x), abs(y)))
 
 
-def diff_table(name: str, committed: str, fresh: str, stats: dict, outcome_ids: set[str]) -> list[str]:
+INTERP_INPUTS = ("a", "fa", "fpa", "b", "fb", "c", "fc")
+
+
+def _interp_args(r: dict) -> tuple:
+    names = INTERP_INPUTS if r["fn"] == "cubic" else INTERP_INPUTS[:5]
+    return tuple(float(r[c]) for c in names)
+
+
+def verify_interp_rows(committed: str, outcome_ids: set[str]) -> list[str]:
+    """The claim "the committed outputs are the function of the committed inputs", checked without any platform-dependent
+    arithmetic: the port rule (pure +-*/ and sqrt, correctly rounded everywhere) is re-evaluated on the committed inputs and must
+    reproduce `rule_result` exactly; `rule` must be `agrees` (SciPy's committed `result` within SCIPY_REPRO_RTOL of it).
+    SciPy's own outputs are not re-evaluated: np.dot / BLAS is not bitwise reproducible across platforms, and an
+    interpolation amplifies the rounding of its inputs. The claim "SciPy reproduces its inputs" is the compared inputs."""
+    _, rows = parse_csv(committed)
+    out = []
+    for r in rows:
+        if r["id"] in outcome_ids:
+            continue
+        args = _interp_args(r)
+        port = (port_cubicmin if r["fn"] == "cubic" else port_quadmin)(*args)
+        want = None if r["rule_result"] == "none" else float(r["rule_result"])
+        if not (port == want or (port is not None and want is not None and math.isnan(port) and math.isnan(want))):
+            out.append(f"interp.csv: ({r['id']}, {r['k']}): rule_result {r['rule_result']} is not the port rule on the committed inputs ({fmt(port)})")
+        res = None if r["result"] == "none" else float(r["result"])
+        if not same_result(res, want) or r["rule"] != "agrees":
+            out.append(f"interp.csv: ({r['id']}, {r['k']}): SciPy's committed result {r['result']} and rule_result {r['rule_result']} disagree")
+    return out
+
+
+def diff_table(name: str, committed: str, fresh: str, stats: dict, outcome_ids: set[str], last_g: dict) -> list[str]:
     h1, rows1 = parse_csv(committed)
     h2, rows2 = parse_csv(fresh)
     if h1 != h2:
@@ -1124,7 +1312,8 @@ def diff_table(name: str, committed: str, fresh: str, stats: dict, outcome_ids: 
     out: list[str] = []
     if len(m1) != len(rows1) or len(m2) != len(rows2):
         out.append(f"{name}: duplicate keys")
-    # parity = outcome runs: only the outcome (cases.csv: reason, warning, scipy_alpha) is compared, not the requests
+    # parity = outcome runs: only the outcome (cases.csv: options, reason, warning) is compared, not the path: not the requests, the
+    # interpolation rows or the returned step (a different cubic decision gives a different step)
     skip_requests = name in ("requests.csv", "lines.csv", "interp.csv")
     for k in sorted(m1.keys() - m2.keys()):
         if not (skip_requests and k[0] in outcome_ids):
@@ -1140,9 +1329,15 @@ def diff_table(name: str, committed: str, fresh: str, stats: dict, outcome_ids: 
         for col in h1:
             a, b = r1[col], r2[col]
             if outcome_row and col not in ("id", "group", "source", "kind", "fn", "c1", "c2", "amax", "maxiter", "extra",
-                                           "reason", "warning", "scipy_alpha", "parity", "note"):
+                                           "reason", "warning", "parity", "note"):
                 continue
             bound = 0.0
+            if name == "cases.csv" and col == "scipy_dphi" and r1["kind"] == "line" and r1["id"] in last_g:
+                # phi' of a line run at the returned step: the same dot-product bound as the requests, with the last phi' request's scale
+                sc, n = last_g[r1["id"]]
+                bound = DOT_FACTOR * n * EPS * sc if math.isfinite(sc) else 0.0
+            if name == "interp.csv" and col in ("result", "rule_result", "rule"):
+                continue  # verified by verify_interp_rows on the committed inputs
             if name == "requests.csv" and col == "value" and r1["kind"] == "g" and r1["dphi_scale"] != "none":
                 sc, n = _num(r1["dphi_scale"]), _num(r1["dphi_n"])
                 bound = DOT_FACTOR * n * EPS * sc if sc is not None and n is not None and math.isfinite(sc) else 0.0
@@ -1163,12 +1358,21 @@ def check(data_dir: Path) -> int:
     if cases_path.exists():
         _, rows = parse_csv(cases_path.read_text())
         outcome_ids = {r["id"] for r in rows if r["parity"] == "outcome"}
+    last_g: dict = {}
+    req_path = data_dir / "requests.csv"
+    if req_path.exists():
+        _, reqs = parse_csv(req_path.read_text())
+        for r in reqs:
+            if r["kind"] == "g" and r["dphi_scale"] != "none" and r["phase"] != "d":
+                last_g[r["id"]] = (float(r["dphi_scale"]), int(r["dphi_n"]))
     for name, text in fresh.items():
         path = data_dir / name
         if not path.exists():
             problems.append(f"{name}: not found in {data_dir}")
             continue
-        problems += diff_table(name, path.read_text(), text, stats, outcome_ids)
+        problems += diff_table(name, path.read_text(), text, stats, outcome_ids, last_g)
+        if name == "interp.csv":
+            problems += verify_interp_rows(path.read_text(), outcome_ids)
     print(f"per-column comparison (values compared / bitwise equal / max relative difference), SCIPY_REPRO_RTOL = {SCIPY_REPRO_RTOL:g}:")
     for (name, col), st in stats.items():
         if col in EXACT_COLS[name] and st.same == st.n:
@@ -1200,8 +1404,8 @@ def build(bfgs_path: Path):
     group_mt()
     group_edge()
     group_bfgs42(bfgs_path)
-    check_facts()
     INTERP.extend(interp_rows())
+    check_facts()
     DIVERGENCES.extend(write_divergences())
 
 
