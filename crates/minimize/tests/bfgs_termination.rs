@@ -10,28 +10,24 @@
 //! | `GradTol` (at the start; after k iterations) | `grad_tol_*` |
 //! | `StepTol` | `step_tol_*` |
 //! | `MaxIter` (and its precedence over `GradTol`) | `max_iter_*` |
-//! | `LineSearchFailed` (first line search; a replayed SciPy fallback case) | `line_search_failed_*` |
+//! | `LineSearchFailed` (neither `wolfe1` nor `wolfe2` found a step) | `line_search_failed_*`, and `bfgs_fallback.rs` |
 //! | `NonFiniteValue` (NaN, +inf, NaN gradient only, at the start) | `non_finite_*` |
 //!
-//! **The wolfe2 boundary** (decision 3 on #40): where SciPy's `wolfe1` returns `None` it tries `wolfe2`;
-//! this port stops with `LineSearchFailed` and takes no step. `line_search_failed_replays_scipy_fallback_case`
-//! feeds the recorded evaluations of `w2_unbounded` (`f = −x₀`, unbounded below: `wolfe1` never meets the
-//! curvature condition and ends at its limit of 100 trials on the first line search, in exact arithmetic, so no
-//! rounding can change a decision) and asserts that the state asks for exactly the 101 evaluations SciPy made
-//! before it called `wolfe2` (x₀ and 100 trials), then stops: no further request, no step, the starting
-//! iterate reported. **SciPy's `wolfe2` returns a step there and the run goes on**: not a Wolfe step but its last
-//! trial after ten doublings (it warns, and `_line_search_wolfe12` silences the warning); with `y = 0` after that
-//! step SciPy even reaches its `ρ = 1000` branch. This is the recorded place where the port and SciPy part for
-//! good. The other fallback runs of the data (`w2_neggrad`, `w2_l1`, `w2_noisy`, `w2_pert`) fail in the rounding
-//! regime, where SciPy's `ScalarFunction` skips the evaluation at a point equal to the previous one, so its
-//! recorded evaluations are fewer than its trials (`cache_hits` in the data) and cannot be matched to trials one
-//! to one: they are data, not asserted. The fallback runs are constructed problems (data README).
+//! **The wolfe2 fallback** (#49): where SciPy's `wolfe1` returns `None` it runs `wolfe2` (the zoom search), and so does this port;
+//! `LineSearchFailed` means that neither found a step. `fallback_replays_scipy_through_wolfe2_on_the_unbounded_objective` feeds
+//! the recorded evaluations of `w2_unbounded` (`f = −x₀`, unbounded below: `wolfe1` never meets the curvature condition and ends at its
+//! limit of 100 trials on the first line search, in exact arithmetic, so no rounding can change a decision) and asserts, in
+//! order: the 101 evaluations SciPy made before it called `wolfe2` (x₀ and 100 trials) and then a state that goes on; `wolfe2`'s eleven
+//! requests α = 1, 2, 4, …, 1024; the step α = 1024 accepted (not a Wolfe step but `wolfe2`'s last trial after ten doublings, with a
+//! `LineSearchWarning` that SciPy silences); `yᵀs = 0` for that pair, so the update is skipped and `H` stays the identity (SciPy applies its
+//! `ρ = 1000` there: a stated difference, `bfgs_properties::non_positive_curvature_is_refused_not_turned_into_rho_1000`); and the end
+//! with `MaxIter` at `maxiter = 1`, with `evaluations` and `gradient_requests` equal to SciPy's `nfev` and `njev`. The other fallback
+//! runs, the cache and the decisions Q1 to Q4 are in `bfgs_fallback.rs`.
 //!
-//! `yᵀs <= 0` (SciPy: `ρ = 1000` at exactly 0, a negative `ρ` otherwise) is not a `tell` path: strong Wolfe steps have
-//! `yᵀs > 0` (`bfgs_properties.rs`), and the refusal of such a pair by `inverse_update` is pinned as a stated difference by
-//! `bfgs_properties::non_positive_curvature_is_refused_not_turned_into_rho_1000` (decision on #42).
+//! `yᵀs <= 0` (SciPy: `ρ = 1000` at exactly 0, a negative `ρ` otherwise) is skipped (`H` unchanged), as `inverse_update` refuses
+//! it: a `wolfe1` step has `yᵀs > 0` (`bfgs_properties.rs`), a `wolfe2` last-trial step may not (decision on #42, re-confirmed on #49).
 //!
-//! Status in the red stage: every test here fails (the stub ends every run before the first evaluation).
+//! Status in the red stage: every test here that needs the fallback fails (the stub stops where `wolfe1` gives up).
 
 mod bfgs_common;
 
@@ -160,9 +156,10 @@ fn max_iter_wins_over_grad_tol_on_the_last_allowed_iteration() {
 
 // ---- LineSearchFailed -------------------------------------------------------------------------
 
-/// `wolfe2` boundary, recorded case: see the file docs.
+/// The recorded case of the file docs, in the order of the claims: the `wolfe1` evaluations, `wolfe2`'s requests, the accepted step,
+/// the skipped update, the end.
 #[test]
-fn line_search_failed_replays_scipy_fallback_case() {
+fn fallback_replays_scipy_through_wolfe2_on_the_unbounded_objective() {
     let run = run_by_id("w2_unbounded");
     assert_eq!(run.group, "fallback");
     let n0 = run
@@ -178,47 +175,39 @@ fn line_search_failed_replays_scipy_fallback_case() {
         "wolfe1 failed with {:?}",
         run.wolfe1_fail
     );
-    assert_eq!(run.nit, 1, "SciPy took a wolfe2 step; the port must not");
-    // the step SciPy took is wolfe2's exhausted-maxiter return: found, but with a warning (not a Wolfe step)
+    // SciPy took wolfe2's exhausted-maxiter return (found, with a warning: not a Wolfe step) and its pair has yᵀs = 0 exactly
     assert_eq!(
         (run.wolfe2_found.as_str(), run.wolfe2_warned.as_str()),
         ("1", "1")
     );
-    // and its pair has yᵀs = 0 exactly, so SciPy applied its ρ = 1000 branch
-    assert_eq!((run.n_rho1000, run.cache_hits), (1, 0));
-    assert!(run.nfev > n0, "SciPy went on to evaluate wolfe2's trials");
+    assert_eq!((run.nit, run.n_rho1000, run.cache_hits), (1, 1, 0));
+    assert_eq!((run.nfev, run.njev), (112, 112));
 
-    let r = replay(&run, None);
+    let cfg = run.config();
+    let mut state = BfgsState::new(&cfg, &mut (), run.x0.clone());
+    let mut asked: Vec<Vec<f64>> = Vec::new();
+    while let Step::Evaluate { x } = state.ask() {
+        let i = asked.len();
+        assert!(i < run.evals.len(), "more requests than SciPy made");
+        asked.push(x.clone());
+        let e = &run.evals[i];
+        state.tell(&cfg, &mut (), e.f, &e.g);
+        if i + 1 == n0 {
+            // 1. the 101 evaluations of wolfe1 are done; where the stub stopped with `LineSearchFailed`, the state goes on
+            assert!(
+                matches!(state.ask(), Step::Evaluate { .. }),
+                "wolfe1 gave up after {n0} evaluations: wolfe2 must follow"
+            );
+            assert_eq!((state.iterations(), state.termination()), (0, None));
+        }
+    }
+    // 1. the evaluations of wolfe1: x0 and the extrapolation sequence of DCSRCH on a linear function
     assert_eq!(
-        r.termination,
-        Some(Termination::LineSearchFailed),
-        "after {} evaluations",
-        r.asked.len()
+        asked.len(),
+        run.nfev,
+        "every evaluation SciPy made, no other"
     );
-    // exactly the evaluations before wolfe2: no further request, no step
-    assert_eq!(
-        r.asked.len(),
-        n0,
-        "the state must stop where SciPy's wolfe1 gives up"
-    );
-    assert_eq!(r.state.evaluations(), n0);
-    assert_eq!(r.state.iterations(), 0, "no step was taken");
-    assert_eq!(
-        r.state.x(),
-        &run.x0,
-        "the reported iterate is the starting point"
-    );
-    assert_eq!(r.state.f(), run.evals[0].f);
-    assert_eq!(r.state.grad(), &run.evals[0].g);
-    assert!(matches!(
-        r.state.ask(),
-        Step::Converged(Termination::LineSearchFailed)
-    ));
-    // the trials were the extrapolation sequence of DCSRCH on a linear function: the 100th is evaluated
-    // but never told (SciPy's `for i in range(maxiter)` counts START as an iteration)
-    for (i, x) in r.asked.iter().enumerate() {
-        // exact arithmetic on both sides; a relative 1e-12 allows a reordered expression without hiding a
-        // different step
+    for (i, x) in asked.iter().enumerate().take(n0) {
         for (j, (a, b)) in x.iter().zip(&run.evals[i].x).enumerate() {
             assert!(
                 (a - b).abs() <= 1e-12 * (1.0 + b.abs()),
@@ -226,11 +215,28 @@ fn line_search_failed_replays_scipy_fallback_case() {
             );
         }
     }
+    // 2. wolfe2's requests: the ten doublings of its first trial α = 1, to α = 1024 (the 11th φ, never tested)
+    for (k, x) in asked[n0..].iter().enumerate() {
+        assert_eq!(x, &vec![2.0_f64.powi(k as i32), 0.0], "wolfe2 request {k}");
+    }
+    assert_eq!(asked.len() - n0, 11);
+    // 3. the step α = 1024 is accepted
+    assert_eq!(state.iterations(), 1);
+    assert_eq!(state.x(), &vec![1024.0, 0.0]);
+    assert_eq!(state.f(), -1024.0);
+    assert_eq!(state.grad(), &vec![-1.0, 0.0]);
+    // 4. y = g₊ − g = 0, so yᵀs = 0: the update is skipped (SciPy: ρ = 1000), H is the identity
+    assert_eq!(matrix_of(&state), vec![1.0, 0.0, 0.0, 1.0]);
+    // 5. maxiter = 1: MaxIter, with SciPy's counts
+    assert!(matches!(state.ask(), Step::Converged(Termination::MaxIter)));
+    assert_eq!(run.expected_termination(), Termination::MaxIter);
+    assert_eq!(state.evaluations(), run.nfev);
+    assert_eq!(state.gradient_requests(), run.njev);
 }
 
-/// The same on the live objective, where the arithmetic is exact too (`f = −x₀`).
+/// The same on the live objective, where the arithmetic is exact too (`f = −x₀`): 101 + 11 evaluations, `wolfe2`'s step accepted.
 #[test]
-fn line_search_failed_live_on_an_unbounded_objective() {
+fn fallback_live_on_an_unbounded_objective_takes_the_last_trial_step() {
     let x0 = [0.0, 0.0];
     let t = drive(
         &cfg(1e-5, 0.0, 1),
@@ -238,13 +244,24 @@ fn line_search_failed_live_on_an_unbounded_objective() {
         &*objective("linear_unbounded"),
         500,
     );
-    assert_eq!(t.termination, Termination::LineSearchFailed);
-    assert_eq!(t.evals.len(), 101, "x0 and the 100 trials of wolfe1");
-    assert_eq!((t.state.iterations(), t.state.evaluations()), (0, 101));
-    assert_eq!(t.state.x(), &x0.to_vec());
+    assert_eq!(t.termination, Termination::MaxIter);
+    assert_eq!(
+        t.evals.len(),
+        112,
+        "x0, the 100 trials of wolfe1 and the 11 of wolfe2"
+    );
+    assert_eq!((t.state.iterations(), t.state.evaluations()), (1, 112));
+    assert_eq!(
+        t.state.gradient_requests(),
+        112,
+        "1 + 100 + 10 φ' + the refetch of the last-trial step"
+    );
+    assert_eq!(t.state.x(), &vec![1024.0, 0.0]);
+    assert_eq!(matrix_of(&t.state), vec![1.0, 0.0, 0.0, 1.0]);
 }
 
-/// A search that ends through rounding noise: the number of trials is not pinned, the outcome is.
+/// A search that ends through rounding noise: `wolfe1` ends in the rounding regime (49 cache hits in SciPy's run), `wolfe2` fails as
+/// well, so the run ends with `LineSearchFailed`. The outcome is pinned here, the counts in `bfgs_fallback::w2_neggrad`.
 #[test]
 fn line_search_failed_live_with_the_wrong_gradient_sign() {
     let x0 = [-1.2, 1.0];
@@ -255,10 +272,12 @@ fn line_search_failed_live_with_the_wrong_gradient_sign() {
         500,
     );
     assert_eq!(t.termination, Termination::LineSearchFailed);
+    let run = run_by_id("w2_neggrad");
     assert!(
-        t.evals.len() > 10,
-        "the search tried: {} evaluations",
-        t.evals.len()
+        t.evals.len() >= run.nfev - 2 && t.evals.len() > 10,
+        "the search tried: {} evaluations, SciPy's run (wolfe1 and wolfe2) {}",
+        t.evals.len(),
+        run.nfev
     );
     assert_eq!(t.state.iterations(), 0);
     assert_eq!(t.state.x(), &x0.to_vec());
@@ -310,9 +329,37 @@ fn non_finite_nan_stops_at_the_last_finite_iterate() {
     check_non_finite_stops_at_the_last_finite_iterate("rosen2_nan");
 }
 
+/// +inf is a barrier, not a broken evaluation (Q1, #49): `wolfe1` meeting it hands over to `wolfe2`, and the run goes on as SciPy's
+/// does (`inf_region`: five fallbacks, four steps; it ends with `LineSearchFailed` after SciPy's 45 evaluations, 18 iterations).
+/// What stays true of the #38 rule: the reported iterate is the last finite one, in the finite region, with its own `f` and `g`.
 #[test]
-fn non_finite_inf_stops_at_the_last_finite_iterate() {
-    check_non_finite_stops_at_the_last_finite_iterate("rosen2_inf");
+fn non_finite_inf_falls_back_and_ends_at_a_finite_iterate() {
+    let run = run_by_id("inf_region");
+    let t = drive(&run.config(), &run.x0, &*objective("rosen2_inf"), 1000);
+    assert_eq!(t.termination, run.expected_termination());
+    assert_ne!(
+        t.termination,
+        Termination::NonFiniteValue,
+        "+inf does not stop wolfe1 any more"
+    );
+    assert_eq!(t.state.iterations(), run.rust_nit);
+    assert!(
+        t.evals.len() >= 40,
+        "{} evaluations: five searches went through wolfe2",
+        t.evals.len()
+    );
+    assert!(
+        t.evals.iter().any(|(_, f, _)| f.is_infinite()),
+        "the barrier was met"
+    );
+    assert!(t.state.f().is_finite() && t.state.grad().iter().all(|v| v.is_finite()));
+    assert!(t.state.x()[0] <= 0.5, "x is not in the +inf region");
+    let (fx, gx) = objective("rosen2_inf")(t.state.x());
+    assert_eq!(
+        (t.state.f(), t.state.grad()),
+        (fx, &gx),
+        "(f, g) belong to x"
+    );
 }
 
 /// `φ'(α) = g·p` is non-finite when any gradient entry is (NaN·pᵢ = NaN, ±∞·0 = NaN), so a NaN

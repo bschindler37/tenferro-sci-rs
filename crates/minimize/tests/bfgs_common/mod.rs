@@ -142,6 +142,9 @@ pub struct Iter {
     pub d_exact: Option<Vec<f64>>,
     pub d_scale: Option<Vec<f64>>,
     pub alpha: Option<f64>,
+    /// The evaluations of the line search are `ev_start..ev_end` of the run's evaluations.
+    pub ev_start: usize,
+    pub ev_end: usize,
 }
 
 /// SciPy's final inverse Hessian with the exact matrix and the scale (row-major).
@@ -171,6 +174,36 @@ pub struct StepRec {
     pub p_exact: Vec<f64>,
 }
 
+/// One row of `fallback.csv`: a search whose `wolfe1` returned `None` (or met +inf) and went on with `wolfe2`, as SciPy did it.
+#[derive(Clone, Debug)]
+pub struct Fallback {
+    pub search: usize,
+    /// Evaluation index at which the search began (its first trial) and at which `wolfe2` began.
+    pub ev_w1_start: usize,
+    pub w2_first_eval: usize,
+    /// `wolfe1` requests of f that reached SciPy's cache, and how many of those f and g requests were cache hits.
+    pub w1_f_requests: usize,
+    pub w1_f_hits: usize,
+    pub w1_g_hits: usize,
+    pub w1_fail: String,
+    /// The `wolfe2` requests in order: `P` (phi) or `D` (phi'), the step, and whether SciPy's cache answered it.
+    pub w2_kinds: String,
+    pub w2_alphas: Vec<f64>,
+    pub w2_hits: String,
+    /// `converged`, `last_trial` (exhausted `maxiter`, not a Wolfe step) or `none`.
+    pub w2_exit: String,
+    pub w2_alpha: Option<f64>,
+    pub w2_phi: Option<f64>,
+    pub w2_warning: String,
+    pub w2_f_new: usize,
+    pub w2_g_new: usize,
+    pub w2_f_hits: usize,
+    pub w2_g_hits: usize,
+    /// For `last_trial`: `Some(true)` if `_minimize_bfgs`'s `myfprime(xkp1)` was a counted gradient evaluation, `Some(false)` if
+    /// SciPy's cache answered it; `None` for the other exits.
+    pub w2_refetch: Option<bool>,
+}
+
 /// One run of `runs.csv` with its evaluations, line searches and final matrix.
 #[derive(Clone, Debug)]
 pub struct Run {
@@ -188,6 +221,8 @@ pub struct Run {
     pub message: String,
     pub nit: usize,
     pub nfev: usize,
+    /// SciPy's gradient evaluations (`njev`), exact in the data.
+    pub njev: usize,
     pub wolfe2_calls: usize,
     pub wolfe2_first_eval: Option<usize>,
     /// One `0`/`1` per `wolfe2` call: it returned a step.
@@ -207,6 +242,19 @@ pub struct Run {
     pub n_ls: usize,
     pub wolfe1_fail: String,
     pub termination: String,
+    /// What the port is expected to do on this run, from the generator's model of the port (parity and `exact` runs: SciPy's own
+    /// numbers). `rust_nfev` is the number of evaluations (tells) and `rust_njev` the `gradient_requests`.
+    pub rust_nit: usize,
+    pub rust_nfev: usize,
+    pub rust_njev: usize,
+    pub rust_x: Vec<f64>,
+    /// `exact` (the port replays SciPy's run), `outcome` (same ending by another path) or `divergence` (documented decision).
+    pub claim: String,
+    /// How `--check` compares the data across platforms: `exact` or `class`.
+    pub repro: String,
+    pub class_reason: String,
+    /// One entry per search that fell back (`fallback.csv`), in order.
+    pub fallbacks: Vec<Fallback>,
     pub parity: bool,
     pub final_x: Vec<f64>,
     pub final_f: f64,
@@ -263,6 +311,8 @@ pub fn load_runs() -> Vec<Run> {
             d_exact: opt_vecs(&r, "d_exact"),
             d_scale: opt_vecs(&r, "d_scale"),
             alpha: (r["alpha"] != "none").then(|| num(&r, "alpha")),
+            ev_start: count(&r, "ev_start"),
+            ev_end: count(&r, "ev_end"),
         });
     }
     let mut hess: HashMap<String, Hess> = HashMap::new();
@@ -277,6 +327,38 @@ pub fn load_runs() -> Vec<Run> {
                 h_compared: r["h_compared"] == "true",
             },
         );
+    }
+    let mut fallbacks: HashMap<String, Vec<Fallback>> = HashMap::new();
+    for r in read_csv("fallback.csv") {
+        fallbacks
+            .entry(r["run"].clone())
+            .or_default()
+            .push(Fallback {
+                search: count(&r, "search"),
+                ev_w1_start: count(&r, "ev_w1_start"),
+                w2_first_eval: count(&r, "w2_first_eval"),
+                w1_f_requests: count(&r, "w1_f_requests"),
+                w1_f_hits: count(&r, "w1_f_hits"),
+                w1_g_hits: count(&r, "w1_g_hits"),
+                w1_fail: r["w1_fail"].clone(),
+                w2_kinds: r["w2_kinds"].clone(),
+                w2_alphas: vecs(&r, "w2_alphas"),
+                w2_hits: r["w2_hits"].clone(),
+                w2_exit: r["w2_exit"].clone(),
+                w2_alpha: (r["w2_alpha"] != "none").then(|| num(&r, "w2_alpha")),
+                w2_phi: (r["w2_phi"] != "none").then(|| num(&r, "w2_phi")),
+                w2_warning: r["w2_warning"].clone(),
+                w2_f_new: count(&r, "w2_f_new"),
+                w2_g_new: count(&r, "w2_g_new"),
+                w2_f_hits: count(&r, "w2_f_hits"),
+                w2_g_hits: count(&r, "w2_g_hits"),
+                w2_refetch: match r["w2_refetch"].as_str() {
+                    "none" => None,
+                    "1" => Some(true),
+                    "0" => Some(false),
+                    other => panic!("w2_refetch {other:?}"),
+                },
+            });
     }
     let mut steps: HashMap<String, Vec<StepRec>> = HashMap::new();
     for r in read_csv("steps.csv") {
@@ -316,6 +398,7 @@ pub fn load_runs() -> Vec<Run> {
                 message: r["message"].clone(),
                 nit: count(&r, "nit"),
                 nfev: count(&r, "nfev"),
+                njev: count(&r, "njev"),
                 wolfe2_calls: count(&r, "wolfe2_calls"),
                 wolfe2_first_eval: (r["wolfe2_first_eval"] != "none")
                     .then(|| count(&r, "wolfe2_first_eval")),
@@ -330,6 +413,14 @@ pub fn load_runs() -> Vec<Run> {
                 n_ls: count(&r, "n_ls"),
                 wolfe1_fail: r["wolfe1_fail"].clone(),
                 termination: r["termination"].clone(),
+                rust_nit: count(&r, "rust_nit"),
+                rust_nfev: count(&r, "rust_nfev"),
+                rust_njev: count(&r, "rust_njev"),
+                rust_x: vecs(&r, "rust_x"),
+                claim: r["claim"].clone(),
+                repro: r["repro"].clone(),
+                class_reason: r["class_reason"].clone(),
+                fallbacks: fallbacks.remove(&id).unwrap_or_default(),
                 parity: r["parity"] == "true",
                 final_x: vecs(&r, "final_x"),
                 final_f: num(&r, "final_f"),
@@ -499,6 +590,60 @@ pub fn objective(id: &str) -> Objective {
         "rosen2_neggrad" => Box::new(|x| {
             let (f, g) = rosenbrock(x);
             (f, g.into_iter().map(|t| -t).collect())
+        }),
+        "l1" => Box::new(|x| {
+            (
+                x.iter().map(|t| t.abs()).sum(),
+                x.iter()
+                    .map(|&t| if t == 0.0 { 0.0 } else { t.signum() })
+                    .collect(),
+            )
+        }),
+        "rosen2_noisy" => Box::new(|x| {
+            let (f, g) = rosenbrock(x);
+            (f + 1e-12 * (1e7 * x[0]).sin(), g)
+        }),
+        "rosen2_pert" => Box::new(|x| {
+            let (f, mut g) = rosenbrock(x);
+            g[0] += 1e-3;
+            g[1] -= 1e-3;
+            (f, g)
+        }),
+        // f = -x0 up to the wall, +inf beyond; the gradient stays (-1, 0)
+        "linear_wall600" => Box::new(|x| {
+            (
+                if x[0] <= 600.0 { -x[0] } else { f64::INFINITY },
+                vec![-1.0, 0.0],
+            )
+        }),
+        "linear_wall100" => Box::new(|x| {
+            (
+                if x[0] <= 100.0 { -x[0] } else { f64::INFINITY },
+                vec![-1.0, 0.0],
+            )
+        }),
+        // NaN only for 700 < x0 < 1100: wolfe1's trials (1, 5, 21, ..., 1365, ...) skip the band, wolfe2's last trial 1024 does not
+        "linear_nanband" => Box::new(|x| {
+            (
+                if x[0] > 700.0 && x[0] < 1100.0 {
+                    f64::NAN
+                } else {
+                    -x[0]
+                },
+                vec![-1.0, 0.0],
+            )
+        }),
+        "linear_2p53" => Box::new(|x| (-x[0], vec![-1.0, 0.0])),
+        "quadlin_wall" => Box::new(|x| {
+            let k = 3000.0;
+            (
+                if x[0] <= 330.0 {
+                    -x[0] + x[0] * x[0] / (2.0 * k) + 0.5 * x[1] * x[1]
+                } else {
+                    f64::INFINITY
+                },
+                vec![-1.0 + x[0] / k, x[1]],
+            )
         }),
         "rosen2_nan" => Box::new(|x| {
             if x[0] > 0.5 {
