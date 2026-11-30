@@ -95,7 +95,8 @@ pub enum Wolfe2Outcome {
     /// Strong Wolfe (and the extra condition) holds at `alpha`.
     Converged,
     /// The bracketing loop was exhausted: `alpha` is the last trial, untested (SciPy returns it
-    /// with a "did not converge" warning).
+    /// with a "did not converge" warning). The step may be non-Wolfe (the last trial is never
+    /// tested) and φ may be +inf; a caller that applies it must check.
     MaxIterLastTrial,
     /// The search ended without a step; `alpha` is `None`.
     Failed(Reason),
@@ -120,7 +121,9 @@ pub enum Wolfe2Outcome {
 /// Floats compare by bits: NaN equals the same NaN, `0.0 != -0.0`.
 #[derive(Clone, Copy, Debug)]
 pub struct Wolfe2Report {
-    /// The step; `Some` exactly where SciPy returns a step (`Converged`, `MaxIterLastTrial`).
+    /// The step; `Some` exactly where SciPy returns a step (`Converged`, `MaxIterLastTrial`). After
+    /// `MaxIterLastTrial` the step may be non-Wolfe (the last trial is never tested) and φ may be
+    /// +inf; a caller that applies it must check.
     pub alpha: Option<f64>,
     /// SciPy's second return value: φ(`alpha`); φ(0) on the rounding exit; `None` where the zoom
     /// phase was exhausted.
