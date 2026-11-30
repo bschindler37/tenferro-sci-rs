@@ -11,9 +11,10 @@ Run from the repository root:
 
 Target (SciPy v1.16.3, commit b9105ccc2237f57acb1060202cd77f6dd264fb34, the commit the tag points to):
 
-* ``scipy/optimize/_optimize.py``:  ``_minimize_bfgs``, ``_line_search_wolfe12``
+* ``scipy/optimize/_optimize.py``:  ``_minimize_bfgs``, ``_line_search_wolfe12``, ``_prepare_scalar_function``
 * ``scipy/optimize/_linesearch.py``: ``line_search_wolfe1``, ``scalar_search_wolfe1`` (the Moré-Thuente
-  search ``DCSRCH`` of ``_dcsrch.py``), and ``line_search_wolfe2`` for the fallback.
+  search ``DCSRCH`` of ``_dcsrch.py``), and ``line_search_wolfe2``, ``scalar_search_wolfe2``, ``_zoom`` for the fallback
+* ``scipy/optimize/_differentiable_functions.py``: ``ScalarFunction`` (the evaluation cache, ``nfev``, ``ngev``)
 
 The exact SciPy call of every run is
 ``scipy.optimize.minimize(fun, x0, jac=True, method="BFGS", bounds=None, options=OPTIONS)`` with
@@ -39,22 +40,38 @@ Hooks (they only observe; every number SciPy computes is unchanged):
   (steps below one ulp of x) the recorded evaluations are fewer than the trials; parity runs must have none;
 * ``y^T s`` of every accepted pair is recorded as ``_minimize_bfgs`` forms it (``ys``), with whether the update
   was applied, and ``n_rho1000`` / ``n_ys_nonpos`` count applied updates with ``y^T s == 0`` / ``<= 0``;
-* ``DCSRCH.__call__`` is wrapped, so a failing ``wolfe1`` records its DCSRCH task (``wolfe1_fail``).
+* ``DCSRCH.__call__`` is wrapped, so a failing ``wolfe1`` records its DCSRCH task (``wolfe1_fail``);
+* ``_optimize._prepare_scalar_function`` is wrapped so that every request that reaches SciPy's ``ScalarFunction`` (its evaluation
+  cache) is logged as (kind, x, hit), a hit being a request after which neither ``nfev`` nor ``ngev`` moved; ``scalar_search_wolfe2``
+  is wrapped so that each ``phi``/``derphi`` request of the fallback is logged with its step. This gives, per search that fell back
+  (``fallback.csv``), the ``wolfe2`` requests in order, the exit (``converged``, ``last_trial`` = exhausted ``maxiter``, or ``none``),
+  the cache hits per phase and whether ``_minimize_bfgs``'s ``myfprime(xkp1)`` after a ``last_trial`` step was a counted gradient
+  evaluation. The totals are checked against SciPy's own ``nfev`` and ``njev``.
+
+The model of the port (``model_run``): the semantics of the wolfe1 -> wolfe2 fallback of ``minimize::bfgs`` (Q1 to Q4 of the pull
+request) written once more in Python on top of SciPy's own ``scalar_search_wolfe1`` (DCSRCH) and ``scalar_search_wolfe2``, run live on
+the objective. It produces the expected Rust columns of every run that is not a parity run (``rust_nit``, ``rust_nfev`` =
+evaluations, ``rust_njev`` = ``gradient_requests``, ``rust_x``), and the rule ``classify`` decides, for each run, ``claim`` (``exact`` =
+the port reproduces SciPy's run, ``outcome`` = same ending by another path, ``divergence`` = documented difference) and ``repro``
+(how ``--check`` compares the data across platforms). No run is classified by hand.
 
 Outputs (committed; regenerating them is a separate commit), all in crates/minimize/tests/data/bfgs/:
 
 * problems.csv    -- the test functions: dimension, quadratic data (A, b), minimizer, a strong-convexity bound
-* runs.csv        -- one row per run: options, SciPy's status/message/counts, expected Rust termination
+* runs.csv        -- one row per run: options, SciPy's status/message/counts (``njev`` included), the expected Rust run, ``claim``, ``repro``
 * evals.csv       -- every evaluation SciPy performed, with the rounding scale of the requested point
 * iters.csv       -- every line search: x_k, g_k, SciPy's p_k, the exact (mpmath) direction and its scale
 * hess_final.csv  -- SciPy's final ``hess_inv`` with its rounding scale and the exact (mpmath) matrix
+* steps.csv       -- one row per iteration with an update of every parity run
+* fallback.csv    -- one row per search that fell back to ``wolfe2``
 
 Floats are written with ``repr(float(x))`` (shortest round-trip), vectors and matrices ``;``-separated
 (row-major), ``inf``/``-inf``/``nan`` and ``none`` spelled out. No cell contains a comma or a quote.
 
-Parity is claimed only on runs with ``wolfe2_calls == 0`` and a finite path (``parity = true``): where
-SciPy's fallback fires the Rust port stops with ``LineSearchFailed`` (decision 3 on #40), and where the
-objective is non-finite it stops at the last finite iterate (the #38 rule). The generator also measures, with
+Parity (the per-step replay and the whole-run replay) is claimed on runs with ``wolfe2_calls == 0`` and a finite path
+(``parity = true``). Where SciPy's fallback fires, the port falls back to the zoom line search as SciPy does (#49): the
+``claim`` column says per run whether the port reproduces SciPy's run exactly, ends as SciPy does by another path, or differs
+by a documented decision (a +inf last trial is not applied, NaN stops the run: the #38 rule). The generator also measures, with
 a pure-Python mirror of the replay that sums in a different order than BLAS, that the tolerance constant
 documented in the README holds with margin (``--check`` repeats the measurement).
 """
@@ -145,8 +162,11 @@ def clean(s: str) -> str:
 
 
 class Problem:
-    def __init__(self, pid, n, f, g, *, x_star=None, f_star=None, mu=None, A=None, b=None, note=""):
+    def __init__(self, pid, n, f, g, *, x_star=None, f_star=None, mu=None, A=None, b=None, note="", ieee_only=True):
+        # ieee_only: f and g use only + - * / sqrt abs sign comparisons, so every platform computes the same bits (no libm
+        # transcendental such as sin); the generator uses it to decide whether SciPy's path is platform-independent
         self.pid, self.n, self.f, self.g = pid, n, f, g
+        self.ieee_only = ieee_only
         self.x_star, self.f_star, self.mu, self.A, self.b, self.note = x_star, f_star, mu, A, b, note
 
 
@@ -202,6 +222,25 @@ def l1(x):
 
 def l1_der(x):
     return np.sign(x)
+
+
+def wall600(x):  # constructed (Q2): f = -x0 up to 600, +inf beyond, with the finite gradient (-1, 0)
+    return -x[0] if x[0] <= 600.0 else INF
+
+
+def wall600_der(x):
+    return np.array([-1.0, 0.0])
+
+
+_QL_K, _QL_WALL = 3000.0, 330.0
+
+
+def quadlin_wall(x):  # constructed (Q1): -x0 + x0^2/(2K) + x1^2/2, minimizer x0 = K, but +inf beyond x0 = 330
+    return (-x[0] + x[0] ** 2 / (2.0 * _QL_K) + 0.5 * x[1] ** 2) if x[0] <= _QL_WALL else INF
+
+
+def quadlin_wall_der(x):
+    return np.array([-1.0 + x[0] / _QL_K, x[1]])
 
 
 def noisy(x):  # constructed: Rosenbrock plus rounding-level oscillation
@@ -291,7 +330,16 @@ def _build_problems():
     ps["l1"] = Problem("l1", 3, l1, l1_der, note="constructed: |x|_1, nonsmooth at the minimizer")
     ps["linear_unbounded"] = Problem("linear_unbounded", 2, lambda x: -x[0], lambda x: np.array([-1.0, 0.0]),
                                      note="unbounded below: f = -x0, so wolfe1 never meets the curvature condition and ends at its 100-trial limit")
-    ps["rosen2_noisy"] = Problem("rosen2_noisy", 2, noisy, rosen_der, note="constructed: rosen + 1e-12 sin(1e7 x0) with the smooth gradient")
+    ps["rosen2_noisy"] = Problem("rosen2_noisy", 2, noisy, rosen_der, ieee_only=False,
+                                 note="constructed: rosen + 1e-12 sin(1e7 x0) with the smooth gradient (sin is libm: the path may differ between platforms)")
+    ps["linear_wall600"] = Problem("linear_wall600", 2, wall600, wall600_der,
+                                   note="constructed (Q2): f = -x0 for x0 <= 600, +inf beyond, g = (-1, 0) everywhere; wolfe1 meets the +inf at its sixth trial, "
+                                        "wolfe2's last trial (alpha = 1024) is +inf")
+    ps["quadlin_wall"] = Problem("quadlin_wall", 2, quadlin_wall, quadlin_wall_der,
+                                 note="constructed (Q1): f = -x0 + x0^2/6000 + x1^2/2 for x0 <= 330, +inf beyond: wolfe1 meets the +inf, wolfe2 then finds a Wolfe step")
+    ps["linear_2p53"] = Problem("linear_2p53", 2, lambda x: -x[0], lambda x: np.array([-1.0, 0.0]),
+                                note="constructed (Q4): f = -x0 started at x0 = 2^53, where x0 + alpha * 1 rounds back to x0 for alpha <= 1: "
+                                     "every trial point equals the last evaluated one")
     ps["rosen2_pert"] = Problem("rosen2_pert", 2, rosen, pert_der, note="constructed: rosen gradient plus the constant 1e-3 * (1, -1)")
     ps["rosen2_nan"] = Problem("rosen2_nan", 2, rosen_nan, rosen_nan_der, note="constructed: f and g are NaN for x0 > 0.5")
     ps["rosen2_inf"] = Problem("rosen2_inf", 2, rosen_inf, rosen_inf_der, note="constructed: f and g are +inf for x0 > 0.5")
@@ -342,6 +390,12 @@ def _specs():
         Spec("w2_l1", "fallback", "l1", [1.0, 2.0, -3.0], note="constructed: nonsmooth objective"),
         Spec("w2_noisy", "fallback", "rosen2_noisy", [-1.2, 1.0], gtol=1e-8, note="constructed: rounding-level noise in f"),
         Spec("w2_pert", "fallback", "rosen2_pert", [-1.2, 1.0], note="constructed: inconsistent gradient"),
+        Spec("q1_wall_wolfe1", "fallback", "quadlin_wall", [0.0, 0.0], maxiter=200,
+             note="constructed (Q1): wolfe1 meets +inf at its fifth trial; wolfe2 takes over (the port, like SciPy)"),
+        Spec("q2_inf_last_trial", "fallback", "linear_wall600", [0.0, 0.0], maxiter=5,
+             note="constructed (Q2): wolfe2 returns its last trial, alpha = 1024, where f = +inf; SciPy moves there and stops with status 2, the port does not move"),
+        Spec("q4_cache_all", "fallback", "linear_2p53", [2.0 ** 53, 0.0], maxiter=5,
+             note="constructed (Q4): no trial point differs from x0, so every request of both searches is a cache hit"),
         Spec("nan_region", "nonfinite", "rosen2_nan", [-1.2, 1.0], note="constructed: NaN beyond x0 = 0.5"),
         Spec("inf_region", "nonfinite", "rosen2_inf", [-1.2, 1.0], note="constructed: +inf beyond x0 = 0.5"),
     ]
@@ -355,12 +409,17 @@ def _specs():
 
 class Log:
     def __init__(self):
-        self.evals = []  # (x, f, g)
+        self.evals = []  # (x, f, g): every call of the objective
         self.ls = []  # one dict per _line_search_wolfe12 call
         self.callbacks = []  # (k, x, fun, n_evals)
-        self.w2 = []  # (first_eval, found, warned)
+        self.w2 = []  # one dict per line_search_wolfe2 call (the fallback), see hooked2
         self.f_calls = 0  # objective calls the line searches made (trials), before ScalarFunction's cache
         self.tasks = []  # last DCSRCH task per call
+        self.sf = []  # (kind, x, hit) every request that reached ScalarFunction ('f' or 'g'); hit = its counter did not move
+        self.sfo = None  # the ScalarFunction of the run
+        self.init = (0, 0)  # its nfev and ngev right after construction
+        self.cur = None  # the record of the line search in progress (or the last one)
+        self.w2cur = None
 
 
 def run_scipy(spec: Spec):
@@ -373,12 +432,42 @@ def run_scipy(spec: Spec):
         return f, g
 
     orig12, orig2, origcall = oo._line_search_wolfe12, oo.line_search_wolfe2, DCSRCH.__call__
+    orig_prep, orig_ss2 = oo._prepare_scalar_function, lsm.scalar_search_wolfe2
+
+    def hooked_prep(*a, **k):
+        # ScalarFunction is SciPy's evaluation cache: it computes f (g) only if x differs from the last x it saw (or g was not yet
+        # computed there). Its counters are nfev and ngev (= njev); a request whose counter does not move is a cache hit.
+        sf = orig_prep(*a, **k)
+        log.sfo = sf
+        log.init = (sf.nfev, sf.ngev)  # ScalarFunction evaluates f and g at x0 when it is built, so _minimize_bfgs's own f(x0), g(x0) are hits
+        of, og = sf.fun, sf.grad
+
+        def fun(x):
+            n0 = sf.nfev
+            r = of(x)
+            log.sf.append(("f", np.array(x, dtype=float), sf.nfev == n0))
+            return r
+
+        def grad(x):
+            n0 = sf.ngev
+            r = og(x)
+            hit = sf.ngev == n0
+            log.sf.append(("g", np.array(x, dtype=float), hit))
+            rec = log.cur
+            if rec is not None and rec["expect_refetch"] and rec["refetch"] is None:
+                rec["refetch"] = not hit  # _minimize_bfgs's myfprime(xkp1) after a step whose gradient wolfe2 did not return
+            return r
+
+        sf.fun, sf.grad = fun, grad
+        return sf
 
     def hooked12(f, fprime, xk, pk, gfk, old_fval, old_old_fval, **kw):
         rec = dict(k=len(log.ls), xk=np.array(xk, dtype=float), pk=np.array(pk, dtype=float),
                    gk=np.array(gfk, dtype=float), fk=float(old_fval), f_old=float(old_old_fval),
-                   ev_start=len(log.evals), alpha=None, ev_end=None, failed=False, w2=None, w1_fail=None)
+                   ev_start=len(log.evals), alpha=None, ev_end=None, failed=False, w2=None, w1_fail=None,
+                   sf_start=len(log.sf), sf_end=None, expect_refetch=False, refetch=None)
         log.ls.append(rec)
+        log.cur = rec
         n_w2, n_task = len(log.w2), len(log.tasks)
 
         def f_counted(x, *aa):
@@ -390,24 +479,49 @@ def run_scipy(spec: Spec):
         except oo._LineSearchError:
             rec["failed"] = True
             rec["ev_end"] = len(log.evals)
+            rec["sf_end"] = len(log.sf)
             if len(log.w2) > n_w2:
                 rec["w2"] = log.w2[n_w2]
             rec["w1_fail"] = _w1_reason(log, n_task)
             raise
         rec["alpha"] = float(ret[0])
         rec["ev_end"] = len(log.evals)
+        rec["sf_end"] = len(log.sf)
+        rec["expect_refetch"] = ret[5] is None  # wolfe2's exhausted maxiter returns no gradient: BFGS fetches it itself
         if len(log.w2) > n_w2:
             rec["w2"] = log.w2[n_w2]
             rec["w1_fail"] = _w1_reason(log, n_task)
         return ret
 
+    def hooked_ss2(phi, derphi, *a, **k):
+        w = log.w2cur
+
+        def phi_(al):
+            r = phi(al)
+            w["req"].append(("P", float(al), log.sf[-1][2]))
+            return r
+
+        def derphi_(al):
+            r = derphi(al)
+            w["req"].append(("D", float(al), log.sf[-1][2]))
+            return r
+
+        ret = orig_ss2(phi_, derphi_, *a, **k)
+        w["ret"] = ret
+        return ret
+
     def hooked2(*a, **k):
-        first = len(log.evals)
+        w = dict(first=len(log.evals), sf_start=len(log.sf), req=[], ret=None)
+        log.w2cur = w
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")  # inside _line_search_wolfe12's own "ignore": we see the warning
             ret = orig2(*a, **k)
-        warned = any(issubclass(w.category, lsm.LineSearchWarning) for w in caught)
-        log.w2.append((first, ret[0] is not None, warned))
+        warned = any(issubclass(x.category, lsm.LineSearchWarning) for x in caught)
+        alpha, dstar = ret[0], ret[5]
+        w.update(found=alpha is not None, warned=warned, exit=("none" if alpha is None else "last_trial" if dstar is None else "converged"),
+                 alpha=None if alpha is None else float(alpha), phi=None if alpha is None else float(ret[3]),
+                 warning=clean("; ".join(str(x.message) for x in caught if issubclass(x.category, lsm.LineSearchWarning)) or "none"))
+        log.w2.append(w)
         return ret
 
     def hookedcall(self, *a, **k):
@@ -422,14 +536,20 @@ def run_scipy(spec: Spec):
                               float(intermediate_result.fun), len(log.evals)))
 
     oo._line_search_wolfe12, oo.line_search_wolfe2, DCSRCH.__call__ = hooked12, hooked2, hookedcall
+    oo._prepare_scalar_function, lsm.scalar_search_wolfe2 = hooked_prep, hooked_ss2
     try:
         with np.errstate(all="ignore"), warnings.catch_warnings():
             warnings.simplefilter("ignore")
             res = so.minimize(fg, spec.x0.copy(), jac=True, method="BFGS", bounds=None, options=options, callback=cb)
     finally:
         oo._line_search_wolfe12, oo.line_search_wolfe2, DCSRCH.__call__ = orig12, orig2, origcall
+        oo._prepare_scalar_function, lsm.scalar_search_wolfe2 = orig_prep, orig_ss2
     call = (f"scipy.optimize.minimize(fun, x0, jac=True, method='BFGS', bounds=None, "
             f"options={{gtol: {spec.gtol!r}, norm: inf, xrtol: {spec.xrtol!r}, c1: {spec.c1!r}, c2: {spec.c2!r}, maxiter: {spec.maxiter}}})")
+    # the cache accounting is checked against SciPy's own counters
+    assert log.init == (1, 1), (spec.rid, log.init)
+    assert log.init[0] + sum(1 for k, _, h in log.sf if k == "f" and not h) == res.nfev, (spec.rid, "f computations", res.nfev)
+    assert log.init[1] + sum(1 for k, _, h in log.sf if k == "g" and not h) == res.njev, (spec.rid, "g computations", res.njev)
     return res, log, call
 
 
@@ -629,13 +749,9 @@ def mirror(spec: Spec, log: Log, bases):
 # ----------------------------------------------------------------------------------------------
 
 
-def termination_of(spec, res, log):
-    """The Rust `Termination` this run is expected to map to (names of minimize::bfgs::Termination)."""
+def scipy_termination(spec, res, log):
+    """The Rust `Termination` SciPy's own outcome corresponds to (names of minimize::bfgs::Termination)."""
     gnorm = float(np.max(np.abs(res.jac)))
-    if spec.group == "fallback":
-        return "LineSearchFailed"  # the Rust port stops where SciPy's wolfe1 gives up (decision 3 on #40)
-    if spec.group == "nonfinite":
-        return "NonFiniteValue"  # the #38 rule: stop at the last finite iterate (SciPy differs)
     if res.status == 1:
         return "MaxIter"
     if res.status == 0:
@@ -643,8 +759,261 @@ def termination_of(spec, res, log):
     if res.status == 2:
         if any(r["failed"] for r in log.ls):
             return "LineSearchFailed"
-        return "NonFiniteValue"
+        return "NonFiniteValue"  # a +inf last trial of wolfe2 was taken and the loop stopped on `not isfinite(old_fval)`
     return "NonFiniteValue"  # status 3: NaN
+
+
+# ----------------------------------------------------------------------------------------------
+# The model of the port: the semantics of the wolfe1 -> wolfe2 fallback of minimize::bfgs, written once more in Python
+# ----------------------------------------------------------------------------------------------
+#
+# The model runs the objective live and reuses SciPy's own DCSRCH (scalar_search_wolfe1) and scalar_search_wolfe2, so it differs
+# from SciPy only where the port is documented to differ:
+#
+# * Q1: a +inf phi in wolfe1 ends wolfe1 (the port's MoreThuente stops at a non-finite value) and wolfe2 takes over; the +inf test
+#   comes before the test of phi', so a +inf f with an infinite gradient is a fallback, not a NonFiniteValue. NaN, -inf phi and
+#   a non-finite phi' in wolfe1 end the run with NonFiniteValue. In wolfe2 only NaN, -inf and a non-finite phi' end the run.
+# * Q2: a wolfe2 step that is its exhausted-maxiter last trial with phi = +inf is not applied: NonFiniteValue at the last iterate.
+# * Q3/Q4: SciPy's ScalarFunction cache (SFModel); `nfev` counts f computations, `njev` g computations, `asks` the objective calls
+#   (the port's evaluations).
+# * y^T s <= 0 skips the update (no rho = 1000).
+#
+# The expected Rust columns of every run that is not a parity run come from here, and a run is only called `exact` if the model
+# (with BLAS-order and with plain left-to-right sums) reproduces SciPy's counts, exits and request kinds.
+
+
+class _Stop(Exception):
+    def __init__(self, term):
+        self.term = term
+
+
+class _InfInWolfe1(Exception):
+    pass
+
+
+class SFModel:
+    """SciPy's ScalarFunction cache, line for line in what it counts: x is compared with `np.array_equal` (so -0.0 == 0.0)."""
+
+    def __init__(self, prob):
+        self.prob, self.x = prob, None
+        self.f_ok = self.g_ok = False
+        self.fresh = True
+        self.fv, self.gv = None, None
+        self.nfev = self.njev = self.asks = 0
+        self.log = []  # (kind, hit)
+
+    def _at(self, x):
+        if self.x is None or not np.array_equal(x, self.x):
+            self.x = np.array(x, dtype=float)
+            self.f_ok = self.g_ok = False
+            self.fresh = True
+
+    def _ask(self):
+        if self.fresh:
+            self.fv = float(self.prob.f(self.x))
+            self.gv = np.array(self.prob.g(self.x), dtype=float)
+            self.asks += 1
+            self.fresh = False
+
+    def f(self, x):
+        self._at(x)
+        hit = self.f_ok
+        if not hit:
+            self._ask()
+            self.nfev += 1
+            self.f_ok = True
+        self.log.append(("f", hit))
+        return self.fv
+
+    def g(self, x):
+        self._at(x)
+        hit = self.g_ok
+        if not hit:
+            self._ask()
+            self.njev += 1
+            self.g_ok = True
+        self.log.append(("g", hit))
+        return self.gv
+
+
+def model_run(spec: Spec, prob: Problem, plain=False):
+    """The port's run of `spec`, live. `plain` sums the matrix-vector product left to right (the order BLAS does not use).
+    Returns a dict: termination, nit, nfev, njev, asks, x, f, and one entry per search that fell back (`fb`)."""
+    n = len(spec.x0)
+    sf = SFModel(prob)
+    x = np.array(spec.x0, dtype=float)
+    H = np.eye(n)
+    fb = []
+
+    def done(term, it, f):
+        return dict(termination=term, nit=it, nfev=sf.nfev, njev=sf.njev, asks=sf.asks, x=x.copy(), f=float(f), fb=fb)
+
+    with np.errstate(all="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        f = sf.f(x)
+        g = sf.g(x).copy()
+        gnorm = float(np.max(np.abs(g))) if n else 0.0
+        if not (math.isfinite(f) and math.isfinite(gnorm)):
+            return done("NonFiniteValue", 0, f)
+        if gnorm <= spec.gtol:
+            return done("GradTol", 0, f)
+        f_old = f + float(np.linalg.norm(g)) / 2.0
+        it = 0
+        while True:
+            p = -(np.array(_mv(H.tolist(), g.tolist())) if plain else np.dot(H, g))
+            gd0 = float(np.dot(g, p))
+            if not math.isfinite(gd0):
+                return done("NonFiniteValue", it, f)
+            xk = x.copy()
+
+            def dphi(a, xk=xk, p=p):
+                d = float(np.dot(sf.g(xk + a * p), p))
+                if not math.isfinite(d):
+                    raise _Stop("NonFiniteValue")
+                return d
+
+            def phi1(a, xk=xk, p=p):
+                v = sf.f(xk + a * p)
+                if not math.isfinite(v):
+                    sf.g(xk + a * p)  # the caller's tell carries the gradient of this trial: it counts as a wolfe1 gradient request
+                if v == INF:
+                    raise _InfInWolfe1()
+                if not math.isfinite(v):
+                    raise _Stop("NonFiniteValue")
+                return v
+
+            rec = None
+            last_trial = False
+            try:
+                alpha, phi_new, _ = lsm.scalar_search_wolfe1(phi1, dphi, f, f_old, gd0, c1=spec.c1, c2=spec.c2, amax=1e100,
+                                                             amin=1e-100, xtol=1e-14)
+                w1_inf = False
+            except _InfInWolfe1:
+                alpha, phi_new, w1_inf = None, None, True
+            except _Stop as e:
+                return done(e.term, it, f)
+            if alpha is None:
+                req = []
+
+                def phi2(a, xk=xk, p=p, req=req):
+                    v = sf.f(xk + a * p)
+                    req.append(("P", sf.log[-1][1]))
+                    if math.isnan(v) or v == -INF:
+                        raise _Stop("NonFiniteValue")
+                    return v
+
+                def dphi2(a, req=req):
+                    d = dphi(a)
+                    req.append(("D", sf.log[-1][1]))
+                    return d
+
+                try:
+                    alpha, phi_new, _, dstar = lsm.scalar_search_wolfe2(phi2, dphi2, f, f_old, gd0, spec.c1, spec.c2, 1e100, None, 10)
+                except _Stop as e:
+                    return done(e.term, it, f)
+                rec = dict(search=it, w1_inf=w1_inf, kinds="".join(k for k, _ in req), hits="".join("1" if h else "0" for _, h in req),
+                           exit="none" if alpha is None else "last_trial" if dstar is None else "converged")
+                fb.append(rec)
+                if alpha is None:
+                    return done("LineSearchFailed", it, f)
+                if dstar is None:
+                    last_trial = True
+                    if phi_new == INF:  # Q2: not applied, x, f, g stay at the last finite iterate
+                        rec["refetch"] = "none"
+                        return done("NonFiniteValue", it, f)
+            x_new = xk + alpha * p
+            n0 = sf.njev
+            g_new = sf.g(x_new).copy()  # a converged step's gradient is cached; after the last trial it is a counted fetch
+            if rec is not None and last_trial:
+                rec["refetch"] = "1" if sf.njev > n0 else "0"
+            s = alpha * p
+            y = g_new - g
+            f_old, f, x, g = f, float(phi_new), x_new, g_new
+            it += 1
+            fin = it >= spec.maxiter
+            if float(np.max(np.abs(g))) <= spec.gtol:
+                return done("MaxIter" if fin else "GradTol", it, f)
+            if alpha * float(np.linalg.norm(p)) <= spec.xrtol * (spec.xrtol + float(np.linalg.norm(x))):
+                return done("MaxIter" if fin else "StepTol", it, f)
+            sy = float(np.dot(s, y))
+            if sy > 0.0:
+                rho = 1.0 / sy
+                u = np.dot(H, y)
+                c = rho + rho * rho * float(np.dot(y, u))
+                H = H + c * np.outer(s, s) - rho * (np.outer(u, s) + np.outer(s, u))
+            if fin:
+                return done("MaxIter", it, f)
+
+
+def _fallback_rows(spec, log, res):
+    """One row per search that fell back: the wolfe1 phase, the requests of wolfe2 in order and how it ended (fallback.csv)."""
+    rows = []
+    for rec in log.ls:
+        w = rec["w2"]
+        if w is None:
+            continue
+        s1 = log.sf[rec["sf_start"]:w["sf_start"]]
+        s2 = log.sf[w["sf_start"]:rec["sf_end"]]
+        req = w["req"]
+        # the requests wolfe2 made reach ScalarFunction one to one (phi -> f, derphi -> g)
+        assert [({"P": "f", "D": "g"}[k], h) for k, _, h in req] == [(k, h) for k, _, h in s2], (spec.rid, rec["k"], "wolfe2 requests")
+        if w["exit"] == "last_trial":
+            assert rec["refetch"] is not None, (spec.rid, rec["k"], "the myfprime refetch did not happen")
+            refetch = "1" if rec["refetch"] else "0"
+        else:
+            refetch = "none"
+        rows.append(dict(
+            run=spec.rid, search=rec["k"], ev_w1_start=rec["ev_start"], w2_first_eval=w["first"],
+            w1_f_requests=sum(1 for k, _, _ in s1 if k == "f"), w1_f_hits=sum(1 for k, _, h in s1 if k == "f" and h),
+            w1_g_hits=sum(1 for k, _, h in s1 if k == "g" and h), w1_fail=clean(rec["w1_fail"] or "none"),
+            w2_kinds="".join(k for k, _, _ in req), w2_alphas=";".join(fl(a) for _, a, _ in req),
+            w2_hits="".join("1" if h else "0" for _, _, h in req), w2_exit=w["exit"], w2_alpha=fl(w["alpha"]),
+            w2_phi=fl(w["phi"]), w2_warning=w["warning"],
+            w2_f_new=sum(1 for k, _, h in s2 if k == "f" and not h), w2_g_new=sum(1 for k, _, h in s2 if k == "g" and not h),
+            w2_f_hits=sum(1 for k, _, h in s2 if k == "f" and h), w2_g_hits=sum(1 for k, _, h in s2 if k == "g" and h),
+            w2_refetch=refetch))
+    return rows
+
+
+def classify(spec, prob, res, log, parity, term_scipy, m, mp, fb_rows, applied):
+    """Returns (claim, repro, reason).
+
+    `claim` is what the Rust tests assert about this run (the relation of the port's run to SciPy's):
+      exact       the port reproduces SciPy's run: the replay of SciPy's evaluations asks for the same points, ends in the same
+                  place and counts the same (evaluations = nfev, gradient_requests = njev);
+      outcome     the port ends as SciPy does (termination and nit) by another path (other counts);
+      divergence  the port ends elsewhere (documented decision: Q1, Q2, the non-finite rule).
+    `repro` is how --check compares the committed SciPy data with a regeneration:
+      exact       every column (SciPy's path does not depend on the platform);
+      class       termination, options, parity, claim only (+ status and nit for an `outcome`).
+    The rule, not a hand-made list: a run is `exact` only if the model of the port (BLAS-order and plain-sum products) reproduces
+    SciPy's termination, nit, nfev, njev and, per fallback, the request kinds, the cache hits, the exit and the refetch, AND every
+    fallback search starts with H = I (so the direction is -g, no summation order enters, and the requested points are bitwise
+    reproducible up to the interpolation arithmetic of the zoom phase). SciPy's data are platform-independent (`repro = exact`) if,
+    in addition, the objective is libm-free (`ieee_only`) and the same holds."""
+    if parity:
+        return "exact", "exact", "no fallback: the replays of README claims 1 to 3"
+    def key_scipy(rows):
+        return [(int(r["search"]), r["w2_kinds"], r["w2_hits"], r["w2_exit"], r["w2_refetch"]) for r in rows]
+
+    def key_model(rec):
+        return [(r["search"], r["kinds"], r["hits"], r["exit"], r.get("refetch", "none")) for r in rec["fb"]]
+
+    sci = (term_scipy, res.nit, res.nfev, res.njev)
+    def same(mm):
+        return (mm["termination"], mm["nit"], mm["asks"], mm["njev"]) == sci and key_model(mm) == key_scipy(fb_rows)
+    h_identity = all(not any(a is True for a in applied[:int(r["search"])]) for r in fb_rows)
+    reproducible = same(m) and same(mp)
+    stable = prob.ieee_only and h_identity
+    repro = "exact" if stable else "class"
+    if reproducible and h_identity:
+        return "exact", repro, "the model of the port reproduces SciPy's counts, exits, request kinds and cache hits; every fallback starts at H = I"
+    if m["termination"] == term_scipy and m["nit"] == res.nit:
+        why = ("the model of the port ends as SciPy does but by another path: "
+               f"evaluations {m['asks']} vs nfev {res.nfev}, gradient_requests {m['njev']} vs njev {res.njev}" if not h_identity or not reproducible else "")
+        return "outcome", repro, why
+    return "divergence", repro, (f"the port ends with {m['termination']} after {m['nit']} iterations ({m['asks']} evaluations), SciPy with {term_scipy} "
+                                  f"after {res.nit} ({res.nfev} evaluations)")
 
 
 def generate():
@@ -654,28 +1023,29 @@ def generate():
     specs.insert(specs.index(next(s for s in specs if s.rid == "rosen2_maxiter1")),
                  Spec("rosen2_maxiter_eq_nit", "finite", "rosen2", [-1.2, 1.0], maxiter=int(base.nit),
                       note="converges on the last allowed iteration: SciPy reports status 1 (k >= maxiter is tested after the loop)"))
-    out = dict(problems=[], runs=[], evals=[], iters=[], hess=[], steps=[])
+    out = dict(problems=[], runs=[], evals=[], iters=[], hess=[], steps=[], fallback=[])
     for spec in specs:
         res, log, call = run_scipy(spec)
         n = len(spec.x0)
         assert res.nfev == len(log.evals), (spec.rid, res.nfev, len(log.evals))
-        if not log.w2:  # wolfe1 evaluates f and g together; wolfe2 asks for them separately
-            assert res.njev == res.nfev, (spec.rid, res.nfev, res.njev)
         wolfe2_calls = len(log.w2)
-        first_w2 = log.w2[0][0] if log.w2 else None
-        w2_found = [found for _, found, _ in log.w2]
-        w2_warned = [warned for _, _, warned in log.w2]
+        first_w2 = log.w2[0]["first"] if log.w2 else None
+        w2_found = [w["found"] for w in log.w2]
+        w2_warned = [w["warned"] for w in log.w2]
         cache_hits = log.f_calls - (res.nfev - 1)  # trials the line searches made minus evaluations SciPy's cache let through
+        assert cache_hits == sum(1 for k, _, h in log.sf[2:] if k == "f" and h), (spec.rid, "cache hits")  # [:2] are f(x0), g(x0): hits
         parity = spec.group == "finite" and wolfe2_calls == 0
         if spec.group == "fallback":
             assert wolfe2_calls > 0, f"{spec.rid}: no fallback fired"
         if spec.group == "finite":
             assert wolfe2_calls == 0, f"{spec.rid}: fallback fired in a parity run"
-        term = termination_of(spec, res, log)
+        if wolfe2_calls == 0:  # wolfe1 asks for f and g together, and a hit of one is a hit of the other
+            assert res.njev == res.nfev, (spec.rid, res.nfev, res.njev)
+        term_scipy = scipy_termination(spec, res, log)
         w1_fail = next((r["w1_fail"] for r in log.ls if r["w1_fail"]), None)
         gnorm = float(np.max(np.abs(res.jac)))
         prob = PROBLEMS[spec.problem]
-        if parity and prob.mu is not None and term == "GradTol":
+        if parity and prob.mu is not None and term_scipy == "GradTol":
             err = float(np.linalg.norm(res.x - prob.x_star))
             assert err <= float(np.linalg.norm(res.jac)) / prob.mu * (1 + 1e-9), (spec.rid, err)
 
@@ -706,6 +1076,20 @@ def generate():
             assert n_ys_nonpos == 0, f"{spec.rid}: a parity run applied an update with y^T s <= 0"
         mpH = mp_updates(n, pairs) if parity else None
 
+        # the port's expected run (model) and the relation of its outcome to SciPy's
+        fb_rows = _fallback_rows(spec, log, res)
+        model = model_run(spec, prob)
+        model_plain = model_run(spec, prob, plain=True)
+        claim, repro, reason = classify(spec, prob, res, log, parity, term_scipy, model, model_plain, fb_rows, applied)
+        if parity:
+            exp_term, exp_nit, exp_nfev, exp_njev, exp_x = term_scipy, res.nit, res.nfev, res.njev, res.x
+        elif claim == "exact":
+            exp_term, exp_nit, exp_nfev, exp_njev, exp_x = term_scipy, res.nit, res.nfev, res.njev, res.x
+        else:
+            exp_term, exp_nit, exp_nfev, exp_njev, exp_x = (model["termination"], model["nit"], model["asks"], model["njev"], model["x"])
+        out["fallback"].extend(fb_rows)
+        term = exp_term
+
         out["runs"].append(dict(
             id=spec.rid, group=spec.group, problem=spec.problem, n=n, x0=vec(spec.x0), gtol=fl(spec.gtol),
             xrtol=fl(spec.xrtol), c1=fl(spec.c1), c2=fl(spec.c2), maxiter=spec.maxiter, ls_maxiter=100,
@@ -714,7 +1098,8 @@ def generate():
             wolfe2_found=("none" if not w2_found else "".join("1" if t else "0" for t in w2_found)),
             wolfe2_warned=("none" if not w2_warned else "".join("1" if t else "0" for t in w2_warned)),
             cache_hits=cache_hits, n_updates=len(applied_ys), n_rho1000=n_rho1000, n_ys_nonpos=n_ys_nonpos,
-            repro=("class" if spec.rid in CLASS_RUNS else "exact"),
+            repro=repro, claim=claim, class_reason=clean(reason),
+            rust_nit=exp_nit, rust_nfev=exp_nfev, rust_njev=exp_njev, rust_x=vec(exp_x),
             wolfe1_fail=("none" if w1_fail is None else clean(w1_fail)), termination=term,
             parity=("true" if parity else "false"), final_x=vec(res.x), final_f=fl(res.fun),
             gnorm_inf=fl(gnorm), n_ls=len(log.ls), cmp_nsearch="none", cmp_first_outside="none", x_ratio_max="none", dir_ratio_max="none",
@@ -723,6 +1108,18 @@ def generate():
         for i, (x, f, g) in enumerate(log.evals):
             out["evals"].append(dict(run=spec.rid, i=i, search="none", x=vec(x), f=fl(f), g=vec(g), x_scale="none",
                                      x_slack="none", x_ratio="none"))
+
+        if claim == "exact" and not parity:
+            # the replay compares requested points of the exact fallback runs with C eps (|x_k| + |x - x_k|): H = I there, so
+            # p = -g is exact, and only the step (the zoom interpolation) can differ in the last bits
+            base0 = len(out["evals"]) - len(log.evals)
+            out["evals"][base0].update(search=0, x_scale=vec(np.abs(spec.x0)), x_slack=vec(np.zeros(n)), x_ratio="none")
+            for j, rec in enumerate(log.ls):
+                for i in range(rec["ev_start"], rec["ev_end"]):
+                    xi = log.evals[i][0]
+                    out["evals"][base0 + i].update(search=j, x_scale=vec(np.abs(rec["xk"]) + np.abs(xi - rec["xk"])),
+                                                   x_slack=vec(np.zeros(n)), x_ratio="none")
+            out["runs"][-1]["cmp_nsearch"] = len(log.ls)
 
         if parity:
             # per search: running magnitude scale, SciPy's own direction error, exact direction and its scale
@@ -832,24 +1229,27 @@ COLUMNS = dict(
     problems=["id", "n", "A", "b", "x_star", "f_star", "mu", "note"],
     runs=["id", "group", "problem", "n", "x0", "gtol", "xrtol", "c1", "c2", "maxiter", "ls_maxiter", "scipy_call",
           "status", "message", "nit", "nfev", "njev", "wolfe2_calls", "wolfe2_first_eval", "wolfe2_found",
-          "wolfe2_warned", "cache_hits", "n_updates", "n_rho1000", "n_ys_nonpos", "repro",
-          "wolfe1_fail", "termination", "parity", "final_x", "final_f", "gnorm_inf", "n_ls", "cmp_nsearch", "cmp_first_outside",
+          "wolfe2_warned", "cache_hits", "n_updates", "n_rho1000", "n_ys_nonpos", "repro", "claim", "class_reason",
+          "wolfe1_fail", "termination", "rust_nit", "rust_nfev", "rust_njev", "rust_x", "parity", "final_x", "final_f", "gnorm_inf", "n_ls", "cmp_nsearch", "cmp_first_outside",
           "x_ratio_max", "dir_ratio_max", "note"],
     evals=["run", "i", "search", "x", "f", "g", "x_scale", "x_slack", "x_ratio"],
     iters=["run", "k", "x", "f", "g", "p", "d_exact", "d_scale", "alpha", "ev_start", "ev_end", "ys", "applied",
            "dir_ratio_scipy", "dir_ratio_mirror"],
     steps=["run", "k", "n", "h", "s", "y", "h_next", "g_next", "p_next", "h_exact", "p_exact", "kappa", "h_ratio", "p_ratio"],
     hess=["run", "n", "n_updates", "h_compared", "h_scipy", "h_exact", "h_scale", "ratio", "ratio_mirror"],
+    fallback=["run", "search", "ev_w1_start", "w2_first_eval", "w1_f_requests", "w1_f_hits", "w1_g_hits", "w1_fail", "w2_kinds", "w2_alphas",
+              "w2_hits", "w2_exit", "w2_alpha", "w2_phi", "w2_warning", "w2_f_new", "w2_g_new", "w2_f_hits", "w2_g_hits", "w2_refetch"],
 )
-FILES = dict(problems="problems.csv", runs="runs.csv", evals="evals.csv", iters="iters.csv", hess="hess_final.csv", steps="steps.csv")
+FILES = dict(problems="problems.csv", runs="runs.csv", evals="evals.csv", iters="iters.csv", hess="hess_final.csv", steps="steps.csv",
+             fallback="fallback.csv")
 
-# `repro` (runs.csv, data): "exact" runs are compared by every count and by value on their comparison prefix; "class" runs
-# (the fallback runs whose failure is a rounding-regime effect, and the non-finite ones) are compared by group, problem,
-# options, termination and parity only, because their evaluation counts depend on SciPy's evaluation cache and on the last
-# bits of the arithmetic (`cache_hits` > 0), which differ between platforms.
-CLASS_RUNS = {"w2_neggrad", "w2_l1", "w2_noisy", "w2_pert", "nan_region", "inf_region"}
-CLASS_EXACT = {"id", "group", "problem", "n", "x0", "gtol", "xrtol", "c1", "c2", "maxiter", "ls_maxiter", "termination",
+# `repro` (runs.csv, data): "exact" runs are compared by every count and by value on their comparison prefix; "class" runs (the
+# objective calls libm, or a fallback starts after an update, so SciPy's evaluation counts depend on the last bits of the
+# arithmetic of the platform) are compared by group, problem, options, termination, claim and parity only, plus `status` and `nit`
+# where the claim is `outcome`. The rule that decides is `classify`; the README lists the runs.
+CLASS_EXACT = {"id", "group", "problem", "n", "x0", "gtol", "xrtol", "c1", "c2", "maxiter", "ls_maxiter", "termination", "claim",
                "parity", "repro"}
+CLASS_OUTCOME = CLASS_EXACT | {"status", "nit", "rust_nit"}
 
 
 def render(out):
@@ -897,7 +1297,7 @@ def assert_derivation(out):  # noqa
 # whether SciPy regenerated on this platform reproduces the committed SciPy, which is an empirical property of BLAS/libm.
 #
 # * exact: every column that is not listed below (ids, options, call, message, status, every count, wolfe2_*, termination,
-#   parity, search/ev ranges, applied, the number of rows per file); for `repro = class` runs only CLASS_EXACT;
+#   parity, search/ev ranges, applied, the number of rows per file); for `repro = class` runs only CLASS_EXACT (CLASS_OUTCOME for an `outcome` claim);
 # * runs.csv scalars (final_x, final_f, gnorm_inf) use as scale the largest magnitude of the same quantity over the run's committed
 #   evaluations (x, f, or the largest |g| component): the gradient norm at convergence is noise relative to itself (CI run 46136919000:
 #   quad5 7.0e-15 vs 2.5e-14);
@@ -911,7 +1311,8 @@ def assert_derivation(out):  # noqa
 TRAJ = {"evals.csv": {"x", "f", "g"}, "iters.csv": {"x", "f", "g", "p", "alpha", "ys", "d_exact"},
         "runs.csv": {"final_x", "final_f", "gnorm_inf"}, "hess_final.csv": {"h_scipy", "h_exact"},
         "problems.csv": {"A", "b", "x_star", "f_star", "mu"},
-        "steps.csv": {"h", "s", "y", "h_next", "g_next", "p_next"}}
+        "steps.csv": {"h", "s", "y", "h_next", "g_next", "p_next"},
+        "fallback.csv": {"w2_alphas", "w2_alpha", "w2_phi"}}
 DIAGNOSTIC = {"x_scale", "x_slack", "x_ratio", "d_scale", "dir_ratio_scipy", "dir_ratio_mirror", "ratio", "ratio_mirror",
               "h_scale", "x_ratio_max", "dir_ratio_max", "scipy_call", "note", "cmp_nsearch", "cmp_first_outside",
               "h_exact", "p_exact", "kappa", "h_ratio", "p_ratio"}
@@ -975,7 +1376,9 @@ def check(data_dir: Path) -> int:
             continue
         # rows of class runs are not compared; the others row by row
         def keep(row):
-            return runs_c.get(_run_of(name, row), {}).get("repro", "exact") == "exact" if name != "problems.csv" else True
+            if name in ("problems.csv", "runs.csv"):  # every run keeps its row in runs.csv: a class run is compared by its class columns
+                return True
+            return runs_c.get(_run_of(name, row), {}).get("repro", "exact") == "exact"
         a_rows = [r for r in r1 if keep(r)]
         b_rows = [r for r in r2 if keep(r)]
         skipped[name] = len(r1) - len(a_rows)
@@ -1017,7 +1420,8 @@ def check(data_dir: Path) -> int:
                 if col in DIAGNOSTIC:
                     continue
                 va, vb = a_[col], b_[col]
-                if name == "runs.csv" and runs_c[rid].get("repro") == "class" and col not in CLASS_EXACT:
+                if name == "runs.csv" and runs_c[rid].get("repro") == "class" and col not in (
+                        CLASS_OUTCOME if runs_c[rid].get("claim") == "outcome" else CLASS_EXACT):
                     continue
                 if col not in TRAJ.get(name, ()):
                     if va != vb:
