@@ -116,7 +116,9 @@ pub enum Wolfe2Outcome {
 /// assert!(rep.best.alpha >= 0.0);
 /// # Ok::<(), minimize::linesearch::Wolfe2Error>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Floats compare by bits: NaN equals the same NaN, `0.0 != -0.0`.
+#[derive(Clone, Copy, Debug)]
 pub struct Wolfe2Report {
     /// The step; `Some` exactly where SciPy returns a step (`Converged`, `MaxIterLastTrial`).
     pub alpha: Option<f64>,
@@ -135,6 +137,22 @@ pub struct Wolfe2Report {
     pub phi_evals: usize,
     /// Calls of φ', including φ'(0) if the driver evaluated it.
     pub dphi_evals: usize,
+}
+
+impl PartialEq for Wolfe2Report {
+    fn eq(&self, other: &Self) -> bool {
+        let bits = |x: Option<f64>| x.map(f64::to_bits);
+        bits(self.alpha) == bits(other.alpha)
+            && bits(self.phi) == bits(other.phi)
+            && self.phi0.to_bits() == other.phi0.to_bits()
+            && bits(self.dphi) == bits(other.dphi)
+            && self.best.alpha.to_bits() == other.best.alpha.to_bits()
+            && self.best.phi.to_bits() == other.best.phi.to_bits()
+            && self.best.dphi.to_bits() == other.best.dphi.to_bits()
+            && self.outcome == other.outcome
+            && self.phi_evals == other.phi_evals
+            && self.dphi_evals == other.dphi_evals
+    }
 }
 
 /// Strong-Wolfe search for a step on the scalar functions `phi` and `dphi` (= φ'), with the

@@ -46,7 +46,9 @@ use crate::linesearch::Point;
 /// }
 /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Floats compare by bits: NaN equals the same NaN, `0.0 != -0.0`.
+#[derive(Clone, Copy, Debug)]
 pub enum Step {
     /// Evaluate φ at `alpha`; answer with [`Zoom::tell_phi`].
     Phi {
@@ -67,6 +69,28 @@ pub enum Step {
     },
     /// The search ended.
     Done(Termination),
+}
+
+impl PartialEq for Step {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Step::Phi { alpha: a }, Step::Phi { alpha: b })
+            | (Step::Dphi { alpha: a }, Step::Dphi { alpha: b }) => bits_eq(*a, *b),
+            (Step::ExtraCondition { point: p }, Step::ExtraCondition { point: q }) => {
+                point_bits_eq(p, q)
+            }
+            (Step::Done(s), Step::Done(t)) => s == t,
+            _ => false,
+        }
+    }
+}
+
+fn bits_eq(a: f64, b: f64) -> bool {
+    a.to_bits() == b.to_bits()
+}
+
+fn point_bits_eq(p: &Point, q: &Point) -> bool {
+    bits_eq(p.alpha, q.alpha) && bits_eq(p.phi, q.phi) && bits_eq(p.dphi, q.dphi)
 }
 
 /// Why a search ended.
@@ -155,7 +179,26 @@ impl Reason {
 /// };
 /// assert!(t.reason.is_converged() && t.dphi.is_some());
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// Floats compare by bits: NaN equals the same NaN, `0.0 != -0.0`. So a `Done` that ended on a NaN
+/// φ equals itself:
+///
+/// ```
+/// use minimize::linesearch::zoom::{Reason, Termination};
+/// use minimize::linesearch::Point;
+///
+/// let t = Termination {
+///     reason: Reason::NonFiniteValue,
+///     alpha: 2.0,
+///     phi: f64::NAN,
+///     dphi: None,
+///     phi_evals: 2,
+///     dphi_evals: 1,
+///     best: Point { alpha: 1.0, phi: -1.0, dphi: -1.0 },
+/// };
+/// assert_eq!(t, t);
+/// ```
+#[derive(Clone, Copy, Debug)]
 pub struct Termination {
     /// Why the search ended.
     pub reason: Reason,
@@ -171,6 +214,18 @@ pub struct Termination {
     pub dphi_evals: usize,
     /// The best point, see above.
     pub best: Point,
+}
+
+impl PartialEq for Termination {
+    fn eq(&self, other: &Self) -> bool {
+        self.reason == other.reason
+            && bits_eq(self.alpha, other.alpha)
+            && bits_eq(self.phi, other.phi)
+            && self.dphi.map(f64::to_bits) == other.dphi.map(f64::to_bits)
+            && self.phi_evals == other.phi_evals
+            && self.dphi_evals == other.dphi_evals
+            && point_bits_eq(&self.best, &other.best)
+    }
 }
 
 /// Why [`Zoom::start`] refused its inputs.
@@ -254,7 +309,10 @@ pub enum Phase {
 /// assert_eq!(zoom.pending(), step);
 /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+///
+/// `Zoom` is not `PartialEq`: its fields not yet in use hold NaN. Compare [`Zoom::pending`] and
+/// [`Zoom::best`] instead.
+#[derive(Clone, Copy, Debug)]
 pub struct Zoom {
     phase: Phase,
     pending: Step,
