@@ -1321,10 +1321,10 @@ def assert_derivation(out):  # noqa
 #
 # * exact: every column that is not listed below (ids, options, call, message, status, every count, wolfe2_*, termination,
 #   parity, search/ev ranges, applied, the number of rows per file); for `repro = class` runs only CLASS_EXACT (CLASS_OUTCOME for an `outcome` claim);
-# * runs.csv scalars (final_x, final_f, gnorm_inf) use as scale the largest magnitude of the same quantity over the run's committed
+# * runs.csv scalars (final_x, rust_x, final_f, gnorm_inf) use as scale the largest magnitude of the same quantity over the run's committed
 #   evaluations (x, f, or the largest |g| component): the gradient norm at convergence is noise relative to itself (CI run 46136919000:
 #   quad5 7.0e-15 vs 2.5e-14);
-# * trajectory (SciPy's floats): evals x f g; iters x f g p alpha ys d_exact; runs final_x final_f gnorm_inf; hess h_scipy
+# * trajectory (SciPy's floats, and rust_x, the model's final x computed with numpy's BLAS): evals x f g; iters x f g p alpha ys d_exact; runs final_x rust_x final_f gnorm_inf; hess h_scipy
 #   h_exact; problems A b x_star f_star mu. Per component |a - b| <= SCIPY_REPRO_RTOL * max(|a|, |b|, scale), scale = the largest
 #   |component| of that column over the run's compared rows (committed values); only rows inside the committed comparison
 #   prefix (evals: search < cmp_nsearch; iters: k < cmp_nsearch; runs and hess: only if the whole run is inside it);
@@ -1332,7 +1332,7 @@ def assert_derivation(out):  # noqa
 #   longer than the regenerated one (the committed prefix would be outside the bound on this platform).
 
 TRAJ = {"evals.csv": {"x", "f", "g"}, "iters.csv": {"x", "f", "g", "p", "alpha", "ys", "d_exact"},
-        "runs.csv": {"final_x", "final_f", "gnorm_inf"}, "hess_final.csv": {"h_scipy", "h_exact"},
+        "runs.csv": {"final_x", "rust_x", "final_f", "gnorm_inf"}, "hess_final.csv": {"h_scipy", "h_exact"},
         "problems.csv": {"A", "b", "x_star", "f_star", "mu"},
         "steps.csv": {"h", "s", "y", "h_next", "g_next", "p_next"},
         "fallback.csv": {"w2_alphas", "w2_alpha", "w2_phi"}}
@@ -1412,7 +1412,7 @@ def check(data_dir: Path) -> int:
         if name == "runs.csv" and "evals.csv" in committed:
             for e in committed["evals.csv"][1]:
                 d = ev_scale.setdefault(e["run"], {})
-                for col, src in (("final_x", "x"), ("final_f", "f"), ("gnorm_inf", "g")):
+                for col, src in (("final_x", "x"), ("rust_x", "x"), ("final_f", "f"), ("gnorm_inf", "g")):
                     for v in e[src].split(";"):
                         t = _num(v)
                         if t is not None and math.isfinite(t):
