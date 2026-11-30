@@ -994,7 +994,7 @@ def _fallback_rows(spec, log, res):
     return rows
 
 
-def classify(spec, prob, res, log, parity, term_scipy, m, mp, fb_rows, applied):
+def classify(spec, prob, res, log, parity, term_scipy, m, mp, fb_rows, applied, cache_hits):
     """Returns (claim, repro, reason).
 
     `claim` is what the Rust tests assert about this run (the relation of the port's run to SciPy's):
@@ -1008,8 +1008,10 @@ def classify(spec, prob, res, log, parity, term_scipy, m, mp, fb_rows, applied):
     The rule, not a hand-made list: a run is `exact` only if the model of the port (BLAS-order and plain-sum products) reproduces
     SciPy's termination, nit, nfev, njev and, per fallback, the request kinds, the cache hits, the exit and the refetch, AND every
     fallback search starts with H = I (so the direction is -g, no summation order enters, and the requested points are bitwise
-    reproducible up to the interpolation arithmetic of the zoom phase). SciPy's data are platform-independent (`repro = exact`) if,
-    in addition, the objective is libm-free (`ieee_only`) and the same holds."""
+    reproducible up to the interpolation arithmetic of the zoom phase). SciPy's data are compared exactly across platforms (`repro = exact`)
+    only if, in addition, the objective is libm-free (`ieee_only`) and SciPy's run has no cache hit (rounding regime). So a run can be
+    `claim = exact` (asserted by the Rust replay of the committed data, which is platform-independent: it never regenerates SciPy)
+    and `repro = class` (`--check` does not compare its counts across platforms): `w2_neggrad`, `q4_cache_all`."""
     if parity:
         return "exact", "exact", "no fallback: the replays of README claims 1 to 3"
     def key_scipy(rows):
@@ -1023,7 +1025,9 @@ def classify(spec, prob, res, log, parity, term_scipy, m, mp, fb_rows, applied):
         return (mm["termination"], mm["nit"], mm["asks"], mm["njev"]) == sci and key_model(mm) == key_scipy(fb_rows)
     h_identity = all(not any(a is True for a in applied[:int(r["search"])]) for r in fb_rows)
     reproducible = same(m) and same(mp)
-    stable = prob.ieee_only and h_identity
+    # a run with cache hits is in the rounding regime (steps below one ulp of x): which trials repeat the last point depends on the last
+    # bits of every step, so SciPy's counts there are not compared exactly across platforms even if the arithmetic is IEEE-only
+    stable = prob.ieee_only and h_identity and cache_hits == 0
     repro = "exact" if stable else "class"
     if reproducible and h_identity:
         return "exact", repro, "the model of the port reproduces SciPy's counts, exits, request kinds and cache hits; every fallback starts at H = I"
@@ -1099,7 +1103,7 @@ def generate():
         fb_rows = _fallback_rows(spec, log, res)
         model = model_run(spec, prob)
         model_plain = model_run(spec, prob, plain=True)
-        claim, repro, reason = classify(spec, prob, res, log, parity, term_scipy, model, model_plain, fb_rows, applied)
+        claim, repro, reason = classify(spec, prob, res, log, parity, term_scipy, model, model_plain, fb_rows, applied, cache_hits)
         if parity:
             exp_term, exp_nit, exp_nfev, exp_njev, exp_x = term_scipy, res.nit, res.nfev, res.njev, res.x
         elif claim == "exact":
