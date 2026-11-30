@@ -232,6 +232,14 @@ def wall600_der(x):
     return np.array([-1.0, 0.0])
 
 
+def wall100(x):  # constructed (zoom exhausted): f = -x0 up to 100, +inf beyond: wolfe2's bracket [64, 128] never yields a Wolfe step
+    return -x[0] if x[0] <= 100.0 else INF
+
+
+def nanband(x):  # constructed (NaN in wolfe2 only): f = -x0 except NaN for 700 < x0 < 1100, which wolfe1's trials (1, 5, 21, ..., 1365, ...) skip
+    return NAN if 700.0 < x[0] < 1100.0 else -x[0]
+
+
 _QL_K, _QL_WALL = 3000.0, 330.0
 
 
@@ -335,6 +343,12 @@ def _build_problems():
     ps["linear_wall600"] = Problem("linear_wall600", 2, wall600, wall600_der,
                                    note="constructed (Q2): f = -x0 for x0 <= 600, +inf beyond, g = (-1, 0) everywhere; wolfe1 meets the +inf at its sixth trial, "
                                         "wolfe2's last trial (alpha = 1024) is +inf")
+    ps["linear_wall100"] = Problem("linear_wall100", 2, wall100, wall600_der,
+                                   note="constructed: f = -x0 for x0 <= 100, +inf beyond, g = (-1, 0): wolfe1 meets +inf at its fifth trial, "
+                                        "wolfe2 brackets [64, 128] and its zoom phase is exhausted (no step)")
+    ps["linear_nanband"] = Problem("linear_nanband", 2, nanband, wall600_der,
+                                   note="constructed: f = -x0 except NaN for 700 < x0 < 1100: wolfe1 (trials 1, 5, 21, ...) never lands in the band, "
+                                        "wolfe2's last trial alpha = 1024 does")
     ps["quadlin_wall"] = Problem("quadlin_wall", 2, quadlin_wall, quadlin_wall_der,
                                  note="constructed (Q1): f = -x0 + x0^2/6000 + x1^2/2 for x0 <= 330, +inf beyond: wolfe1 meets the +inf, wolfe2 then finds a Wolfe step")
     ps["linear_2p53"] = Problem("linear_2p53", 2, lambda x: -x[0], lambda x: np.array([-1.0, 0.0]),
@@ -394,6 +408,11 @@ def _specs():
              note="constructed (Q1): wolfe1 meets +inf at its fifth trial; wolfe2 takes over (the port, like SciPy)"),
         Spec("q2_inf_last_trial", "fallback", "linear_wall600", [0.0, 0.0], maxiter=5,
              note="constructed (Q2): wolfe2 returns its last trial, alpha = 1024, where f = +inf; SciPy moves there and stops with status 2, the port does not move"),
+        Spec("q5_zoom_exhausted", "fallback", "linear_wall100", [0.0, 0.0], maxiter=5,
+             note="constructed: wolfe2's zoom phase is exhausted: SciPy fails with status 2 and the port ends with LineSearchFailed"),
+        Spec("q6_nan_last_trial", "fallback", "linear_nanband", [0.0, 0.0], maxiter=5,
+             note="constructed: wolfe2's last trial (alpha = 1024) has f = NaN: SciPy returns it as its step and moves there, the port stops at the "
+                  "last finite iterate (NonFiniteValue)"),
         Spec("q4_cache_all", "fallback", "linear_2p53", [2.0 ** 53, 0.0], maxiter=5,
              note="constructed (Q4): no trial point differs from x0, so every request of both searches is a cache hit"),
         Spec("nan_region", "nonfinite", "rosen2_nan", [-1.2, 1.0], note="constructed: NaN beyond x0 = 0.5"),
