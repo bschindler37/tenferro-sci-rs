@@ -248,3 +248,83 @@ fn replay_covers_the_positive_infinite_phi_runs() {
         .sum();
     assert_eq!(infs, want, "+inf phi answers replayed vs the data");
 }
+
+/// Pins the partition of the data, so that a typo in a `parity` or `group` cell cannot silently drop a case from every test.
+///
+/// The numbers are those of `tests/data/zoom/README.md` (104 runs: exact 96, outcome 2, divergence 5, refused 1; by group
+/// `scipy_scalar` 9, `scipy_line` 18, `scipy_specific` 6, `mt` 36, `edge` 24, `bfgs42` 11). **Changing the data changes them**:
+/// update this test and the README together.
+///
+/// Every run is consumed by exactly one test path:
+/// `exact` by the replays (`zoom_replay`, `zoom_outcome`), `outcome` by `zoom_outcome`'s rounding-dependent test,
+/// `divergence` by `zoom_divergences` (each has a `divergences.csv` row), `refused` by `zoom_config_errors`.
+#[test]
+fn the_data_partition_is_pinned() {
+    let cases = load_cases();
+    let known_parity = ["exact", "outcome", "divergence", "refused"];
+    let known_group = [
+        "scipy_scalar",
+        "scipy_line",
+        "scipy_specific",
+        "mt",
+        "edge",
+        "bfgs42",
+    ];
+    for c in &cases {
+        assert!(
+            known_parity.contains(&c.parity.as_str()),
+            "{}: unknown parity {:?}",
+            c.id,
+            c.parity
+        );
+        assert!(
+            known_group.contains(&c.group.as_str()),
+            "{}: unknown group {:?}",
+            c.id,
+            c.group
+        );
+    }
+    let count = |f: &dyn Fn(&Case) -> bool| cases.iter().filter(|c| f(c)).count();
+    assert_eq!(cases.len(), 104, "runs");
+    let parity: Vec<usize> = known_parity
+        .iter()
+        .map(|p| count(&|c| c.parity == *p))
+        .collect();
+    assert_eq!(
+        parity,
+        vec![96, 2, 5, 1],
+        "exact / outcome / divergence / refused"
+    );
+    let group: Vec<usize> = known_group
+        .iter()
+        .map(|g| count(&|c| c.group == *g))
+        .collect();
+    assert_eq!(
+        group,
+        vec![9, 18, 6, 36, 24, 11],
+        "scipy_scalar / scipy_line / scipy_specific / mt / edge / bfgs42"
+    );
+    // unique ids, and each run in exactly one path
+    let mut ids: Vec<&str> = cases.iter().map(|c| c.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), cases.len(), "duplicate ids");
+    let divergence_rows: Vec<String> = load_divergences().into_iter().map(|d| d.id).collect();
+    let mut want: Vec<&str> = cases
+        .iter()
+        .filter(|c| c.parity == "divergence")
+        .map(|c| c.id.as_str())
+        .collect();
+    let mut got: Vec<&str> = divergence_rows.iter().map(String::as_str).collect();
+    want.sort_unstable();
+    got.sort_unstable();
+    assert_eq!(
+        got, want,
+        "divergences.csv rows vs the runs with parity = divergence"
+    );
+    let paths = with_parity("exact").len()
+        + with_parity("outcome").len()
+        + got.len()
+        + with_parity("refused").len();
+    assert_eq!(paths, cases.len(), "runs consumed by a test path vs runs");
+}
