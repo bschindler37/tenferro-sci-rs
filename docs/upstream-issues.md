@@ -881,14 +881,18 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** `linesearch::zoom` keeps the signed safeguards, as the parity with SciPy requires; the tests do not assert that
   zoom trials stay inside the bracket.
 
-## scipy: `_quadmin` with a `+inf` function value returns a finite point where an exception was intended
+## scipy: `_quadmin` with a `+inf` function value returns a finite point, and exactly `a_lo` in a reversed bracket
 
-- **Affects:** SciPy v1.16.3 `_quadmin` (and `_cubicmin`), with plain Python floats and with NumPy scalars alike.
-- **Evidence:** `_quadmin(0.0, 25.0, -10.0, 1.0, inf)` computes `B = inf`, `xmin = 0 - (-10)/(2*inf) = 0.0` without any
-  exception, so `np.errstate(divide='raise', over='raise', invalid='raise')` does not apply to it (`inf - 25` raises no flag).
-  The Rust helper returns `None` for any non-finite intermediate. 34 rows of `tests/data/zoom/interp.csv` are marked
-  `rule_differs`, all of this kind (a `+inf` φ at the bracket end); both results lead to the same trial (the point fails the
-  quadratic check and the search bisects).
+- **Affects:** SciPy v1.16.3 `_quadmin` (and `_cubicmin`), with plain Python floats and with NumPy scalars alike. An observation, not a bug:
+  `errstate(raise)` flags operations that *produce* an infinity or a NaN, not one that propagates from an infinite input.
+- **Evidence:** `_quadmin(0.0, 25.0, -10.0, 1.0, inf)` computes `B = inf`, `xmin = 0 - (-10)/(2*inf) = 0.0` without any exception
+  (`inf - 25` raises no flag), a finite value. In `_zoom` a `+inf` φ is a failed trial (the Armijo test fails), so this is reachable:
+  with `phi_hi = +inf` the quadratic step is exactly `a_lo`. For `dalpha < 0` (zoom entered through `derphi >= 0`) the signed
+  `qchk = 0.1 * dalpha` accepts it, so φ(`a_lo`) is requested again and the bracket collapses: `inf_reversed` in
+  `tests/data/zoom` (11 zoom trials, `_zoom` returns `None`). With `dalpha > 0` the same point is rejected and the search bisects.
+  `_cubicmin` with an infinite `fb` or `fc` gives `None` (an `inf/inf` or `inf - inf` raises `invalid`).
 - **Upstream:** not reported.
-- **Here:** `Zoom` never calls the helper with such a value (a non-finite φ ends the search with
-  `Reason::NonFiniteValue`); the unit tests of `cubicmin`/`quadmin` compare with the proposed rule (`rule_result`).
+- **Here:** the port follows SciPy: `cubicmin`/`quadmin` return `None` where numpy's `errstate` would raise and propagate an infinity that comes
+  from an infinite input (`quadmin` with `fb = +inf` returns the finite `a`), and a `+inf` φ is a failed trial in zoom
+  (`Reason::NonFiniteValue` is for NaN φ, `-inf` φ and a non-finite φ'; this differs from `MoreThuente`, whose contract is #38's blanket
+  rule). `tests/data/zoom/interp.csv` has `rule_differs` = 0 on all rows; the rule is `port_cubicmin`/`port_quadmin` of the generator.
