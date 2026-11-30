@@ -6,8 +6,9 @@
 
 Run from the repository root:
 
-    uv run scripts/gen_interpolate_aaa_reference.py            # regenerate crates/interpolate/tests/data/aaa/cases.csv
-    uv run scripts/gen_interpolate_aaa_reference.py --check    # compare with the committed CSV, write nothing
+    uv run scripts/gen_interpolate_aaa_reference.py                  # regenerate cases.csv from the frozen inputs.csv
+    uv run scripts/gen_interpolate_aaa_reference.py --check          # compare with the committed cases.csv, write nothing
+    uv run scripts/gen_interpolate_aaa_reference.py --write-inputs   # bless: regenerate and rewrite inputs.csv (reviewed!)
 
 Target: SciPy v1.16.3, commit b9105ccc2237f57acb1060202cd77f6dd264fb34 (the commit tag ``v1.16.3`` points to; the tag object
 is 56e567e70ccad213d04ab04e7cfe7365562a71f1), file ``scipy/interpolate/_bary_rational.py`` (class ``AAA`` and its base
@@ -28,8 +29,15 @@ Floats are written with ``repr(float(x))`` (shortest round-trip), vectors ``;``-
 out, an empty vector as an empty cell. Complex vectors are stored as two columns (``*_re``, ``*_im``). No cell contains a comma
 or a quote. The ``#`` header lines record the versions and the date.
 
-The inputs are explicit lists, generated here with numpy formulas that involve no random numbers; the Rust tests read them from
-the CSV and never regenerate them.
+The inputs (``x``, ``y``) are FROZEN in ``inputs.csv`` next to ``cases.csv`` (#56): one row per case (the ``fit`` rows; an
+``after_clean_up`` row takes its input from the case named by ``input_of``), columns ``id,x_re,x_im,y_re,y_im``, ``repr(float)``,
+``;``-joined. They were first produced by the numpy formulas in ``build()`` (no random numbers), but numpy's transcendental
+functions differ in the last bit between CPUs, so the default run and ``--check`` read ``inputs.csv`` and never recompute them.
+Only ``--write-inputs`` evaluates the formulas and rewrites ``inputs.csv``; that changes the input of every downstream row and is
+a deliberate, reviewed commit, never done by CI. ``--check`` writes nothing, fails if ``inputs.csv`` is missing or its header or
+row set does not match the case table in ``build()``, and compares the SciPy outputs computed from the frozen inputs. The Rust
+tests read the inputs from ``cases.csv``; the default run and ``--check`` both assert that the input columns of ``cases.csv`` are
+string-identical to ``inputs.csv``, so the generator and the tests cannot drift.
 """
 
 from __future__ import annotations
@@ -50,7 +58,9 @@ import scipy.interpolate._bary_rational as br
 from scipy.interpolate import AAA
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "crates" / "interpolate" / "tests" / "data" / "aaa" / "cases.csv"
+DATA_DIR = ROOT / "crates" / "interpolate" / "tests" / "data" / "aaa"
+DATA = DATA_DIR / "cases.csv"
+INPUTS = DATA_DIR / "inputs.csv"
 
 SCIPY_COMMIT = "b9105ccc2237f57acb1060202cd77f6dd264fb34"
 BARY_SHA256 = "5fbaad29bf2fc497d71d0d105e7bb026f58a720a6963df1c1a2c01e55ac70f02"
@@ -70,6 +80,15 @@ COLUMNS = [
 ]
 
 
+INPUT_COLUMNS = ["x_re", "x_im", "y_re", "y_im"]
+INPUTS_HEADER = ",".join(["id"] + INPUT_COLUMNS)
+INPUTS_TITLE = "# Frozen inputs of the AAA reference data"
+
+
+class InputsError(Exception):
+    """The frozen inputs are missing, malformed, or do not match the case table or cases.csv."""
+
+
 def fl(x) -> str:
     return repr(float(x))
 
@@ -85,6 +104,113 @@ def cvec(a) -> tuple[str, str]:
 
 def opt(v) -> str:
     return "none" if v is None else fl(v)
+
+
+def decode(cells: dict[str, str]):
+    """(x, y) from the four cells of an inputs row: complex iff some imaginary part is non-zero, else float."""
+
+    def one(re_: str, im: str):
+        r = [float(t) for t in re_.split(";")] if re_ else []
+        i = [float(t) for t in im.split(";")] if im else []
+        if len(r) != len(i):
+            raise InputsError(f"{re_[:20]!r}...: real and imaginary part differ in length")
+        if any(v != 0.0 for v in i):
+            a = np.empty(len(r), dtype=complex)
+            a.real, a.imag = r, i
+            return a
+        return np.array(r, dtype=float)
+
+    return one(cells["x_re"], cells["x_im"]), one(cells["y_re"], cells["y_im"])
+
+
+class Inputs:
+    """The inputs of the cases: frozen cells read from inputs.csv, or (frozen=None, --write-inputs) the computed ones."""
+
+    def __init__(self, frozen: dict[str, dict[str, str]] | None):
+        self.frozen = frozen
+        self.cells: dict[str, dict[str, str]] = {}  # in case-table order
+
+    def resolve(self, cid, x, y):
+        """Register case `cid` and return its (x, y): the frozen ones, or the computed ones (checked to survive the text)."""
+        assert cid not in self.cells, f"duplicate case id {cid}"
+        if self.frozen is None:
+            cells = {}
+            cells["x_re"], cells["x_im"] = cvec(np.asarray(x))
+            cells["y_re"], cells["y_im"] = cvec(np.asarray(y))
+            got = decode(cells)
+            for a, b in zip((np.asarray(x), np.asarray(y)), got):
+                if a.dtype != b.dtype:
+                    raise InputsError(f"{cid}: dtype {a.dtype} would be read back as {b.dtype} (all-zero imaginary part)")
+        else:
+            if cid not in self.frozen:
+                raise InputsError(f"case {cid!r} of the case table has no row in the inputs file")
+            cells = self.frozen[cid]
+        self.cells[cid] = cells
+        return decode(cells)
+
+    def get(self, cid):
+        return decode(self.cells[cid])
+
+    def finish(self):
+        if self.frozen is not None and list(self.frozen) != list(self.cells):
+            missing = [c for c in self.cells if c not in self.frozen]
+            extra = [c for c in self.frozen if c not in self.cells]
+            raise InputsError(
+                f"row set of the inputs file differs from the case table: rows not in the case table {extra}, "
+                f"cases without a row {missing}" + ("" if missing or extra else " (same rows, different order)"))
+
+    def to_text(self) -> str:
+        head = [
+            f"{INPUTS_TITLE} `cases.csv`: one row per `fit` row; the `after_clean_up` rows take theirs from `input_of`.",
+            "# Re-blessing this file changes the inputs every downstream row is computed from: a deliberate, reviewed commit, "
+            "never done by CI (#56).",
+            f"# NumPy {np.__version__}, Python {platform.python_version()}, {platform.system()} {platform.machine()}",
+            f"# written {datetime.date.today().isoformat()} by scripts/gen_interpolate_aaa_reference.py --write-inputs",
+            INPUTS_HEADER,
+        ]
+        body = [",".join([cid] + [c[k] for k in INPUT_COLUMNS]) for cid, c in self.cells.items()]
+        return "\n".join(head + body) + "\n"
+
+
+def load_inputs(path: Path) -> dict[str, dict[str, str]]:
+    if not path.is_file():
+        raise InputsError(f"inputs file {path} is missing (bless it with --write-inputs, as a reviewed commit)")
+    lines = path.read_text().splitlines()
+    if not lines or not lines[0].startswith(INPUTS_TITLE):
+        raise InputsError(f"{path}: first line is not the '{INPUTS_TITLE}' header")
+    body = [ln for ln in lines if not ln.startswith("#")]
+    if not body or body[0] != INPUTS_HEADER:
+        raise InputsError(f"{path}: wrong column header {body[0] if body else '(none)'!r}, expected {INPUTS_HEADER!r}")
+    out: dict[str, dict[str, str]] = {}
+    for ln in body[1:]:
+        f = ln.split(",")
+        if len(f) != len(INPUT_COLUMNS) + 1:
+            raise InputsError(f"{path}: row {f[0]!r} has {len(f)} fields, expected {len(INPUT_COLUMNS) + 1}")
+        if f[0] in out:
+            raise InputsError(f"{path}: duplicate row {f[0]!r}")
+        out[f[0]] = dict(zip(INPUT_COLUMNS, f[1:]))
+    return out
+
+
+def assert_cases_inputs(cases_lines: list[str], frozen: dict[str, dict[str, str]], label: str) -> None:
+    """The input columns of the rows of cases.csv (`#` lines stripped) are string-identical to the frozen inputs."""
+    names = cases_lines[0].split(",")
+    problems = []
+    seen = []
+    for ln in cases_lines[1:]:
+        r = dict(zip(names, ln.split(",")))
+        if r["snapshot"] == "fit":
+            seen.append(r["id"])
+            want = frozen.get(r["id"])
+            if want is None:
+                problems.append(f"{r['id']}: no row in the inputs file")
+            else:
+                problems += [f"{r['id']}: column {c} differs from the inputs file" for c in INPUT_COLUMNS if r[c] != want[c]]
+        else:
+            problems += [f"{r['id']}: input column {c} not empty on an {r['snapshot']} row" for c in INPUT_COLUMNS if r[c]]
+    problems += [f"{c}: row of the inputs file has no fit row in {label}" for c in frozen if c not in seen]
+    if problems:
+        raise InputsError(f"input columns of {label} are not string-identical to the inputs file:\n  " + "\n  ".join(problems))
 
 
 def run(x, y, rtol=None, max_terms=100, clean_up=True, clean_up_tol=1e-13):
@@ -137,11 +263,10 @@ def blank():
     return {c: "" for c in COLUMNS}
 
 
-def case_rows(cid, group, x, y, rtol=None, max_terms=100, clean_up=True, clean_up_tol=1e-13, post_clean_up=None):
+def case_rows(inputs, cid, group, x, y, rtol=None, max_terms=100, clean_up=True, clean_up_tol=1e-13, post_clean_up=None):
     # post_clean_up: one tolerance or a list; each is applied to its own fresh (identical) fit, giving the rows `<id>.after`,
     # `<id>.after2`, ... that all name the same `fit` row in `input_of`
-    x = np.asarray(x)
-    y = np.asarray(y)
+    x, y = inputs.resolve(cid, x, y)  # the frozen input of this case; the computed (x, y) only with --write-inputs
     complex_data = bool(np.iscomplexobj(x) or np.iscomplexobj(y))
     r, err, warns = run(x, y, rtol, max_terms, clean_up, clean_up_tol)
     row = blank()
@@ -180,9 +305,9 @@ def converged_terms(x, y, **kw):
     return len(r.errors)
 
 
-def build():
+def build(inputs: Inputs):
     rows = []
-    add = lambda *a, **k: rows.extend(case_rows(*a, **k))  # noqa: E731
+    add = lambda *a, **k: rows.extend(case_rows(inputs, *a, **k))  # noqa: E731
 
     # --- smooth functions on the real line, SciPy's defaults ------------------------------------------------------------
     x = np.linspace(0.0, 1.0, 30)
@@ -230,7 +355,7 @@ def build():
     # --- the paths that SciPy only warns about, and the edge of that warning ----------------------------------------------
     x = np.linspace(0.0, 1.0, 30)
     add("max_terms_reached", "warning", x, np.exp(x), rtol=1e-14, max_terms=3)
-    k = converged_terms(x, np.exp(x), rtol=1e-6)
+    k = converged_terms(*inputs.get("max_terms_reached"), rtol=1e-6)
     add("converged_on_last_term", "warning", x, np.exp(x), rtol=1e-6, max_terms=k)  # SciPy warns although it converged
     add("converged_one_term_spare", "warning", x, np.exp(x), rtol=1e-6, max_terms=k + 1)
     add("max_terms_1", "warning", x, np.exp(x), max_terms=1)
@@ -261,6 +386,7 @@ def build():
     add("err_rtol_nan", "refused", x, np.exp(x), rtol=math.nan)
     # an unreachable tolerance (atol = inf * 0 = nan) uses every sample: SciPy fails with "argmax of an empty sequence"
     add("err_points_exhausted", "refused", np.linspace(0.0, 1.0, 5), np.zeros(5), rtol=math.inf)
+    inputs.finish()
     return rows
 
 
@@ -320,10 +446,10 @@ def is_noise(row_id: str, input_of: str) -> bool:
     return row_id in NOISE_ROWS or input_of in NOISE_ROWS
 
 
-# The columns that must reproduce exactly: the inputs, the options and the structure of the outcome.
+# The columns that must reproduce exactly: the options and the structure of the outcome. The inputs (x_*, y_*) are not here: they
+# are frozen in inputs.csv, read and not recomputed, and cases.csv is asserted string-identical to it (assert_cases_inputs).
 EXACT = {"id", "snapshot", "input_of", "group", "dtype", "rtol", "max_terms", "clean_up", "clean_up_tol", "clean_up_arg",
-         "x_re", "x_im", "y_re", "y_im", "status", "error_message", "warn_not_converged", "warn_doublets", "clean_up_count",
-         "n_kept"}
+         "status", "error_message", "warn_not_converged", "warn_doublets", "clean_up_count", "n_kept"}
 
 
 # poles(), residues() and roots() come from a generalized eigenvalue problem: the order of the eigenvalues is LAPACK's, and an
@@ -390,9 +516,10 @@ def eigen_differences(old: dict[str, str], new: dict[str, str]) -> list[str]:
     return bad
 
 
-def check(path: Path) -> int:
+def check(path: Path, frozen: dict[str, dict[str, str]]) -> int:
     old = [ln for ln in path.read_text().splitlines() if not ln.startswith("#")]
-    new = [ln for ln in to_csv(build()).splitlines() if not ln.startswith("#")]
+    assert_cases_inputs(old, frozen, str(path))
+    new = [ln for ln in to_csv(build(Inputs(frozen))).splitlines() if not ln.startswith("#")]
     if len(old) != len(new):
         print(f"row count differs: committed {len(old) - 1}, regenerated {len(new) - 1}")
         return 1
@@ -406,7 +533,7 @@ def check(path: Path) -> int:
                 bad += 1
                 print(f"{fo[0]}: {what} differ")
         for c, a, b in zip(names, fo, fn):
-            if (noise and (c not in EXACT or c in NOISE_STATE_COUNTS)) or c in EIGEN_COLUMNS:
+            if (noise and (c not in EXACT or c in NOISE_STATE_COUNTS)) or c in EIGEN_COLUMNS or c in INPUT_COLUMNS:
                 continue
             ok = (a == b) if c in EXACT else close(a, b)
             # the weights are defined up to a scalar: not compared here (the Rust tests fit the factor)
@@ -421,16 +548,34 @@ def check(path: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--check", action="store_true", help="compare with the committed CSV, write nothing")
-    ap.add_argument("--data", type=Path, default=DATA)
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="compare with the committed CSV, write nothing")
+    mode.add_argument("--write-inputs", action="store_true",
+                      help="bless: recompute the inputs with numpy and rewrite the inputs file (a deliberate, reviewed action)")
+    ap.add_argument("--data", type=Path, default=DATA, help="cases.csv")
+    ap.add_argument("--inputs", type=Path, default=INPUTS, help="the frozen inputs file")
     args = ap.parse_args()
     src = Path(br.__file__).read_bytes()
     if hashlib.sha256(src).hexdigest() != BARY_SHA256 or scipy.__version__ != "1.16.3":
         sys.exit("this is not scipy/interpolate/_bary_rational.py of SciPy 1.16.3 (commit b9105ccc)")
-    if args.check:
-        return check(args.data)
+    try:
+        if args.write_inputs:
+            inputs = Inputs(None)
+            build(inputs)
+            args.inputs.parent.mkdir(parents=True, exist_ok=True)
+            args.inputs.write_text(inputs.to_text())
+            print("wrote", args.inputs, f"({len(inputs.cells)} rows); regenerate {args.data.name} (no flag) and commit both")
+            return 0
+        frozen = load_inputs(args.inputs)
+        if args.check:
+            return check(args.data, frozen)
+        text = to_csv(build(Inputs(frozen)))
+        assert_cases_inputs([ln for ln in text.splitlines() if not ln.startswith("#")], frozen, "the regenerated cases")
+    except InputsError as e:
+        print(f"FAILED: {e}", file=sys.stderr)
+        return 1
     args.data.parent.mkdir(parents=True, exist_ok=True)
-    args.data.write_text(to_csv(build()))
+    args.data.write_text(text)
     print("wrote", args.data)
     return 0
 
