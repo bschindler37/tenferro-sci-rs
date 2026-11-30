@@ -32,8 +32,10 @@ pub struct Report<V> {
     pub iterations: usize,
     /// Objective evaluations (SciPy's `nfev`).
     pub evaluations: usize,
-    /// Gradient evaluations SciPy would count (its `njev`), see [`BfgsState::gradient_requests`]. The caller computes a gradient on
-    /// every evaluation anyway, so this is a parity counter, not a cost.
+    /// SciPy's `njev`: the gradient evaluations SciPy counts for the same run, which differ from [`evaluations`](Self::evaluations)
+    /// where `wolfe2` asks for a value without its gradient, or where the cache of the last evaluated point applies; details at
+    /// [`BfgsState::gradient_requests`]. The caller computes a gradient on every evaluation anyway, so this is a parity counter, not a
+    /// cost.
     pub gradient_requests: usize,
 }
 

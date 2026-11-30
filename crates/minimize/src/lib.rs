@@ -20,7 +20,7 @@
 //! | `_linesearch.scalar_search_wolfe2` (`_zoom`, `_cubicmin`, `_quadmin`) | [`linesearch::scalar_search_wolfe2`], [`linesearch::zoom::Zoom`] | Steps within 1e-12 relative, the kind and order of every φ/φ'/extra-condition request and the counts equal on the recorded runs; a NaN or −inf φ and a non-finite φ' stop the search ([`linesearch::zoom::Reason::NonFiniteValue`]) where SciPy goes on, a +inf φ is a failed trial as in SciPy (`tests/data/zoom/README.md`) |
 //! | `optimize.line_search` (`_linesearch.line_search_wolfe2`) | the scalar driver and [`linesearch::zoom`]; the vector form comes with the `Vector` trait | The scalar part as above; the recorded line runs replay SciPy's own φ/φ' values |
 //! | `minimize(method="L-BFGS-B", bounds=None)` (`_lbfgsb_py._minimize_lbfgsb`, `__lbfgsb.c`) | [`minimize`], [`lbfgs::LbfgsState`], [`lbfgs::LbfgsConfig::scipy_default`] | On every recorded run: counts of evaluations, iterations, stored pairs and restarts and the termination equal; every requested point within `32 ε` times the absolute-value scale of its computation plus the measured deviation of SciPy's own direction from the exact one (`C_X · ε · x_scale + x_slack`; `tests/data/lbfgs/README.md` derives both; five long small-memory runs are cut at a recorded `maxiter`, because last-digit differences are amplified past that point). Live runs on closed-form problems: the same counts as SciPy on the committed problems |
-//! | `minimize(method="BFGS")` (`_optimize._minimize_bfgs`, `_line_search_wolfe12`, `wolfe1` branch) | [`bfgs::BfgsState`], [`bfgs::minimize`], [`bfgs::BfgsConfig::scipy_default`] | Claimed only on runs where SciPy's `wolfe2` fallback never fires (`wolfe2_calls == 0`; the zoom search is ported ([`linesearch::scalar_search_wolfe2`]) but not yet wired into BFGS, a failed `wolfe1` ends with [`bfgs::Termination::LineSearchFailed`]); there: evaluation and iteration counts and termination equal, requested points within the tolerance of `tests/data/bfgs/README.md` |
+//! | `minimize(method="BFGS")` (`_optimize._minimize_bfgs`, `_line_search_wolfe12`, `wolfe1` branch) | [`bfgs::BfgsState`], [`bfgs::minimize`], [`bfgs::BfgsConfig::scipy_default`] | Evaluation and iteration counts and termination equal and requested points within the tolerance of `tests/data/bfgs/README.md` on the runs where `wolfe2` never fires; on the recorded fallback runs per run, as `tests/data/bfgs/README.md` states (`exact`, `outcome` or `divergence`) |
 //!
 //! `maxcor`, `gtol`, `ftol`, `maxiter`, `maxfun` and `maxls` are the fields of [`lbfgs::LbfgsConfig`] of the same
 //! meaning; `LbfgsConfig::scipy_default()` has SciPy's defaults. SciPy's `ftol` is the relative tolerance of the
@@ -63,10 +63,9 @@
 //!
 //! For BFGS ([`bfgs`]), each with its test in `tests/bfgs_*.rs` and in the [`bfgs`] module docs:
 //!
-//! - Parity with SciPy is claimed **only where `wolfe2` never fires**. SciPy calls its zoom search when `wolfe1` returns
-//!   `None`; this crate does not call [`linesearch::scalar_search_wolfe2`] yet and stops with [`bfgs::Termination::LineSearchFailed`] and takes no step. On the recorded
-//!   fallback runs `wolfe2` fails as well, except on an unbounded objective, where it returns a (non-Wolfe) step and the
-//!   runs part for good. The per-step update and direction are also checked against exact (mpmath) results, which does
+//! - A failed `wolfe1` falls back to the zoom search ([`linesearch::zoom`]) as in SciPy's `_line_search_wolfe12`; four decisions
+//!   (when it fires, a `+inf` value at the last trial of `wolfe2`, the gradient counter, the evaluation cache) are listed in
+//!   the [`bfgs`] module docs. The per-step update and direction are also checked against exact (mpmath) results, which does
 //!   not depend on the fallback.
 //! - No `ρ = 1000` at `yᵀs = 0`: [`bfgs::inverse_update`] refuses `yᵀs <= 0` ([`bfgs::UpdateError::NonPositiveCurvature`]).
 //! - `maxiter = 0`, a negative tolerance and a NaN or infinite tolerance or Wolfe parameter are refused
@@ -75,7 +74,7 @@
 //!   at the last finite iterate; SciPy keeps iterating.
 //! - The dense state is host memory ([`bfgs::InverseHessian`], `V: AsRef<[f64]> + AsMut<[f64]>` on [`bfgs::BfgsState`] only).
 //!
-//! Not in this crate yet: bounds (the Cauchy point and subspace minimization of L-BFGS-B), the zoom search as BFGS's `wolfe2` fallback (the search itself is [`linesearch::scalar_search_wolfe2`]), Armijo and Hager–Zhang searches.
+//! Not in this crate yet: bounds (the Cauchy point and subspace minimization of L-BFGS-B), Armijo and Hager–Zhang searches.
 //!
 //! # Example
 //!

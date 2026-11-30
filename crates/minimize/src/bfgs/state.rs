@@ -1,8 +1,9 @@
 //! The BFGS state machine in ask/tell form.
 //!
 //! Semantics derived from reading SciPy v1.16.3 (commit b9105ccc2237f57acb1060202cd77f6dd264fb34)
-//! `scipy/optimize/_optimize.py::_minimize_bfgs` and `_line_search_wolfe12` (the `wolfe1` branch),
-//! with the line search of [`crate::linesearch`]; the update is written independently, see
+//! `scipy/optimize/_optimize.py::_minimize_bfgs` and `_line_search_wolfe12` (both branches: `wolfe1` and the `wolfe2` fallback),
+//! `scipy/optimize/_differentiable_functions.py::ScalarFunction` (the evaluation cache), with the line searches of
+//! [`crate::linesearch`]; the update is written independently, see
 //! [`inverse_update`](crate::bfgs::inverse_update). Optim.jl and LineSearches.jl are references
 //! only; nothing is ported from them.
 //!
@@ -11,11 +12,17 @@
 //! 1. the first evaluation (at `x0`) must be finite, else the run ends with [`Termination::NonFiniteValue`]; then
 //!    `‖g‖∞ <= gtol` is [`Termination::GradTol`] and otherwise the first search starts with `p = −g`
 //!    (`H = I`), the old value `f₀ + ‖g‖₂/2` and SciPy's first trial step;
-//! 2. later evaluations go to the line search (φ = f, φ' = gᵀp) through the trial counting of `wolfe1`
-//!    ([`crate::linesearch`]); a non-finite φ or φ' ends the run, and every other end without a converged step
-//!    (a warning, the 100-trial limit, a start refused) is [`Termination::LineSearchFailed`], where SciPy would call `wolfe2`;
+//! 2. later evaluations go to the search in progress (φ = f, φ' = gᵀp). `wolfe1` ([`crate::linesearch::MoreThuente`] with the
+//!    trial counting of `scalar_search_wolfe1`) ends the run on a NaN or `−inf` φ or a non-finite φ'; a `+inf` φ (tested
+//!    first) and every other end without a converged step (a warning, the 100-trial limit, a start refused) start
+//!    `wolfe2` ([`crate::linesearch::zoom::Zoom`]) with the inputs `wolfe1` had. Its φ' requests are answered from the gradient of the
+//!    tell that caused them. It maps as: `Converged` accepts; `MaxIterLastTrial` accepts if φ is finite (not a Wolfe step; its
+//!    gradient request, SciPy's `myfprime(xkp1)`, is counted) and ends with `NonFiniteValue`, applying nothing, if φ is `+inf`;
+//!    `ZoomMaxIter`, `RoundingErrors` and `NonFiniteStep` are [`Termination::LineSearchFailed`]; `NonFiniteValue` is
+//!    [`Termination::NonFiniteValue`]. A trial point equal to the last evaluated one is answered from the stored values
+//!    without asking (SciPy's cache; see the [module docs](crate::bfgs));
 //! 3. an accepted step `s = α p`, `y = g₊ − g`, then SciPy's order: `‖g‖∞ <= gtol`, `α‖p‖₂ <= xrtol (xrtol + ‖x‖₂)`,
-//!    (a non-finite `f` cannot get here: the search refuses it), the update, and only then `k >= maxiter`; a
+//!    (a non-finite `f` cannot get here: the searches refuse it), the update (skipped for `yᵀs <= 0`), and only then `k >= maxiter`; a
 //!    break on the first two tests and the `maxiter` test both end the run, and `MaxIter` wins on the last allowed iteration.
 
 use super::config::BfgsConfig;
@@ -47,12 +54,13 @@ pub enum Termination {
     /// `maxiter` iterations were done. As in SciPy this wins over [`Termination::GradTol`] when the
     /// last allowed iteration is the converging one.
     MaxIter,
-    /// The line search found no step. SciPy would try `wolfe2` here (decision 3 on #40); no step
-    /// is taken and `x` is the last accepted iterate.
+    /// Neither `wolfe1` nor `wolfe2` found a step (SciPy's `warnflag = 2`): `wolfe2` ended with its zoom phase exhausted, with
+    /// rounding errors, or on a non-finite step. No step is taken and `x` is the last accepted iterate.
     LineSearchFailed,
     /// `f` or `g` was NaN or infinite at a trial point (#38, option (b)), or `gᵀp` was (a finite `f` and gradient
     /// whose dot product overflows): the iteration stops at the last finite iterate, which is what `x`, `f` and `g`
-    /// hold. (A release build also reports it for a [`BfgsState::tell`] whose gradient has the wrong length, a
+    /// hold. A `+inf` value is not a stop in `wolfe1` (it starts `wolfe2`) nor in `wolfe2` (a failed trial). It is one at
+    /// the last trial of an exhausted `wolfe2` bracketing phase, a step SciPy takes and the port does not apply. (A release build also reports it for a [`BfgsState::tell`] whose gradient has the wrong length, a
     /// programming error that debug builds assert.)
     NonFiniteValue,
 }
@@ -317,9 +325,10 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
         self.nfev
     }
 
-    /// Gradient evaluations SciPy would count (its `njev`): the start, every `wolfe1` trial, every gradient request of the
-    /// `wolfe2` search and the gradient fetched for a step of `wolfe2` that is its last trial, and never a point answered from the
-    /// cache of the last evaluation. The ask/tell caller computes a gradient on every [`tell`](Self::tell) anyway, so this is a
+    /// Gradient evaluations SciPy would count (its `njev`): the start, every `wolfe1` trial (also the trial that meets `+inf` and
+    /// starts `wolfe2`), every φ' request of `wolfe2`, and the gradient SciPy fetches for a `wolfe2` step that is its last trial (not
+    /// when that step is refused for `f = +inf`). A request at a point whose gradient was already counted, and a point answered from
+    /// the cache of the last evaluation, add nothing. The ask/tell caller computes a gradient on every [`tell`](Self::tell) anyway, so this is a
     /// parity counter with SciPy's `njev`, not a cost: [`evaluations`](Self::evaluations) is the number of tells.
     ///
     /// # Examples
