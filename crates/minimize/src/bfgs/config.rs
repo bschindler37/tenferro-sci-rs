@@ -17,6 +17,7 @@
 //!   `bfgs_config_errors::scipy_default_of_zero_is_the_one_coordinate_default`,
 //!   `bfgs_config_errors::an_empty_x0_ends_with_grad_tol_after_one_evaluation`.
 
+use crate::linesearch::zoom::ZoomConfig;
 use crate::linesearch::MoreThuenteConfig;
 
 /// SciPy's defaults, validated when the crate is compiled: a wrong constant is a build error, so
@@ -83,6 +84,7 @@ pub struct BfgsConfig {
     c2: f64,
     maxiter: usize,
     ls: MoreThuenteConfig,
+    zoom: ZoomConfig,
 }
 
 impl BfgsConfig {
@@ -131,6 +133,12 @@ impl BfgsConfig {
             Ok(ls) => ls,
             Err(_) => return Err(ConfigError::InvalidWolfeParameters),
         };
+        // `_line_search_wolfe12`'s fallback: `line_search_wolfe2(..., c1, c2, amax=1e100)` with the default `maxiter = 10`.
+        // The same argument as above: cannot fail after the check of `c1` and `c2`.
+        let zoom = match ZoomConfig::new(c1, c2, 1e100, 10) {
+            Ok(z) => z,
+            Err(_) => return Err(ConfigError::InvalidWolfeParameters),
+        };
         Ok(Self {
             gtol,
             xrtol,
@@ -138,6 +146,7 @@ impl BfgsConfig {
             c2,
             maxiter,
             ls,
+            zoom,
         })
     }
 
@@ -230,5 +239,11 @@ impl BfgsConfig {
     /// ```
     pub fn line_search(&self) -> &MoreThuenteConfig {
         &self.ls
+    }
+
+    /// The zoom configuration of the `wolfe2` fallback (`c1`, `c2`, `amax = 1e100`, `maxiter = 10`, no extra condition).
+    #[allow(dead_code)] // used by the fallback of the next commit
+    pub(crate) fn zoom_line_search(&self) -> &ZoomConfig {
+        &self.zoom
     }
 }

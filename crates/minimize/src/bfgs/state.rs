@@ -21,6 +21,7 @@
 use super::config::BfgsConfig;
 use super::inverse_hessian::InverseHessian;
 use super::update::{inverse_update, neg_apply};
+use crate::linesearch::zoom::Zoom;
 use crate::linesearch::{
     initial_step, MoreThuente, Reason, Step as LsStep, Wolfe1Next, Wolfe1Trials, WOLFE1_MAXITER,
 };
@@ -79,6 +80,21 @@ pub enum Step<'a, V> {
     Converged(Termination),
 }
 
+/// The line search in progress: none, `wolfe1` (Moré–Thuente with its trial counting) or the `wolfe2` fallback (zoom).
+#[derive(Clone, Debug)]
+enum Search {
+    None,
+    Wolfe1 {
+        ls: MoreThuente,
+        trials: Wolfe1Trials,
+    },
+    // constructed by the fallback of the next commit
+    #[allow(dead_code)]
+    Wolfe2 {
+        ls: Zoom,
+    },
+}
+
 /// The state of a BFGS run: iterate, gradient, direction and the dense inverse Hessian
 /// approximation ([`InverseHessian`], host memory).
 ///
@@ -109,10 +125,11 @@ pub struct BfgsState<V> {
     x_trial: V,
     s: V,
     y: V,
-    // The search in progress, its trial counting, `φ'(0) = gᵀp`, and SciPy's `old_old_fval` (the value at the
+    // The search in progress (plain data, no allocation), its `φ'(0) = gᵀp`, and SciPy's `old_old_fval` (the value at the
     // previous iterate, or `f₀ + ‖g₀‖₂/2` for the first search).
-    ls: Option<MoreThuente>,
-    trials: Wolfe1Trials,
+    search: Search,
+    #[allow(dead_code)] // read by the fallback of the next commit
+    gd0: f64,
     f_old: f64,
     iterations: usize,
     nfev: usize,
@@ -144,8 +161,8 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
             x: x0,
             f: f64::NAN,
             h: InverseHessian::identity(n),
-            ls: None,
-            trials: Wolfe1Trials::new(WOLFE1_MAXITER),
+            search: Search::None,
+            gd0: f64::NAN,
             f_old: f64::NAN,
             iterations: 0,
             nfev: 0,
@@ -354,9 +371,9 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
     /// An evaluation at a trial point of the search in progress.
     fn tell_trial(&mut self, cfg: &BfgsConfig, ctx: &mut V::Ctx, f: f64, grad: &V) {
         let dphi = grad.dot(ctx, &self.p);
-        let next = match self.ls.as_mut() {
-            Some(ls) => self.trials.tell(ls, cfg.line_search(), f, dphi),
-            None => return,
+        let next = match &mut self.search {
+            Search::Wolfe1 { ls, trials } => trials.tell(ls, cfg.line_search(), f, dphi),
+            Search::Wolfe2 { .. } | Search::None => return,
         };
         match next {
             Wolfe1Next::Evaluate { alpha } => self.set_trial(ctx, alpha),
@@ -388,7 +405,7 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
         self.x.clone_from(&self.x_trial);
         self.g.clone_from(grad);
         self.f = f;
-        self.ls = None;
+        self.search = Search::None;
         self.iterations += 1;
         let done = self.iterations >= cfg.maxiter();
 
@@ -426,13 +443,16 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
         }
         // the first-trial formula of `scalar_search_wolfe1`, at every iteration
         let alpha0 = initial_step(self.f, Some(self.f_old), gd0);
-        self.trials = Wolfe1Trials::new(WOLFE1_MAXITER);
+        self.gd0 = gd0;
         // `MoreThuente::start` always answers `Evaluate` (the search cannot be done before its first trial), so only the
         // `Err` case (an invalid start: a non-descent direction or a bad step) needs a second branch.
         if let Ok((ls, LsStep::Evaluate { alpha })) =
             MoreThuente::start(cfg.line_search(), self.f, gd0, alpha0)
         {
-            self.ls = Some(ls);
+            self.search = Search::Wolfe1 {
+                ls,
+                trials: Wolfe1Trials::new(WOLFE1_MAXITER),
+            };
             self.set_trial(ctx, alpha);
         } else {
             self.search_failed();
@@ -441,7 +461,7 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
 
     /// `wolfe1` returned `None`: SciPy would call `wolfe2`, this port stops; the iterate was never overwritten.
     fn search_failed(&mut self) {
-        self.ls = None;
+        self.search = Search::None;
         self.terminated = Some(Termination::LineSearchFailed);
     }
 }
