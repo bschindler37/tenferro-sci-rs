@@ -116,6 +116,7 @@ pub struct BfgsState<V> {
     f_old: f64,
     iterations: usize,
     nfev: usize,
+    njev: usize,
     terminated: Option<Termination>,
 }
 
@@ -148,6 +149,7 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
             f_old: f64::NAN,
             iterations: 0,
             nfev: 0,
+            njev: 0,
             terminated: None,
         }
     }
@@ -199,6 +201,7 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
             return;
         }
         self.nfev += 1;
+        self.njev += 1;
         if self.nfev == 1 {
             self.tell_start(cfg, ctx, f, grad);
         } else {
@@ -282,6 +285,22 @@ impl<V: Vector + AsRef<[f64]> + AsMut<[f64]>> BfgsState<V> {
     /// ```
     pub fn evaluations(&self) -> usize {
         self.nfev
+    }
+
+    /// Gradient evaluations SciPy would count (its `njev`): the start, every `wolfe1` trial, every gradient request of the
+    /// `wolfe2` search and the gradient fetched for a step of `wolfe2` that is its last trial, and never a point answered from the
+    /// cache of the last evaluation. The ask/tell caller computes a gradient on every [`tell`](Self::tell) anyway, so this is a
+    /// parity counter with SciPy's `njev`, not a cost: [`evaluations`](Self::evaluations) is the number of tells.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use minimize::bfgs::{BfgsConfig, BfgsState};
+    /// let state = BfgsState::new(&BfgsConfig::scipy_default(1), &mut (), vec![3.0]);
+    /// assert_eq!(state.gradient_requests(), 0);
+    /// ```
+    pub fn gradient_requests(&self) -> usize {
+        self.njev
     }
 
     /// Why the run ended, `None` while it is running.
