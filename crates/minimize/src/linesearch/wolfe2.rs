@@ -21,7 +21,7 @@
 
 use super::driver::initial_step;
 use super::more_thuente::Point;
-use super::zoom::{ConfigError, Reason, StartError, ZoomConfig};
+use super::zoom::{ConfigError, Reason, StartError, Step, Zoom, ZoomConfig};
 
 /// Options of [`scalar_search_wolfe2`]; the [`Default`] is SciPy's.
 ///
@@ -177,7 +177,8 @@ pub fn scalar_search_wolfe2(
         opts.c2,
         opts.amax.unwrap_or(f64::INFINITY),
         opts.maxiter,
-    )?;
+    )?
+    .with_extra_condition(extra_condition.is_some());
     let (mut phi_evals, mut dphi_evals) = (0, 0);
     let phi0 = phi0.unwrap_or_else(|| {
         phi_evals += 1;
@@ -187,20 +188,57 @@ pub fn scalar_search_wolfe2(
         dphi_evals += 1;
         dphi(0.0)
     });
-    // Behavioural stub: the search itself is not implemented yet.
-    let _ = (cfg, initial_step(phi0, old_phi0, dphi0), extra_condition);
+    let best = Point {
+        alpha: 0.0,
+        phi: phi0,
+        dphi: dphi0,
+    };
+    let first = initial_step(phi0, old_phi0, dphi0);
+    let (mut zoom, mut step) = match Zoom::start(&cfg, phi0, dphi0, first) {
+        Ok(started) => started,
+        Err(e) => {
+            return Ok(Wolfe2Report {
+                alpha: None,
+                phi: None,
+                phi0,
+                dphi: None,
+                best,
+                outcome: Wolfe2Outcome::Error(e),
+                phi_evals,
+                dphi_evals,
+            })
+        }
+    };
+    let mut extra_condition = extra_condition;
+    let term = loop {
+        step = match step {
+            Step::Phi { alpha } => zoom.tell_phi(&cfg, phi(alpha)),
+            Step::Dphi { alpha } => zoom.tell_dphi(&cfg, dphi(alpha)),
+            Step::ExtraCondition { point } => {
+                // SciPy's callable takes (alpha, phi)
+                let accept = extra_condition
+                    .as_mut()
+                    .is_none_or(|f| f(point.alpha, point.phi));
+                zoom.tell_extra(&cfg, accept)
+            }
+            Step::Done(term) => break term,
+        };
+    };
+    let returns_step = term.reason.returns_step();
+    let outcome = match term.reason {
+        Reason::Converged => Wolfe2Outcome::Converged,
+        Reason::MaxIterLastTrial => Wolfe2Outcome::MaxIterLastTrial,
+        other => Wolfe2Outcome::Failed(other),
+    };
     Ok(Wolfe2Report {
-        alpha: None,
-        phi: None,
+        alpha: returns_step.then_some(term.alpha),
+        // SciPy's second value: φ(alpha), or φ(0) on the rounding exit
+        phi: (returns_step || term.reason == Reason::RoundingErrors).then_some(term.phi),
         phi0,
-        dphi: None,
-        best: Point {
-            alpha: 0.0,
-            phi: phi0,
-            dphi: dphi0,
-        },
-        outcome: Wolfe2Outcome::Failed(Reason::ZoomMaxIter),
-        phi_evals,
-        dphi_evals,
+        dphi: if returns_step { term.dphi } else { None },
+        best: term.best,
+        outcome,
+        phi_evals: phi_evals + term.phi_evals,
+        dphi_evals: dphi_evals + term.dphi_evals,
     })
 }
