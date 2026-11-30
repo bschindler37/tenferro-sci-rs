@@ -9,7 +9,8 @@ SciPy 1.16.3 runs of `scipy.optimize.minimize(fun, x0, jac=True, method="BFGS", 
 | File | Contents |
 |---|---|
 | `problems.csv` | the test functions: dimension, quadratic data `A`, `b` (numpy's generator is not mirrored in Rust), minimizer, a strong-convexity bound `mu` |
-| `runs.csv` | one row per run (with the comparison prefix `cmp_nsearch` and the observed maxima `x_ratio_max`, `dir_ratio_max` of the replay mirror, and `repro`): the exact SciPy call and every option, `status`, `message`, `nit`, `nfev`, `njev`, `wolfe2_calls`, where the fallback began, whether it returned a step and whether it warned, why `wolfe1` failed, `cache_hits`, the number of updates with `yᵀs == 0` and `<= 0`, the expected Rust termination, `parity` |
+| `runs.csv` | one row per run (with the comparison prefix `cmp_nsearch` and the observed maxima `x_ratio_max`, `dir_ratio_max` of the replay mirror): the exact SciPy call and every option, `status`, `message`, `nit`, `nfev`, `njev` (exact), `wolfe2_calls`, where the fallback began, whether it returned a step and whether it warned, why `wolfe1` failed, `cache_hits`, the number of updates with `yᵀs == 0` and `<= 0`, the expected Rust run (`termination`, `rust_nit`, `rust_nfev` = evaluations, `rust_njev` = `gradient_requests`, `rust_x`), `claim`, `repro`, `class_reason`, `parity` |
+| `fallback.csv` | one row per search that fell back to `wolfe2` (see "The fallback data") |
 | `evals.csv` | every `(x, f, g)` SciPy asked for, in order, with the rounding scale `x_scale` of the requested point |
 | `iters.csv` | every line search: `x_k`, `f_k`, `g_k`, SciPy's direction `p_k`, the exact (mpmath) direction `d_exact` and its scale, the step, `yᵀs` of the pair and whether the update was applied, the evaluation range |
 | `steps.csv` | **326 rows**: one per iteration with an update of every parity run: `H_k`, `s_k`, `y_k`, SciPy's `H_{k+1}`, `g_{k+1}`, `p_{k+1}`, the exact (mpmath) `H_{k+1}` and `p_{k+1}`, `κ` and the ratios of SciPy's own error to the derived bound |
@@ -31,59 +32,100 @@ separate commit. Produced on macOS 15.6.1 arm64, Python 3.12.11, SciPy 1.16.3, N
   The initial trial step of every line search is `min(1, 1.01·2(f_k − f_{k−1})/g_kᵀp_k)` (negative: 1), with
   `f_{−1} = f_0 + ‖g_0‖₂/2`.
 - **What is recorded.** Hooks only observe: the objective (every call, in order), `_line_search_wolfe12`
-  (arguments and result), `line_search_wolfe2` (that it was called, at which evaluation, whether it found a
-  step) and `DCSRCH.__call__` (the task that made `wolfe1` give up). `nfev` equals the number of recorded
-  evaluations; where no fallback fired `njev == nfev` (`wolfe1` asks for f and g together).
-- **`wolfe2_calls` and `parity`.** The Rust port has no `wolfe2` (decision 3 on #40): where SciPy's `wolfe1`
-  fails it stops with `LineSearchFailed` and returns no step. Parity is claimed only on runs with
-  `wolfe2_calls == 0` and a finite path, `parity = true`. The other runs are data: `group = fallback`
-  (`wolfe2_calls > 0`; expected termination `LineSearchFailed`) and `group = nonfinite` (expected
-  `NonFiniteValue`: the #38 rule, stop at the last finite iterate; SciPy keeps going).
-- **Expected termination.** SciPy's `status` 0 maps to `GradTol` (`‖g‖∞ ≤ gtol`) or `StepTol` (the `xrtol` test),
-  1 to `MaxIter`, 2 to `LineSearchFailed` or `NonFiniteValue`. `MaxIter` wins over convergence on the last
+  (arguments and result), `line_search_wolfe2` and `scalar_search_wolfe2` (that it was called, at which evaluation, each `phi` and
+  `derphi` request with its step, how it ended), `DCSRCH.__call__` (the task that made `wolfe1` give up) and SciPy's
+  `ScalarFunction` (its evaluation cache: each request as `f` or `g` and whether its counter `nfev`/`ngev` moved, a *cache hit*
+  if not). `nfev` equals the number of recorded evaluations; `njev` is SciPy's count of gradient computations. Where no fallback fired
+  `njev == nfev` (`wolfe1` asks for f and g together); the generator asserts it.
+- **`wolfe2_calls`, `parity`, `claim`.** SciPy's `wolfe1` returns `None` on any DCSRCH warning, on its 100-trial limit and on a
+  refused start, and `_line_search_wolfe12` then runs `wolfe2`. The port does the same (#49, decisions Q1 to Q4 below). The two-claims
+  design of the replays is unchanged on the runs with `wolfe2_calls == 0` and a finite path, `parity = true`. The other runs
+  (`group = fallback`, `wolfe2_calls > 0`; `group = nonfinite`) carry a `claim`, assigned by a rule of the generator: `exact` (the
+  port reproduces SciPy's run: the replay of SciPy's evaluations asks for the same points, counts the same and ends in the same place),
+  `outcome` (the same termination and `nit` by another path) or `divergence` (the port ends elsewhere, by a documented decision).
+- **Expected termination.** For `parity` and `exact` runs SciPy's `status` 0 maps to `GradTol` (`‖g‖∞ ≤ gtol`) or `StepTol` (the
+  `xrtol` test), 1 to `MaxIter`, 2 to `LineSearchFailed` (a search failed) or `NonFiniteValue` (a `wolfe2` last trial with `f = +inf` was
+  taken and the loop stopped); for the other runs the `termination` column and `rust_*` come from the generator's model of the port. `MaxIter` wins over convergence on the last
   allowed iteration, as SciPy's `k >= maxiter` is tested after the loop (run `rosen2_maxiter_eq_nit`).
 
-### The wolfe2 runs
+### The decisions of the fallback (#49)
 
-No problem in the probed set (an uncommitted probe: Rosenbrock with gtol from 1e-5 to 1e-14 and scaled by 1e-8 to 1e12,
-noisy and perturbed variants, 136 runs in all, plus Powell, Beale, Himmelblau) made `wolfe1` fail on a *smooth,
-consistent, bounded-below* objective. The fallback fires only where the objective is not what SciPy's line search assumes,
-so every `fallback` run is **constructed** (the problem is chosen to make `wolfe1` fail; SciPy 1.16.3 does call `wolfe2`
-on each). Columns: `wolfe2_found` = `wolfe2` returned a step, `wolfe2_warned` = it did so with a `LineSearchWarning`
-(`_line_search_wolfe12` silences it). **A step returned with that warning is not a Wolfe step**: when its `maxiter`
-(10) is exhausted `scalar_search_wolfe2` returns its last trial (`alpha_star = alpha1`) and warns.
+The port follows SciPy's `_line_search_wolfe12` (v1.16.3): when `wolfe1` ends without a step it runs `wolfe2` (`scalar_search_wolfe2`,
+the zoom search) with `φ0 = f`, `φ'0 = gᵀp` and `old_phi0 = f_old` from the search start, `c1`, `c2` from the configuration, `amax = 1e100`,
+`maxiter = 10` and no extra condition. Four decisions are the maintainer's to confirm (PR body):
 
-| Run | Why `wolfe1` gives up | `wolfe2` began at evaluation | `wolfe2` returned a step | warned |
-|---|---|---|---|---|
-| `w2_unbounded` | `f = −x₀` is unbounded below, so the curvature condition never holds and `wolfe1` ends at its limit of 100 trials (`dcsrch did not converge within max iterations`) on the **first** line search. Exact arithmetic (`g = (−1, 0)`), no rounding noise. `maxiter = 1` keeps the run short | 101 (x₀ and 100 trials) | yes, α = 1024 = 2¹⁰ (ten doublings) | **yes**: it gave up |
-| `w2_neggrad` | the gradient has the wrong sign: steps shrink to α ≈ 10⁻¹⁹ (below one ulp of x) | 49 | no | yes |
-| `w2_l1` | nonsmooth ‖x‖₁: `XTOL TEST SATISFIED` | 65 | no | yes |
-| `w2_noisy` | `f` plus 1e-12·sin(1e7 x₀): `dcsrch did not converge within max iterations` | 83 | no | yes |
-| `w2_pert` | the gradient is off by the constant 1e-3·(1, −1) | 55 | no | yes |
+- **Q1, when it fires.** On every `wolfe1` end that SciPy maps to `None` (a warning, the 100-trial limit, a refused start), and when
+  `wolfe1` meets `φ = +inf` (the port's `wolfe1` stops at a non-finite value; SciPy's DCSRCH goes on, burns trials and fails: `inf_region`).
+  The `+inf` test comes before the test of `φ'`, so `f = +inf` with an infinite gradient is a fallback. NaN, `−inf` φ and a non-finite φ'
+  in `wolfe1` still end the run with `NonFiniteValue` (in `wolfe2` only the same three do: `+inf` is a barrier there).
+- **Q2.** A `wolfe2` step that is its exhausted-`maxiter` last trial with `φ = +inf` is not applied: `NonFiniteValue` at the last
+  finite iterate. SciPy moves there and stops with `status 2` (`q2_inf_last_trial`).
+- **Q3.** `zoom`'s φ' is answered from the gradient of the last tell. `evaluations` stays SciPy's `nfev` (tells); `gradient_requests` is SciPy's
+  `njev`: the start, every `wolfe1` trial (the trial that meets `+inf` included), every `wolfe2` φ' request, the `myfprime(xkp1)` that
+  SciPy makes after a last-trial step, and never a cache hit.
+- **Q4.** SciPy's evaluation cache is emulated: a trial point bitwise equal (`np.array_equal`, so `-0.0 == 0.0`) to the last evaluated
+  point is answered from the cached f and g, asks nothing and counts nothing; a φ' request at a point whose gradient SciPy has already
+  computed is a hit too. This applies to both searches.
 
-`nan_region` and `inf_region` (`f`, `g` NaN or +inf for `x₀ > 0.5`) are the only runs with `wolfe2` steps that came without
-a warning (`inf_region`: four, `wolfe2_found = 11110`, `wolfe2_warned = 00001`): there the fallback genuinely succeeds.
-Under the #38 rule the Rust port stops at the last finite iterate instead.
+The end of `zoom` maps to the run: `Converged` accepts; `MaxIterLastTrial` with finite φ accepts (not a Wolfe step: SciPy warns,
+`_line_search_wolfe12` silences it); with `φ = +inf` Q2; `ZoomMaxIter`, `RoundingErrors` and `NonFiniteStep` end with `LineSearchFailed`
+(neither `wolfe1` nor `wolfe2` found a step, SciPy's `warnflag = 2`); `NonFiniteValue` ends with `NonFiniteValue`. `yᵀs <= 0` skips the
+update (no `ρ = 1000`), as before.
 
-**The asserted boundary case is `w2_unbounded`**: deterministic (no summation order or libm call can change a decision), and
-the place where the port and SciPy part for good: SciPy takes `wolfe2`'s last trial as the step and goes on, and the
-port stops at the same evaluation with `LineSearchFailed` and no step. The test (`bfgs_termination.rs`) asserts that the
-state asks for exactly the 101 evaluations SciPy made before `wolfe2`, then stops.
+### The model, the classification and the runs
 
-**The `y^T s == 0` branch of SciPy is reached here.** `g` is constant, so after that step `y = 0`, `yᵀs = 0` exactly
-(`iters.csv` `ys`, `runs.csv` `n_rho1000 = 1`), and `_minimize_bfgs` applies its update with `ρ = 1000`. The branch is
-reachable after a `wolfe2` step that is not a Wolfe step; after `wolfe1` (strong Wolfe) steps, which are the only steps the
-port takes, `yᵀs ≥ (1 − c₂)(−gᵀs) > 0` and every update of every parity run has `yᵀs > 0` (`n_ys_nonpos = 0`, asserted by the
-generator).
+`model_run` in the generator is these decisions written once more in Python on top of SciPy's own `scalar_search_wolfe1` and
+`scalar_search_wolfe2` (so it differs from SciPy only where the port is documented to), run live. It gives the expected Rust columns of
+every run that is not a parity run. A run is `exact` only if the model (with BLAS-order and with plain-sum products) reproduces
+SciPy's termination, `nit`, `nfev`, `njev` and, per fallback, the request kinds, the cache hits, the exit and the refetch, **and** every
+fallback search starts with `H = I` (so `p = −g` is exact, no summation order enters, and the requested points can be compared by
+value). `repro` is how `--check` compares across platforms: `exact` if the objective is libm-free, every fallback starts at `H = I` and SciPy's run has no cache hit
+(SciPy's path is then the same bits on every platform), else `class`.
+
+| Run | Why `wolfe1` gives up | `wolfe2` | claim | repro | why |
+|---|---|---|---|---|---|
+| `w2_unbounded` | `f = −x₀` unbounded: 100-trial limit (`did not converge within max iterations`) on the first search | ten doublings, last trial α = 1024, not a Wolfe step, `myfprime` refetch counted; `yᵀs = 0`: update skipped | exact | exact | deterministic exact arithmetic |
+| `w2_neggrad` | gradient of the wrong sign: steps shrink to 1e-19, below one ulp of x (`ROUNDING ERRORS`) | 12 φ requests, no step | exact | class | the first search has `H = I`; 49 cache hits in `wolfe1`: the claim is asserted by the Rust replay of the committed data, but `--check` does not compare SciPy's counts across platforms (rounding regime) |
+| `w2_l1` | nonsmooth ‖x‖₁: `XTOL TEST SATISFIED` at search 14 | no step | outcome | class | the fallback follows 14 updates (`H ≠ I`); the model's counts differ from SciPy's (75 vs 77 evaluations): a rounding-level difference of `p` moves the path |
+| `w2_noisy` | `f` plus `1e-12 sin(1e7 x₀)`: 100-trial limit at search 33 | no step | outcome | class | `H ≠ I`; `sin` is libm, so SciPy's own counts may differ between platforms |
+| `w2_pert` | gradient off by `1e-3 (1, −1)`: `ROUNDING ERRORS` at search 28 | no step | outcome | class | `H ≠ I` (the model happens to reproduce the counts) |
+| `q1_wall_wolfe1` | (Q1) `+inf` beyond `x₀ = 330`: `wolfe1` meets it at the fifth trial of the first search, and at the first trial of the second | the first search finds a Wolfe step (α = 320), the second fails | outcome | class | the second fallback follows an update |
+| `q2_inf_last_trial` | (Q2) `f = −x₀` up to 600, `+inf` beyond: `wolfe1` meets `+inf` at its sixth trial | last trial α = 1024 has `φ = +inf` | divergence | exact | SciPy moves and stops (`nit 1`, 18 `njev`), the port does not move (`nit 0`, 17 `gradient_requests`) |
+| `q4_cache_all` | (Q4) `f = −x₀` at `x₀ = 2⁵³`: the initial step is 0 (`f_old` rounds to `f`), DCSRCH refuses it | one φ request at α = −0.0, a cache hit; `RoundingErrors` | exact | class | every request of both searches is a hit: 1 evaluation, 1 gradient |
+| `q5_zoom_exhausted` | (zoom) `f = −x₀` up to 100, `+inf` beyond: `wolfe1` meets `+inf` at its fifth trial | bracket [64, 128], zoom exhausted, no step (`LineSearchFailed`) | exact | exact | `H = I`, no cache hit |
+| `q6_nan_last_trial` | `f = −x₀` except NaN for 700 < x₀ < 1100 (`wolfe1`'s trials skip the band): 100-trial limit | last trial α = 1024 has `φ = NaN`: SciPy moves there, the port stops (`zoom` ends `NonFiniteValue`) | divergence | exact | the port stays at x₀ (`nit 0`), SciPy `nit 1` |
+| `inf_region` | `f`, `g` +inf for `x₀ > 0.5` | five fallbacks, four steps | outcome | class | five fallbacks after updates; `wolfe1` stops at the first `+inf`, SciPy's does not |
+| `nan_region` | NaN for `x₀ > 0.5` | (SciPy: 130 evaluations) | divergence | class | NaN stops the port at the last finite iterate (the #38 rule), SciPy goes on |
+
+Counts per claim of the 28 runs: `exact` 20 (the 16 parity runs, `w2_unbounded`, `w2_neggrad`, `q4_cache_all`, `q5_zoom_exhausted`), `outcome` 5 (`w2_l1`,
+`w2_noisy`, `w2_pert`, `q1_wall_wolfe1`, `inf_region`), `divergence` 3 (`q2_inf_last_trial`, `q6_nan_last_trial`, `nan_region`). Counts per `repro`:
+`exact` 20 (the parity runs, `w2_unbounded`, `q2_inf_last_trial`, `q5_zoom_exhausted`, `q6_nan_last_trial`), `class` 8 (`w2_neggrad`, `w2_l1`, `w2_noisy`,
+`w2_pert`, `q1_wall_wolfe1`, `q4_cache_all`, `nan_region`, `inf_region`). The earlier classification was made by hand; this one is the output of `classify`.
+
+**`claim` and `repro` are two different things.** `claim` is what the Rust tests assert against the committed data (the replay never regenerates SciPy, so it is
+platform-independent); `repro` is what `--check` compares when SciPy is regenerated on another platform. A run with cache hits (`w2_neggrad`: 49, `q4_cache_all`: 1) is in the
+rounding regime, where which trials repeat the last point depends on the last bits of every step, so it is `repro = class` (`--check` compares only its class columns:
+termination, claim, options) even though its `claim` is `exact`. The first Linux run cannot fail on it.
+
+### The fallback data (`fallback.csv`)
+
+One row per search whose `wolfe1` ended without a step (`run`, `search`): `ev_w1_start`, `w2_first_eval` (evaluation indices),
+`w1_f_requests`, `w1_f_hits`, `w1_g_hits` (the `wolfe1` phase), `w1_fail` (its DCSRCH task), then the `wolfe2` phase: `w2_kinds` (`P` = φ,
+`D` = φ', in order), `w2_alphas` (the step of each request), `w2_hits` (`1` = SciPy's cache answered it), `w2_exit` (`converged`;
+`last_trial` = `maxiter` exhausted, a step that is not a Wolfe step; `none`), `w2_alpha`, `w2_phi` (of the returned step), `w2_warning`
+(SciPy's `LineSearchWarning`, which tells a rounding stop from an exhausted zoom), `w2_f_new`, `w2_g_new`, `w2_f_hits`, `w2_g_hits`, and
+`w2_refetch` (after `last_trial`: `1` if `_minimize_bfgs`'s `myfprime(xkp1)` was a counted gradient evaluation, `0` if SciPy's cache
+answered it, else `none`). `--check` compares the rows of `repro = exact` runs (steps and φ as floats within `SCIPY_REPRO_RTOL`, the rest
+exactly).
 
 ### Evaluations are not always one per trial
 
-SciPy's `ScalarFunction` does not re-evaluate the objective at a point equal to the previous one. In the rounding regime
-(steps below one ulp of `x`) the line search makes more trials than there are recorded evaluations (`cache_hits` in
-`runs.csv` = trials − evaluations: `w2_neggrad` 49, `w2_noisy` 57, `w2_pert` 48, `inf_region` 5), so the recorded
-evaluations cannot be matched one to one with trials there, and a Rust state that evaluates at every trial counts more.
-This is why the fallback runs other than `w2_unbounded` cannot be replayed index by index, and why the generator
-asserts `cache_hits == 0` for every parity run (all have 0).
+SciPy's `ScalarFunction` does not re-evaluate the objective at a point equal to the previous one (`cache_hits` in `runs.csv` = trials −
+evaluations: `w2_neggrad` 49, `w2_noisy` 57, `w2_pert` 48, `inf_region` 5, `q1_wall_wolfe1` 1, `q4_cache_all` 1), and it computes the gradient
+only once per point (a φ' request at a point whose gradient it has is a hit as well). The port emulates this (Q4), so its evaluations and
+`gradient_requests` follow SciPy's `nfev` and `njev`. The generator asserts `cache_hits == 0` for every parity run (all have 0), so the
+cache cannot change a parity replay. A fallback often starts with a hit: when `wolfe1` fails at its first trial, `wolfe2`'s first
+trial is the same step (`inf_region`, `q1_wall_wolfe1`).
 
 ## Three claims, two mechanisms
 
@@ -173,10 +215,10 @@ comparison runs before the verdict. Exit 1 on any exact mismatch, trajectory val
 
 | kind | columns | rule |
 |---|---|---|
-| exact | every column not listed below: ids, `group`, `problem`, options, `scipy_call`, `status`, `message`, `nit`, `nfev`, `njev`, `n_ls`, `wolfe2_*`, `wolfe1_fail`, `cache_hits`, `n_updates`, `n_rho1000`, `n_ys_nonpos`, `termination`, `parity`, `repro`, `search`, `ev_start`, `ev_end`, `applied`, `h_compared`, the keys and number of rows | string equality; a difference means the path of a recorded run changed on that platform: the run leaves `parity` with a documented reason, the check is never loosened |
-| trajectory (SciPy's floats) | `evals` `x f g`; `iters` `x f g p alpha ys d_exact`; `steps` `h s y h_next g_next p_next` (rows with `k` inside the prefix; past it reported); `runs` `final_x final_f gnorm_inf` (whole run in the prefix); `hess_final` `h_scipy` (`h_compared`); `problems` `A b x_star f_star mu` | `SCIPY_REPRO_RTOL` per component with the run scale, on the comparison prefix |
+| exact | every column not listed below: ids, `group`, `problem`, options, `scipy_call`, `status`, `message`, `nit`, `nfev`, `njev`, `n_ls`, `wolfe2_*`, `wolfe1_fail`, `cache_hits`, `n_updates`, `n_rho1000`, `n_ys_nonpos`, `termination`, `rust_nit`, `rust_nfev`, `rust_njev`, `rust_x`, `claim`, `class_reason`, `parity`, `repro`, the rows of `fallback.csv` (all but the floats below), `search`, `ev_start`, `ev_end`, `applied`, `h_compared`, the keys and number of rows | string equality; a difference means the path of a recorded run changed on that platform: the run leaves `parity` with a documented reason, the check is never loosened |
+| trajectory (SciPy's floats) | `fallback` `w2_alphas w2_alpha w2_phi`; `evals` `x f g`; `iters` `x f g p alpha ys d_exact`; `steps` `h s y h_next g_next p_next` (rows with `k` inside the prefix; past it reported); `runs` `final_x final_f gnorm_inf` (whole run in the prefix); `hess_final` `h_scipy` (`h_compared`); `problems` `A b x_star f_star mu` | `SCIPY_REPRO_RTOL` per component with the run scale, on the comparison prefix |
 | diagnostic | `x_scale`, `x_slack`, `x_ratio`, `d_scale`, `dir_ratio_*`, `ratio*`, `h_scale`, `x_ratio_max`, `dir_ratio_max`, `cmp_first_outside`, `cmp_nsearch` (checked: first-outside index on the running platform minus the committed prefix must be at least `PREFIX_MARGIN`), `h_exact`, `p_exact`, `kappa`, `h_ratio`, `p_ratio`, `note` | not compared (the generator re-measures them; it refuses data on which SciPy itself violates the single-step bound) |
-| class runs (`repro = class`) | `w2_neggrad`, `w2_l1`, `w2_noisy`, `w2_pert`, `nan_region`, `inf_region` | only `id group problem n x0 options termination parity repro`: their counts depend on SciPy's evaluation cache and on the last bits of the arithmetic (`cache_hits`), which differ between platforms. `w2_unbounded` (exact arithmetic) is a full `exact` run |
+| class runs (`repro = class`) | `w2_l1`, `w2_noisy`, `w2_pert`, `q1_wall_wolfe1`, `nan_region`, `inf_region` | only `id group problem n x0 options termination claim parity repro` (and `status`, `nit`, `rust_nit` for an `outcome` claim): a fallback after an update depends on the summation order of BLAS, and `sin` is libm, so SciPy's counts may differ between platforms. Their rows of the other files are not compared. (Until this change `--check` skipped the `runs.csv` rows of class runs entirely; it now compares these columns.) |
 
 The check is wired into the `minimize-reference` job of `.github/workflows/checks.yml`.
 
@@ -184,5 +226,10 @@ The check is wired into the `minimize-reference` job of `.github/workflows/check
 
 - `SCIPY_REPRO_RTOL` and the first Ubuntu/OpenBLAS observation of the BFGS data (above); the replay bound is exercised only against
   the generator's mirror and a throwaway implementation so far, not against the real implementation.
-- SciPy's `rho = 1000` branch (`yᵀs == 0`) is reached by `w2_unbounded` only (after a `wolfe2` step); no parity run
-  reaches it, and no test pins what the port does with such a pair.
+- The `exact` claim of `w2_neggrad` (with `repro = class`, so `--check` never compares its counts across platforms) rests on the port's `MoreThuente` and `zoom` taking the same trial steps as SciPy's, bit for bit, in
+  the rounding regime (49 cache hits): a one-ulp difference of a step changes which trials are hits. If the first run of the real
+  implementation shows that, the run becomes an `outcome` and the rule gets the hit regime as a reason.
+- `rust_nfev` and `rust_njev` of the `outcome` and `divergence` runs are the model's numbers; the tests assert termination and `nit` for
+  `outcome` runs, and counts only for `exact` runs and for the constructed runs whose arithmetic is exact (`q2_inf_last_trial`).
+- Not reachable from BFGS: the `NonFiniteStep` end of `zoom` needs `amax = +inf` and `maxiter >= 1024`, while BFGS uses `amax = 1e100`
+  and `maxiter = 10`.

@@ -9,19 +9,32 @@
 //!
 //! | `scipy.optimize` | `minimize::bfgs` | Agreement |
 //! |---|---|---|
-//! | `_minimize_bfgs` (options `gtol`, `xrtol`, `c1`, `c2`, `maxiter`; `norm = inf`, `hess_inv0 = None`) | [`BfgsState`], [`minimize`], [`BfgsConfig`] | Evaluation points within the stated tolerance, evaluation and iteration counts equal, termination equal, **on runs where SciPy's `wolfe2` fallback never fires** |
+//! | `_minimize_bfgs` (options `gtol`, `xrtol`, `c1`, `c2`, `maxiter`; `norm = inf`, `hess_inv0 = None`) | [`BfgsState`], [`minimize`], [`BfgsConfig`] | Evaluation points within the stated tolerance, evaluation and iteration counts equal, termination equal, on the runs where `wolfe2` never fires; on the recorded fallback runs as the data README states per run |
 //! | `_line_search_wolfe12` → `line_search_wolfe1` | [`crate::linesearch::MoreThuente`] | as the line search |
-//! | `_line_search_wolfe12` → `line_search_wolfe2` (fallback) | not ported | [`Termination::LineSearchFailed`], no step |
+//! | `_line_search_wolfe12` → `line_search_wolfe2` (fallback) | [`crate::linesearch::zoom::Zoom`] | the requested points, the counts and the end of the run as `tests/data/bfgs/README.md` records per run |
 //!
-//! **Parity is claimed only where the fallback never fires.** SciPy calls `wolfe2` (the zoom search
-//! of Nocedal & Wright, `scalar_search_wolfe2`) when `wolfe1` returns `None`; this crate has no
-//! zoom search yet, so there the run stops with [`Termination::LineSearchFailed`] and takes no step,
-//! where SciPy would try `wolfe2`. In the recorded cases `wolfe2` fails as well on noisy, nonsmooth
-//! and inconsistent objectives (SciPy ends with status 2, after more evaluations), but it **returns
-//! a step** on an objective that is unbounded below (its last trial after `maxiter`, with a
-//! `LineSearchWarning` that SciPy silences, so not a Wolfe step; SciPy takes it and goes on): there the
-//! runs diverge for good, and the recorded case `w2_unbounded` pins where. The data in
-//! `tests/data/bfgs/README.md` records, per run, whether the fallback fired.
+//! # The `wolfe2` fallback
+//!
+//! As in `_line_search_wolfe12`, a `wolfe1` search that ends without a step (a warning, its 100-trial limit, a refused
+//! start) is followed by `wolfe2`, the zoom search of Nocedal & Wright (`scalar_search_wolfe2`, [`crate::linesearch::zoom`]), with
+//! the same `φ(0)`, `φ'(0)` and first step, `c1`, `c2` of the configuration, `amax = 1e100` and `maxiter = 10`. Four decisions
+//! go beyond SciPy's text and are the maintainer's to confirm (#49):
+//!
+//! - **When it fires.** On every end of `wolfe1` without a converged step, and also when `wolfe1` meets `φ = +inf`
+//!   (SciPy's DCSRCH goes on and fails later). The `+inf` test comes before the test of `φ'`. NaN, `−inf` and a non-finite `φ'` in
+//!   `wolfe1` still end the run with [`Termination::NonFiniteValue`].
+//! - **A `+inf` value at the last trial of `wolfe2`.** SciPy takes that step and stops; here nothing is applied and the run ends
+//!   with [`Termination::NonFiniteValue`] at the last finite iterate. A last trial with a finite value is taken, as in SciPy, though it
+//!   is not a Wolfe step.
+//! - **The counters.** `evaluations` is the number of [`BfgsState::tell`] calls (SciPy's `nfev`); `φ'` requests of `wolfe2` are
+//!   answered from the gradient of the same call. [`BfgsState::gradient_requests`] is SciPy's `njev`.
+//! - **The cache.** A trial point equal (`==` per component, as `numpy.array_equal`) to the last evaluated point is not asked
+//!   again and counts no evaluation; a gradient SciPy has already computed at that point is not counted again. This follows
+//!   SciPy's `ScalarFunction` and applies to both searches. The line searches themselves still see every trial.
+//!
+//! Parity of the requested points and counts with SciPy is stated per recorded run in `tests/data/bfgs/README.md` (`exact`,
+//! `outcome` or `divergence`); the claim is not made for fallback runs in general. In the recorded cases `wolfe2` fails as well on
+//! noisy, nonsmooth and inconsistent objectives (the run ends with [`Termination::LineSearchFailed`], SciPy's `warnflag = 2`).
 //!
 //! # Deliberate differences from SciPy, each with its test
 //!
@@ -36,12 +49,13 @@
 //!   `bfgs_config_errors::departure_negative_tolerances_are_refused`.
 //! - A non-finite `f` or gradient ends the run with [`Termination::NonFiniteValue`] at the last finite iterate (the #38
 //!   rule); SciPy keeps iterating. Tests: `bfgs_termination::non_finite_*`.
-//! - No `wolfe2` fallback: [`Termination::LineSearchFailed`], see above. Test:
-//!   `bfgs_termination::line_search_failed_replays_scipy_fallback_case`.
+//! - A `+inf` value at the last trial of `wolfe2` is not applied ([`Termination::NonFiniteValue`]); SciPy takes the step. A `+inf`
+//!   value in `wolfe1` falls back instead of stopping. Tests: `bfgs_fallback::q2_*`, `bfgs_fallback::q1_*`.
+//! - SciPy's `wolfe2` runs and the port replays it: `bfgs_termination::fallback_replays_scipy_through_wolfe2_on_the_unbounded_objective`.
 //!
 //! - `yᵀs == 0` is not turned into SciPy's `ρ = 1000`: [`inverse_update`] returns [`UpdateError::NonPositiveCurvature`] for
-//!   `yᵀs <= 0` and leaves `H` unchanged (a boundary note, not a `tell` path: strong Wolfe steps have `yᵀs > 0`; SciPy reaches
-//!   its branch only after a `wolfe2` step). Test: `bfgs_properties::non_positive_curvature_is_refused_not_turned_into_rho_1000`.
+//!   `yᵀs <= 0` and leaves `H` unchanged (strong Wolfe steps have `yᵀs > 0`; a `wolfe2` last-trial step that is not a Wolfe step can reach it, and `H` is then
+//!   left unchanged). Test: `bfgs_properties::non_positive_curvature_is_refused_not_turned_into_rho_1000`.
 //!
 //! # Order-sensitive decisions
 //!

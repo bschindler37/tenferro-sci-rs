@@ -15,7 +15,7 @@ use crate::Vector;
 ///
 /// let cfg = BfgsConfig::scipy_default(1);
 /// let rep = minimize(|_, x: &Vec<f64>, g: &mut Vec<f64>| { g[0] = x[0]; 0.5 * x[0] * x[0] }, vec![0.0], &cfg, &mut ());
-/// assert_eq!((rep.iterations, rep.evaluations), (0, 1));
+/// assert_eq!((rep.iterations, rep.evaluations, rep.gradient_requests), (0, 1, 1));
 /// ```
 #[derive(Clone, Debug)]
 pub struct Report<V> {
@@ -32,6 +32,11 @@ pub struct Report<V> {
     pub iterations: usize,
     /// Objective evaluations (SciPy's `nfev`).
     pub evaluations: usize,
+    /// SciPy's `njev`: the gradient evaluations SciPy counts for the same run, which differ from [`evaluations`](Self::evaluations)
+    /// where `wolfe2` asks for a value without its gradient, or where the cache of the last evaluated point applies; details at
+    /// [`BfgsState::gradient_requests`]. The caller computes a gradient on every evaluation anyway, so this is a parity counter, not a
+    /// cost.
+    pub gradient_requests: usize,
 }
 
 /// Minimizes with BFGS: evaluates `f(ctx, x, &mut grad) -> value` wherever the state asks.
@@ -78,5 +83,6 @@ where
         termination,
         iterations: state.iterations(),
         evaluations: state.evaluations(),
+        gradient_requests: state.gradient_requests(),
     }
 }

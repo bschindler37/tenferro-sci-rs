@@ -18,6 +18,7 @@
 //! | descent `gᵀp < 0` | `every_iteration_descends_and_satisfies_strong_wolfe` | exact |
 //! | strong Wolfe at every accepted step | same | tol: 8 n ε · Σ\|terms\| |
 //! | `yᵀs ≥ (1 − c₂)(−gᵀs) > 0` | same | tol, same |
+//! | the two above hold for `Converged` steps of `wolfe1` and `zoom` only; a `wolfe2` last-trial step is exempt | `strong_wolfe_holds_for_converged_steps_only` | exact |
 //! | `H` after an iteration is the update of the previous `H` | `state_applies_the_update_it_exposes` | tol |
 //!
 //! Not claimed: scale invariance `f ↦ 2ᵏ f` for BFGS with `H₀ = I` (it does not hold: the first step
@@ -416,11 +417,61 @@ fn state_applies_the_update_it_exposes() {
     assert!(checked >= 3, "only {checked} updates were compared");
 }
 
+/// The strong Wolfe conditions, and with them `yᵀs ≥ (1 − c₂)(−gᵀs) > 0`, are a property of the steps that `wolfe1` and `zoom`
+/// ended `Converged` (tested above on five problems, none of which falls back). A step that `wolfe2` returns as its **last trial**
+/// after exhausting `maxiter` (`MaxIterLastTrial`: SciPy warns, `_line_search_wolfe12` silences it, `derphi_star` is `None`) is
+/// accepted without any test of φ', so it is **exempt**: on the unbounded objective of `w2_unbounded` the step α = 1024 has
+/// sufficient decrease, violates the curvature condition (|g₊ᵀs| = 1024 > c₂ |gᵀs| = 921.6) and has `yᵀs = 0`. Which steps are
+/// last-trial steps is read from the exit column of `fallback.csv`, not guessed; a `Converged` step of a fallback
+/// (`q1_wall_wolfe1`, α = 320) has the property.
+#[test]
+fn strong_wolfe_holds_for_converged_steps_only() {
+    // (|g₊ᵀs| , c₂ |gᵀs|, f₊, f + c₁ gᵀs, yᵀs) of the first accepted step of the run, live
+    let first_step = |id: &str| {
+        let run = run_by_id(id);
+        let t = drive(&run.config(), &run.x0, &*objective(&run.problem), 1000);
+        assert!(t.snaps.len() >= 2, "{id}: a step was accepted");
+        let (a, b) = (&t.snaps[0], &t.snaps[1]);
+        assert_eq!(b.iterations, 1, "{id}");
+        let s: Vec<f64> = b.x.iter().zip(&a.x).map(|(u, v)| u - v).collect();
+        let gs = dot(&a.g, &s);
+        let y: Vec<f64> = b.g.iter().zip(&a.g).map(|(u, v)| u - v).collect();
+        (
+            run.fallbacks[0].w2_exit.clone(),
+            dot(&b.g, &s).abs(),
+            run.c2 * gs.abs(),
+            (b.f, a.f + run.c1 * gs),
+            dot(&y, &s),
+        )
+    };
+    // the last-trial step: sufficient decrease holds, the curvature condition does not, yᵀs = 0
+    let (exit, curv, bound, (f_new, f_bound), ys) = first_step("w2_unbounded");
+    assert_eq!(exit, "last_trial");
+    assert!(
+        f_new <= f_bound,
+        "sufficient decrease: {f_new} vs {f_bound}"
+    );
+    assert!(
+        curv > bound,
+        "the curvature condition is violated: {curv} <= {bound}"
+    );
+    assert_eq!(ys, 0.0);
+    // a converged step of a fallback is a strong Wolfe step with yᵀs > 0
+    let (exit, curv, bound, (f_new, f_bound), ys) = first_step("q1_wall_wolfe1");
+    assert_eq!(exit, "converged");
+    assert!(
+        f_new <= f_bound,
+        "sufficient decrease: {f_new} vs {f_bound}"
+    );
+    assert!(curv <= bound * (1.0 + 1e-12), "curvature: {curv} > {bound}");
+    assert!(ys > 0.0, "yᵀs = {ys}");
+}
+
 /// Stated difference from SciPy (decision on #42): `yᵀs == 0` is **not** turned into `ρ = 1000`. SciPy's `_minimize_bfgs`
 /// applies the update with `ρ = 1000` at exactly `yᵀs == 0` and the formula as it stands for a negative `yᵀs`; here
 /// [`inverse_update`] refuses both with `NonPositiveCurvature` and leaves `H` unchanged. This is a boundary note, not a `tell`
 /// path: a `wolfe1` step has `yᵀs ≥ (1 − c₂)(−gᵀs) > 0` (`every_iteration_descends_and_satisfies_strong_wolfe`), and SciPy
-/// reaches the branch only after a `wolfe2` step (recorded: `w2_unbounded`), which this port does not take.
+/// reaches the branch only after a `wolfe2` step that is its last trial (recorded: `w2_unbounded`): the port takes that step too and skips the update there (`yᵀs == 0` in `bfgs_termination::fallback_replays_scipy_through_wolfe2_on_the_unbounded_objective`).
 #[test]
 fn non_positive_curvature_is_refused_not_turned_into_rho_1000() {
     use minimize::bfgs::UpdateError;
