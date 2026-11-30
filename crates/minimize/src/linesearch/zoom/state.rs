@@ -29,6 +29,7 @@
 //! `dalpha < 0` they reject only points beyond the bracket widened by 20%, or 10%).
 
 use super::config::ZoomConfig;
+use super::interp::{cubicmin, quadmin};
 use crate::linesearch::Point;
 
 /// The next thing the search needs.
@@ -249,10 +250,32 @@ pub enum Phase {
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Zoom {
+    phase: Phase,
     pending: Step,
     best: Point,
-    phase: Phase,
-    bracket: Option<(f64, f64)>,
+    phi0: f64,
+    dphi0: f64,
+    // The bracketing loop: `alpha0`, `phi_a0`, `dphi_a0` are the previous trial and `i` is the index
+    // of the loop iteration the trial in flight belongs to.
+    alpha0: f64,
+    phi_a0: f64,
+    dphi_a0: f64,
+    i: usize,
+    // `_zoom`: the bracket, the previous-but-one point for the cubic, and the trial counter.
+    a_lo: f64,
+    a_hi: f64,
+    phi_lo: f64,
+    phi_hi: f64,
+    dphi_lo: f64,
+    a_rec: f64,
+    phi_rec: f64,
+    j: usize,
+    // The trial in flight (SciPy's `alpha1` while bracketing, `a_j` in the zoom phase) and its values.
+    trial: f64,
+    phi_t: f64,
+    dphi_t: f64,
+    phi_evals: usize,
+    dphi_evals: usize,
 }
 
 impl Zoom {
@@ -289,31 +312,41 @@ impl Zoom {
         if alpha1 < 0.0 {
             return Err(StartError::NegativeStep);
         }
-        // Behavioural stub: the search is not implemented yet and ends at once.
-        let _ = cfg;
+        let trial = if cfg.amax() < alpha1 {
+            cfg.amax()
+        } else {
+            alpha1
+        };
         let best = Point {
             alpha: 0.0,
             phi: phi0,
             dphi: dphi0,
         };
-        let done = Step::Done(Termination {
-            reason: Reason::ZoomMaxIter,
-            alpha: alpha1,
-            phi: phi0,
-            dphi: None,
+        let zoom = Zoom {
+            phase: Phase::Bracketing,
+            pending: Step::Phi { alpha: trial },
+            best,
+            phi0,
+            dphi0,
+            alpha0: 0.0,
+            phi_a0: phi0,
+            dphi_a0: dphi0,
+            i: 0,
+            a_lo: f64::NAN,
+            a_hi: f64::NAN,
+            phi_lo: f64::NAN,
+            phi_hi: f64::NAN,
+            dphi_lo: f64::NAN,
+            a_rec: 0.0,
+            phi_rec: phi0,
+            j: 0,
+            trial,
+            phi_t: f64::NAN,
+            dphi_t: f64::NAN,
             phi_evals: 0,
             dphi_evals: 0,
-            best,
-        });
-        Ok((
-            Zoom {
-                pending: done,
-                best,
-                phase: Phase::Bracketing,
-                bracket: None,
-            },
-            done,
-        ))
+        };
+        Ok((zoom, Step::Phi { alpha: trial }))
     }
 
     /// The outstanding request, or `Done` once the search has ended.
@@ -373,7 +406,10 @@ impl Zoom {
     /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
     /// ```
     pub fn bracket(&self) -> Option<(f64, f64)> {
-        self.bracket
+        match self.phase {
+            Phase::Bracketing => None,
+            Phase::Zoom => Some((self.a_lo, self.a_hi)),
+        }
     }
 
     /// Answers a [`Step::Phi`] request with φ at its `alpha`; returns the next request.
@@ -395,8 +431,21 @@ impl Zoom {
     /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
     /// ```
     pub fn tell_phi(&mut self, cfg: &ZoomConfig, phi: f64) -> Step {
-        let _ = (cfg, phi); // behavioural stub
-        self.pending
+        if !matches!(self.pending, Step::Phi { .. }) {
+            return self.pending;
+        }
+        self.phi_evals += 1;
+        // +inf is a failed trial and flows through the comparisons; NaN and -inf end the search.
+        if phi.is_nan() || phi == f64::NEG_INFINITY {
+            return self.finish(Reason::NonFiniteValue, self.trial, phi, None);
+        }
+        self.phi_t = phi;
+        let step = match self.phase {
+            Phase::Bracketing => self.bracketing_phi(cfg),
+            Phase::Zoom => self.zoom_phi(cfg),
+        };
+        self.pending = step;
+        step
     }
 
     /// Answers a [`Step::Dphi`] request with φ' at its `alpha`; returns the next request.
@@ -418,8 +467,32 @@ impl Zoom {
     /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
     /// ```
     pub fn tell_dphi(&mut self, cfg: &ZoomConfig, dphi: f64) -> Step {
-        let _ = (cfg, dphi); // behavioural stub
-        self.pending
+        if !matches!(self.pending, Step::Dphi { .. }) {
+            return self.pending;
+        }
+        self.dphi_evals += 1;
+        if !dphi.is_finite() {
+            return self.finish(Reason::NonFiniteValue, self.trial, self.phi_t, Some(dphi));
+        }
+        self.dphi_t = dphi;
+        // SciPy: `abs(derphi) <= -c2 * derphi0`, then the extra condition.
+        let step = if dphi.abs() <= -cfg.c2() * self.dphi0 {
+            if cfg.extra_condition() {
+                Step::ExtraCondition {
+                    point: Point {
+                        alpha: self.trial,
+                        phi: self.phi_t,
+                        dphi,
+                    },
+                }
+            } else {
+                self.finish(Reason::Converged, self.trial, self.phi_t, Some(dphi))
+            }
+        } else {
+            self.after_curvature(cfg)
+        };
+        self.pending = step;
+        step
     }
 
     /// Answers a [`Step::ExtraCondition`] request: `accept = true` accepts the strong-Wolfe point,
@@ -439,7 +512,187 @@ impl Zoom {
     /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
     /// ```
     pub fn tell_extra(&mut self, cfg: &ZoomConfig, accept: bool) -> Step {
-        let _ = (cfg, accept); // behavioural stub
-        self.pending
+        if !matches!(self.pending, Step::ExtraCondition { .. }) {
+            return self.pending;
+        }
+        let step = if accept {
+            self.finish(Reason::Converged, self.trial, self.phi_t, Some(self.dphi_t))
+        } else {
+            self.after_curvature(cfg)
+        };
+        self.pending = step;
+        step
+    }
+
+    /// Ends the search; `best` and the counts are the current ones.
+    fn finish(&mut self, reason: Reason, alpha: f64, phi: f64, dphi: Option<f64>) -> Step {
+        let done = Step::Done(Termination {
+            reason,
+            alpha,
+            phi,
+            dphi,
+            phi_evals: self.phi_evals,
+            dphi_evals: self.dphi_evals,
+            best: self.best,
+        });
+        self.pending = done;
+        done
+    }
+
+    /// The bracketing loop after φ(alpha1) arrived (`self.trial`, `self.phi_t`).
+    fn bracketing_phi(&mut self, cfg: &ZoomConfig) -> Step {
+        let (alpha1, phi_a1) = (self.trial, self.phi_t);
+        // `for i in range(maxiter)` exhausted: the last trial is returned untested.
+        if self.i >= cfg.maxiter() {
+            return self.finish(Reason::MaxIterLastTrial, alpha1, phi_a1, None);
+        }
+        if alpha1 == 0.0 {
+            return self.finish(Reason::RoundingErrors, alpha1, self.phi0, None);
+        }
+        if phi_a1 > self.phi0 + cfg.c1() * alpha1 * self.dphi0
+            || (phi_a1 >= self.phi_a0 && self.i > 0)
+        {
+            // `_zoom(alpha0, alpha1, phi_a0, phi_a1, derphi_a0, ...)`; `best` is already
+            // (alpha0, phi_a0, derphi_a0).
+            return self.enter_zoom((self.alpha0, alpha1), (self.phi_a0, phi_a1), self.dphi_a0);
+        }
+        Step::Dphi { alpha: alpha1 }
+    }
+
+    /// What follows a φ' that satisfied the curvature test but was rejected by the extra condition,
+    /// or did not satisfy it: `derphi >= 0` enters the zoom phase, else the step doubles. In the zoom
+    /// phase the bracket is updated.
+    fn after_curvature(&mut self, cfg: &ZoomConfig) -> Step {
+        match self.phase {
+            Phase::Bracketing => self.bracketing_after_curvature(cfg),
+            Phase::Zoom => self.zoom_after_curvature(),
+        }
+    }
+
+    fn bracketing_after_curvature(&mut self, cfg: &ZoomConfig) -> Step {
+        let (alpha1, phi_a1, dphi_a1) = (self.trial, self.phi_t, self.dphi_t);
+        // The last trial answered with a φ' that did not end the phase (also the low end of the
+        // zoom bracket below).
+        self.best = Point {
+            alpha: alpha1,
+            phi: phi_a1,
+            dphi: dphi_a1,
+        };
+        if dphi_a1 >= 0.0 {
+            // `_zoom(alpha1, alpha0, phi_a1, phi_a0, derphi_a1, ...)`
+            return self.enter_zoom((alpha1, self.alpha0), (phi_a1, self.phi_a0), dphi_a1);
+        }
+        let doubled = 2.0 * alpha1;
+        let alpha2 = if cfg.amax() < doubled {
+            cfg.amax()
+        } else {
+            doubled
+        };
+        if !alpha2.is_finite() {
+            return self.finish(Reason::NonFiniteStep, alpha1, phi_a1, Some(dphi_a1));
+        }
+        self.alpha0 = alpha1;
+        self.phi_a0 = phi_a1;
+        self.dphi_a0 = dphi_a1;
+        self.trial = alpha2;
+        self.i += 1;
+        Step::Phi { alpha: alpha2 }
+    }
+
+    /// Starts `_zoom` with `(a_lo, a_hi)`, `(phi_lo, phi_hi)` and `derphi_lo`, and returns its
+    /// first trial.
+    fn enter_zoom(&mut self, a: (f64, f64), phi: (f64, f64), dphi_lo: f64) -> Step {
+        self.phase = Phase::Zoom;
+        (self.a_lo, self.a_hi) = a;
+        (self.phi_lo, self.phi_hi) = phi;
+        self.dphi_lo = dphi_lo;
+        self.a_rec = 0.0;
+        self.phi_rec = self.phi0;
+        self.j = 0;
+        self.next_zoom_trial()
+    }
+
+    /// The next trial of `_zoom`: cubic (not on the first), quadratic, or bisection.
+    fn next_zoom_trial(&mut self) -> Step {
+        let dalpha = self.a_hi - self.a_lo;
+        let (a, b) = if dalpha < 0.0 {
+            (self.a_hi, self.a_lo)
+        } else {
+            (self.a_lo, self.a_hi)
+        };
+        let cchk = 0.2 * dalpha;
+        let cubic = if self.j > 0 {
+            cubicmin(
+                self.a_lo,
+                self.phi_lo,
+                self.dphi_lo,
+                self.a_hi,
+                self.phi_hi,
+                self.a_rec,
+                self.phi_rec,
+            )
+            .filter(|&x| x <= b - cchk && x >= a + cchk)
+        } else {
+            None
+        };
+        let a_j = match cubic {
+            Some(x) => x,
+            None => {
+                let qchk = 0.1 * dalpha;
+                quadmin(self.a_lo, self.phi_lo, self.dphi_lo, self.a_hi, self.phi_hi)
+                    .filter(|&x| x <= b - qchk && x >= a + qchk)
+                    .unwrap_or(self.a_lo + 0.5 * dalpha)
+            }
+        };
+        self.trial = a_j;
+        Step::Phi { alpha: a_j }
+    }
+
+    /// `_zoom` after φ(a_j) arrived.
+    fn zoom_phi(&mut self, cfg: &ZoomConfig) -> Step {
+        let (a_j, phi_aj) = (self.trial, self.phi_t);
+        if phi_aj > self.phi0 + cfg.c1() * a_j * self.dphi0 || phi_aj >= self.phi_lo {
+            self.a_rec = self.a_hi;
+            self.phi_rec = self.phi_hi;
+            self.a_hi = a_j;
+            self.phi_hi = phi_aj;
+            return self.zoom_next(a_j, phi_aj, None);
+        }
+        Step::Dphi { alpha: a_j }
+    }
+
+    /// `_zoom` after the φ' of a trial that did not end the search.
+    fn zoom_after_curvature(&mut self) -> Step {
+        let (a_j, phi_aj, dphi_aj) = (self.trial, self.phi_t, self.dphi_t);
+        if dphi_aj * (self.a_hi - self.a_lo) >= 0.0 {
+            self.a_rec = self.a_hi;
+            self.phi_rec = self.phi_hi;
+            self.a_hi = self.a_lo;
+            self.phi_hi = self.phi_lo;
+        } else {
+            self.a_rec = self.a_lo;
+            self.phi_rec = self.phi_lo;
+        }
+        self.a_lo = a_j;
+        self.phi_lo = phi_aj;
+        self.dphi_lo = dphi_aj;
+        self.best = Point {
+            alpha: a_j,
+            phi: phi_aj,
+            dphi: dphi_aj,
+        };
+        self.zoom_next(a_j, phi_aj, Some(dphi_aj))
+    }
+
+    /// `i += 1; if i > maxiter: fail`, else the next trial.
+    fn zoom_next(&mut self, a_j: f64, phi_aj: f64, dphi_aj: Option<f64>) -> Step {
+        self.j += 1;
+        if self.j > ZOOM_MAXITER {
+            return self.finish(Reason::ZoomMaxIter, a_j, phi_aj, dphi_aj);
+        }
+        self.next_zoom_trial()
     }
 }
+
+/// `_zoom`'s hard-coded `maxiter`: the search ends once the counter exceeds it, after 11 trials.
+const ZOOM_MAXITER: usize = 10;
