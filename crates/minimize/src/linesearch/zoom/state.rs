@@ -12,9 +12,9 @@
 //!   rejects non-finite inputs ([`StartError::NonFiniteStart`]) and a negative step
 //!   ([`StartError::NegativeStep`]). There is no descent check, as in SciPy: for φ'(0) ≥ 0 the
 //!   search runs anyway.
-//! - A non-finite φ or φ' ends the search with [`Reason::NonFiniteValue`]; SciPy does not inspect
-//!   values (a +inf φ fails the sufficient-decrease test and shrinks the bracket, a NaN passes
-//!   every `>` test as false).
+//! - A NaN or −inf φ and a non-finite φ' end the search with [`Reason::NonFiniteValue`]; SciPy does
+//!   not inspect values (a NaN passes every `>` test as false). A +inf φ is a failed trial, as in
+//!   SciPy: it fails the sufficient-decrease test and `a_hi` takes the trial.
 //! - The doubling of the bracketing step overflowing ends the search with
 //!   [`Reason::NonFiniteStep`]; SciPy would evaluate φ(inf).
 //! - Every termination reports `best`, the point SciPy's algorithm keeps as its low end; `pending`,
@@ -85,7 +85,8 @@ pub enum Reason {
     /// Strong Wolfe (and the extra condition, if asked) holds at `alpha`; `dphi` is `Some`.
     Converged,
     /// The bracketing loop was exhausted: `alpha` is the last trial, φ evaluated there but never
-    /// tested, `dphi = None`. SciPy returns it with "did not converge". Not a Wolfe step.
+    /// tested, `dphi = None`. SciPy returns it with "did not converge". Not a Wolfe step. The
+    /// untested `phi` may be +inf; a caller that applies the step must check.
     MaxIterLastTrial,
     /// `_zoom` was exhausted after 11 trials; SciPy returns `None`. `alpha`, `phi`, `dphi` are the
     /// last zoom trial.
@@ -96,8 +97,8 @@ pub enum Reason {
     /// The next bracketing step `2 * alpha` overflowed (`amax = +inf` and `maxiter` of 1024 or
     /// more); `alpha` is the last finite trial.
     NonFiniteStep,
-    /// φ or φ' at the last request is NaN or infinite; `best` is the last finite best, `alpha`,
-    /// `phi`, `dphi` the offending trial.
+    /// φ at the last request is NaN or −inf, or φ' is NaN or infinite (a +inf φ is a failed trial,
+    /// not this); `best` is the last finite best, `alpha`, `phi`, `dphi` the offending trial.
     NonFiniteValue,
 }
 
@@ -245,6 +246,11 @@ pub enum Phase {
 ///         Step::Done(_) => break,
 ///     };
 /// }
+/// // φ(1) = 16 and φ'(1) = -8 satisfy the strong Wolfe conditions at once
+/// let Step::Done(t) = step else { panic!("not done") };
+/// assert!(t.reason.is_converged());
+/// let d = t.dphi.expect("φ' at the step");
+/// assert!(t.phi <= phi(0.0) + 1e-4 * t.alpha * dphi(0.0) && d.abs() <= -0.9 * dphi(0.0));
 /// assert_eq!(zoom.pending(), step);
 /// # Ok::<(), minimize::linesearch::zoom::StartError>(())
 /// ```
@@ -414,8 +420,8 @@ impl Zoom {
 
     /// Answers a [`Step::Phi`] request with φ at its `alpha`; returns the next request.
     ///
-    /// A non-finite `phi` ends the search with [`Reason::NonFiniteValue`]. If `Phi` is not the
-    /// pending request the state is untouched and the pending step is returned.
+    /// A NaN or −inf `phi` ends the search with [`Reason::NonFiniteValue`]; a +inf `phi` is a failed
+    /// trial (the sufficient-decrease test fails). If `Phi` is not the pending request the state is untouched and the pending step is returned.
     ///
     /// # Examples
     ///

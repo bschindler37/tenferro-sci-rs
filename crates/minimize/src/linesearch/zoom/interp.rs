@@ -2,13 +2,14 @@
 //!
 //! Ported from SciPy v1.16.3 (b9105ccc2237f57acb1060202cd77f6dd264fb34)
 //! scipy/optimize/_linesearch.py, `_cubicmin` and `_quadmin`. Deviation: SciPy returns `None` when
-//! numpy's `errstate(divide='raise', over='raise', invalid='raise')` raises, or when the result
-//! is not finite. Here the helpers return `None` if any intermediate is non-finite, a division has
-//! a zero denominator, the radical of the cubic is negative or its leading coefficient is zero. The
-//! 2×2 `np.dot` of `_cubicmin` is written out in numpy's order. The rule differs from SciPy's on
-//! one family of inputs (a +inf function value, which SciPy's plain-float arithmetic carries
-//! through without an exception); `tests/data/zoom/README.md` lists them, and the port never
-//! reaches the call on such inputs because a non-finite value ends the search first.
+//! numpy's `errstate(divide='raise', over='raise', invalid='raise')` raises, or when the result is
+//! not finite. Here each arithmetic operation is checked the way numpy checks it: a finite nonzero
+//! number over 0 (divide), finite operands rounding to ±inf (overflow) and NaN from operands none of
+//! which is NaN (invalid, which includes the square root of a negative radical) give `None`, and so
+//! does a non-finite final result. An infinity that only propagates from an infinite input is not
+//! an error (`quadmin` with `fb = +inf` returns `a`). The 2×2 `np.dot` of `_cubicmin` is written
+//! out in numpy's order. `tests/data/zoom/README.md` lists the rows on which the rule and SciPy's
+//! own result differ, if any.
 //!
 //! These are `pub(crate)`: the zoom state machine is their only user, and their tests read
 //! `tests/data/zoom/interp.csv`.

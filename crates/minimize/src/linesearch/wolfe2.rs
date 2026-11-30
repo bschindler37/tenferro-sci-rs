@@ -16,8 +16,8 @@
 //! - The start inputs of the core are checked ([`Zoom::start`]): non-finite φ(0), φ'(0) or first
 //!   trial and a negative first trial are reported as [`Wolfe2Outcome::Error`]; SciPy has no such
 //!   check, and for φ'(0) ≥ 0 it runs anyway, as does this driver.
-//! - A non-finite φ or φ' ends the search with [`Reason::NonFiniteValue`] (SciPy does not inspect
-//!   values), and a doubling that overflows with [`Reason::NonFiniteStep`]; `alpha` is `None` for both.
+//! - A NaN or −inf φ or a non-finite φ' ends the search with [`Reason::NonFiniteValue`] (SciPy does
+//!   not inspect values; a +inf φ is a failed trial, as in SciPy), and a doubling that overflows with [`Reason::NonFiniteStep`]; `alpha` is `None` for both.
 
 use super::driver::initial_step;
 use super::more_thuente::Point;
@@ -143,7 +143,9 @@ pub struct Wolfe2Report {
 /// φ(0) and φ'(0) are evaluated if not given. If `old_phi0` is given and φ'(0) ≠ 0, the first
 /// trial step is `min(1, 1.01 * 2 (φ(0) - old_phi0) / φ'(0))` (1 if negative), else 1, then capped
 /// at `amax`. `extra_condition(alpha, phi)` is consulted at points satisfying the strong Wolfe
-/// conditions and rejects them by returning `false`.
+/// conditions and rejects them by returning `false`. There is no descent check, as in SciPy. A NaN
+/// or −inf φ and a non-finite φ' end the search ([`Reason::NonFiniteValue`]); a +inf φ is a failed
+/// trial. [`Reason::MaxIterLastTrial`] returns the last trial untested, whose φ may be +inf.
 ///
 /// # Errors
 ///

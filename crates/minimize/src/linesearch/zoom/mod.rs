@@ -48,12 +48,26 @@
 //! # Ok::<(), minimize::linesearch::zoom::StartError>(())
 //! ```
 //!
+//! # Non-finite values
+//!
+//! A `+inf` φ is a failed trial: it flows through SciPy's comparisons (the sufficient-decrease test
+//! fails, and in the zoom phase `a_hi` takes the trial), because a barrier in the function is not a
+//! broken evaluation. A NaN φ, a `-inf` φ and any non-finite φ' end the search with
+//! [`Reason::NonFiniteValue`], with the state untouched except the evaluation counts. This is a
+//! documented difference from [`MoreThuente`](crate::linesearch::MoreThuente)'s rule (#38), and from
+//! SciPy, which does not inspect values.
+//!
+//! # Descent
+//!
+//! There is no descent check, as in SciPy: for φ'(0) ≥ 0 the search runs anyway. The caller (the
+//! BFGS driver) owns the check that the direction descends.
+//!
 //! # Differences from SciPy
 //!
 //! Each is documented where it is implemented (the file of the state machine, [`ZoomConfig`], and
 //! [`scalar_search_wolfe2`](crate::linesearch::scalar_search_wolfe2)): the ask/tell inversion; `amax < 0`
-//! and NaN refused; the added [`StartError`]s; a non-finite φ or φ' ends the search
-//! ([`Reason::NonFiniteValue`]); a doubling that overflows ends it ([`Reason::NonFiniteStep`]);
+//! and NaN refused; the added [`StartError`]s; a NaN or −inf φ or a non-finite φ' ends
+//! the search ([`Reason::NonFiniteValue`]); a doubling that overflows ends it ([`Reason::NonFiniteStep`]);
 //! the report always carries φ(0); no `LineSearchWarning` (the [`Reason`] carries it). SciPy's
 //! `_zoom` safeguards use the signed `a_hi - a_lo` and this port keeps that.
 //!
