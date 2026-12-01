@@ -14,10 +14,17 @@
 //!   `Y_1(x) ≈ -2/(πx)` was `-inf` down to 3.54e-309, where it is finite. This port returns
 //!   `-(2/π)/x` in that range (the other terms are below `1e-300`); above it the result is xsf's
 //!   bit for bit (`docs/upstream-issues.md`).
+//! * Accuracy: for `x` in `[2.5, 5.5]`, `y1` evaluates an approximation about its first two
+//!   zeros, generated independently from DLMF 10.2.3 and 10.21 by `scripts/gen_y1_f64.py`.
+//!   Cephes' rational approximation for `x <= 5` is designed for an absolute error of about
+//!   `1e-15`, and neither it nor the asymptotic form above 5 is relatively accurate next to
+//!   the second zero; see `docs/upstream-issues.md`.
 
 use super::consts::{SQRT1OPI, SQRT2OPI, THPIO4};
 use super::polevl::{p1evl, polevl};
 use core::f64::consts::{FRAC_1_SQRT_2, FRAC_2_PI};
+
+mod y1_coefficients;
 
 const J1_RP: [f64; 4] = [
     -8.99971225705559398224E8,
@@ -134,6 +141,13 @@ pub(crate) fn j1(x: f64) -> f64 {
 
 /// Y1(x): `-inf` at 0, NaN for `x < 0`.
 pub(crate) fn y1(x: f64) -> f64 {
+    // Nonnegative binary64 values are ordered by their bits, so one unsigned
+    // comparison tests x in [2.5, 5.5]; negative x and NaN fall outside.
+    const START: u64 = 2.5_f64.to_bits();
+    const WIDTH: u64 = 5.5_f64.to_bits() - START;
+    if x.to_bits().wrapping_sub(START) <= WIDTH {
+        return y1_near_zeros(x);
+    }
     if x <= 5.0 {
         if x == 0.0 {
             return f64::NEG_INFINITY;
@@ -160,4 +174,22 @@ pub(crate) fn y1(x: f64) -> f64 {
     }
     let p = (w * q - p) * x.sin() - (p + w * q) * x.cos();
     p * SQRT1OPI / x.sqrt()
+}
+
+/// Y1(x) for `x` in `[2.5, 5.5]`, as `(x - r1) d q(d)`, with `r1 = 2.1971...` and
+/// `r2 = 5.4296...` the first two zeros of Y1 and `d = x - r2`.
+///
+/// The two-word `r2` keeps the sign and size of `d` next to the zero. Dividing out
+/// `x - r1` as well keeps `q` away from zero near the left edge, so Horner's rule
+/// stays well conditioned; `q` is fitted with the binary64 `r1` that the kernel
+/// subtracts. It stays out of line so that the other branches of [`y1`] compile as
+/// before.
+#[inline(never)]
+fn y1_near_zeros(x: f64) -> f64 {
+    use y1_coefficients::{FIRST_ZERO, NEAR_ZERO, ZERO_HI, ZERO_LO};
+
+    // x - ZERO_HI is exact for x >= ZERO_HI / 2 = 2.71 (Sterbenz), so next to
+    // the zero; below that it is one rounding of a value of at least 2.7.
+    let d = (x - ZERO_HI) - ZERO_LO;
+    (x - FIRST_ZERO) * d * polevl(d, &NEAR_ZERO)
 }

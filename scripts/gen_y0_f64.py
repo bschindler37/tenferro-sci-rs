@@ -23,8 +23,8 @@ import mpmath as mp
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "crates/specials/tests/data/y0_zero_f64.csv"
 COEFFICIENTS = ROOT / "crates/specials/src/xsf/j0/y0_coefficients.rs"
-INTERVAL = (3.0, 5.5)
-TERMS = 20
+INTERVAL = (2.5, 5.5)
+TERMS = 22
 
 
 def y0_zero():
@@ -74,8 +74,9 @@ def coefficients():
 def fixture():
     center = float(y0_zero())
     xs = set(neighbors(center))
-    # The edges of the interval and the switch of the Cephes kernel at 5.
-    for edge in (*INTERVAL, 5.0):
+    # The edges of the interval, the switch of the Cephes kernel at 5 and the
+    # earlier lower edge 3.
+    for edge in (*INTERVAL, 3.0, 5.0):
         xs.update(neighbors(edge))
     for k in range(8, 52):
         xs.update((center - 2.0**-k, center + 2.0**-k))
