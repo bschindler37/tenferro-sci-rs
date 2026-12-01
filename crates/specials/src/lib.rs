@@ -86,6 +86,10 @@
 //! | `ndtri(p)` | [`ndtri`] | 1e-30 |
 //! | `ndtri_exp(y)` | [`ndtri_exp`] | 1e-30 |
 //! | `fresnel(x)` | [`fresnel`](fn@fresnel) | 2e-30 (`S` and `C`) |
+//! | `ber(x)`, `bei(x)` | [`ber`], [`bei`] | `8 ε (1 + abs(x))` of `abs(ber x + i bei x)` (`ε = 2^-106`); `f64`: xsf's accuracy, down to 5e-10 next to `abs(x) = 10` (see [`ber`]) |
+//! | `ker(x)`, `kei(x)` | [`ker`], [`kei`] | `8 ε (1 + x)` of `abs(ker x + i kei x)`; `f64`: xsf's, down to 5e-10 next to `x = 10` |
+//! | `berp(x)`, `beip(x)` | [`berp`], [`beip`] | `8 ε (1 + abs(x))` of `abs(ber' x + i bei' x)`; `f64`: xsf's, down to 5e-10 next to `abs(x) = 10` |
+//! | `kerp(x)`, `keip(x)` | [`kerp`], [`keip`] | `8 ε (1 + x)` of `abs(ker' x + i kei' x)`; `f64`: xsf's, down to 5e-10 next to `x = 10` |
 //! | `owens_t(h, a)` | [`owens_t`] | `f64` only, 1e-14 (9.7e-15 measured); no `Df64` version |
 //! | `voigt_profile(x, σ, γ)` | [`voigt_profile`] | `f64` only, 5e-14 (1.1e-14 measured); no `Df64` version |
 //! | `eval_jacobi(n, α, β, x)`, integer `n` | [`eval_jacobi_int`] | 1e-28 away from zeros, in general `(n + 1) ε` times the largest term of the recurrence over the result (`α + β` not a negative integer below `-1`; NaN there) |
@@ -110,8 +114,11 @@
 //! The work and the limits of each function are in its documentation; the limits of the `f64`
 //! kernels (xsf's, with its overflow and cancellation) are in `docs/upstream-issues.md`. Not
 //! provided: the derivatives of the Legendre functions with respect to the argument (xsf's `dual`
-//! numbers; `lqn` and `lqmn` return the first derivative), the complex-argument overloads, and
-//! `sph_harm` (complex result).
+//! numbers; `lqn` and `lqmn` return the first derivative), the complex-argument overloads,
+//! `sph_harm` (complex result), and SciPy's `kelvin` (the four complex Kelvin values at once) and
+//! the Kelvin zeros (`ber_zeros`, ...). The Kelvin functions cost a fixed number of terms in
+//! `f64` (at most 60 per series, 18 asymptotic terms); in `Df64` at most 20 series terms, 75
+//! (first kind) or 92 (second kind) quadrature nodes, or at most 42 Hankel terms (13 at x = 1100).
 //!
 //! `exp2`, `exp10`, `cbrt`, `expm1` and `log1p` are `std`'s functions for
 //! `f64` (they pass xsref's tables); the crate provides them for the `Df64`
@@ -1642,6 +1649,211 @@ pub fn fresnel<T: Real>(x: T) -> (T, T) {
             (k64(s), k64(c))
         }
         Strategy::Adaptive => generic::erf::fresnel(x),
+    }
+}
+
+/// `ber x = Re I_0(x e^{iπ/4})`, the Kelvin function of the first kind (DLMF 10.61.1, order 0).
+///
+/// Even in `x`: `ber(-x) = ber(x)`. `ber(±0) = 1`, NaN at `±∞` and NaN.
+///
+/// This section covers all eight Kelvin functions: [`ber`], [`bei`], [`ker`],
+/// [`kei`] and the derivatives [`berp`], [`beip`], [`kerp`], [`keip`]. Each
+/// belongs to a complex pair, `ber x + i bei x = I_0(x e^{iπ/4})`,
+/// `ker x + i kei x = K_0(x e^{iπ/4})`, and the derivatives of these. Both
+/// strategies compute the pair together, so their error is a fraction of the
+/// modulus of the pair (for example `abs(ber x + i bei x)`), relative to the
+/// function itself only away from its zeros, and relative to the function
+/// itself for `abs(x) < 1`.
+///
+/// * **`f64`** runs xsf's `klvna` (Zhang and Jin): power series for
+///   `abs(x) < 10`, and asymptotic sums of 18 terms above, 10 terms from
+///   `abs(x) = 40`. The accuracy is xsf's: a few `ε` below `abs(x) = 1`; the
+///   series of `ker`, `kei`, `kerp`, `keip` cancel by up to `e^{1.71 x}`,
+///   which reaches about 5e-10 of the modulus at `x = 9.9`; the 18-term
+///   sums leave out up to about 5e-10 just above 10, falling to rounding
+///   (about `ε x`) beyond `x ≈ 20`. The tests assert the bound of each regime
+///   (`tests/kelvin.rs`, `f64_tolerance`).
+/// * **`Df64`** (feature `xprec`) runs algorithms written from the DLMF:
+///   the power series for `abs(x) <= 2`; the integrals DLMF 10.32.3 (`I_ν`) and
+///   10.32.8 (`K_ν`) by the trapezoidal rule for `2 < abs(x) < 50`; the Hankel
+///   expansion DLMF 10.40.2 with the connection formula 10.34.2 from 50. The
+///   error is below `8 ε (1 + abs(x))` of the modulus, `ε = 2^-106` (about
+///   `1e-31 (1 + abs(x))`): the phase and the exponent `x/√2` carry a relative
+///   rounding error `ε`.
+///
+/// `ber`, `bei`, `berp`, `beip` grow like `e^{x/√2}/√(2πx)` and overflow to
+/// `±∞` above `abs(x) ≈ 1010` (up to `f64::MAX`; xsf gives NaN beyond
+/// `f64::MAX / (2π)`); `ker`, `kei`, `kerp`, `keip` decay like `e^{-x/√2}`, are
+/// subnormal from `x ≈ 997` and 0 from `x ≈ 1050`. For
+/// `abs(x) >= 1100` the `Df64` path returns the `f64` kernel's `±∞` or `±0`.
+/// The sign there is that of the phase `x/√2` rounded to `f64`, which is
+/// meaningless once its rounding error approaches π (`abs(x) ≳ 1e15`).
+/// Where xsf's intermediate `e^{x/√2}` overflows (`1003.78 < abs(x) < 1010`)
+/// or its `log(x/2)` rounds (subnormal `x`), or its `1/√(2πx)` rounds to 0
+/// (`abs(x) > f64::MAX / (2π)`), the `f64` path returns the
+/// finite value instead of xsf's `±∞` or NaN, and `keip` keeps the term `x/4`
+/// that xsf loses once `x²/4` is subnormal (`x < 2.98e-154`; 7.2e-4 relative at
+/// `x = 1e-300`); see `docs/upstream-issues.md`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::ber;
+///
+/// assert!((ber(2.0_f64) - 0.7517341827138082).abs() < 1e-15);
+/// assert_eq!(ber(-2.0_f64), ber(2.0_f64));
+/// ```
+pub fn ber<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::ber(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::ber(x),
+    }
+}
+
+/// `bei x = Im I_0(x e^{iπ/4})`, the Kelvin function of the first kind (DLMF 10.61.1, order 0).
+///
+/// Even in `x`. `bei(±0) = +0`, NaN at `±∞` and NaN.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::bei;
+///
+/// assert!((bei(2.0_f64) - 0.9722916273066613).abs() < 1e-15);
+/// assert_eq!(bei(-2.0_f64), bei(2.0_f64));
+/// ```
+pub fn bei<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::bei(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::bei(x),
+    }
+}
+
+/// `ker x = Re K_0(x e^{iπ/4})`, the Kelvin function of the second kind (DLMF 10.61.2, order 0).
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `ker(±0) = +∞` (the logarithmic singularity), `ker(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::ker;
+///
+/// assert!((ker(2.0_f64) - -0.04166451399150947).abs() < 1e-15);
+/// assert!(ker(-1.0_f64).is_nan());
+/// ```
+pub fn ker<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::ker(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::ker(x),
+    }
+}
+
+/// `kei x = Im K_0(x e^{iπ/4})`, the Kelvin function of the second kind (DLMF 10.61.2, order 0).
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `kei(±0) = -π/4`, `kei(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::kei;
+///
+/// assert!((kei(2.0_f64) - -0.20240006776470432).abs() < 1e-15);
+/// assert!(kei(-1.0_f64).is_nan());
+/// ```
+pub fn kei<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::kei(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::kei(x),
+    }
+}
+
+/// `ber' x`, the derivative of [`ber`].
+///
+/// Odd in `x`: `berp(-x) = -berp(x)`, with `berp(-0) = +0` as in SciPy. NaN at `±∞` and NaN.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::berp;
+///
+/// assert!((berp(2.0_f64) - -0.4930671247094391).abs() < 1e-15);
+/// assert_eq!(berp(-2.0_f64), -berp(2.0_f64));
+/// ```
+pub fn berp<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::berp(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::berp(x),
+    }
+}
+
+/// `bei' x`, the derivative of [`bei`].
+///
+/// Odd in `x`, with `beip(-0) = +0` as in SciPy. NaN at `±∞` and NaN.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::beip;
+///
+/// assert!((beip(2.0_f64) - 0.9170136133840363).abs() < 1e-15);
+/// assert_eq!(beip(-2.0_f64), -beip(2.0_f64));
+/// ```
+pub fn beip<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::beip(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::beip(x),
+    }
+}
+
+/// `ker' x`, the derivative of [`ker`].
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `kerp(±0) = -∞` (`ker' x ≈ -1/x`, which overflows below `x ≈ 5.6e-309`), `kerp(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::kerp;
+///
+/// assert!((kerp(2.0_f64) - -0.10660096588105264).abs() < 1e-15);
+/// assert!(kerp(-1.0_f64).is_nan());
+/// ```
+pub fn kerp<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::kerp(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::kerp(x),
+    }
+}
+
+/// `kei' x`, the derivative of [`kei`].
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `keip(±0) = +0`, `keip(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::keip;
+///
+/// assert!((keip(2.0_f64) - 0.21980790991960536).abs() < 1e-15);
+/// assert!(keip(-1.0_f64).is_nan());
+/// ```
+pub fn keip<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::keip(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::keip(x),
     }
 }
 

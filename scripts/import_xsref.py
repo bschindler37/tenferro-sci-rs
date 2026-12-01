@@ -25,6 +25,7 @@ regenerating it is a separate commit).
 from __future__ import annotations
 
 import datetime
+import functools
 import math
 from fractions import Fraction
 import subprocess
@@ -594,6 +595,55 @@ def ref_fresnel_c(x):
     return _fresnel(x, "c")
 
 
+# Kelvin functions (#66).
+
+
+@functools.lru_cache(maxsize=None)
+def _kelvin_at(x, prec):
+    """(ber, bei, ker, kei, ber', bei', ker', kei') of x > 0 at `prec` bits. Cached: the eight
+    tables share their inputs. The same reference as `gen_specials_reference.py`, which checks it
+    against independent formulas at its own points (not at the xsref points): for x <= 2 mpmath's real ber, bei, ker, kei of orders 0 and 1,
+    the derivatives by DLMF 10.63.1 (sqrt(2) ber' = ber_1 + bei_1, sqrt(2) bei' = bei_1 - ber_1,
+    sqrt(2) ker' = ker_1 + kei_1, sqrt(2) kei' = kei_1 - ker_1) at a precision raised by
+    2 log2(1/x) bits for their cancellation; above, the modified Bessel functions at
+    z = x e^(i pi/4): ber + i bei = I_0(z), ker + i kei = K_0(z) (DLMF 10.61.1-2),
+    ber' + i bei' = e^(i pi/4) I_1(z), ker' + i kei' = -e^(i pi/4) K_1(z) (DLMF 10.29.2-3).
+    (mpmath's complex besselk loses the smaller part of a pair at small x.)"""
+    x = mp.mpf(x)
+    if x <= 2:
+        with mp.workprec(prec + 2 * max(0, -mp.mag(x)) + 20):
+            s2 = mp.sqrt(2)
+            b1, i1, k1, j1 = mp.ber(1, x), mp.bei(1, x), mp.ker(1, x), mp.kei(1, x)
+            v = (mp.ber(0, x), mp.bei(0, x), mp.ker(0, x), mp.kei(0, x), (b1 + i1) / s2, (i1 - b1) / s2, (k1 + j1) / s2, (j1 - k1) / s2)
+        with mp.workprec(prec):
+            return tuple(+t for t in v)
+    with mp.workprec(prec):
+        e4 = mp.mpc(1, 1) / mp.sqrt(2)
+        z = x * e4
+        i0, i1 = mp.besseli(0, z), mp.besseli(1, z)
+        k0, k1 = mp.besselk(0, z), mp.besselk(1, z)
+        bp, kp = e4 * i1, -e4 * k1
+        return (i0.real, i0.imag, k0.real, k0.imag, bp.real, bp.imag, kp.real, kp.imag)
+
+
+def _kelvin_ref(k):
+    """Output k of _kelvin_at. ber, bei are even and ber', bei' odd; ker, kei, ker', kei' are
+    undefined (NaN in xsf) for x < 0, and infinite at 0 except kei(0) = -pi/4, kei'(0) = 0."""
+
+    def ref(x):
+        if x == 0:
+            return [mp.mpf(1), mp.mpf(0), None, -mp.pi / 4, mp.mpf(0), mp.mpf(0), None, mp.mpf(0)][k]
+        if x < 0:
+            if k >= 2 and k not in (4, 5):
+                return None
+            v = _kelvin_at(-mp.mpf(x), mp.mp.prec)[k]
+            return -v if k in (4, 5) else v
+        return _kelvin_at(mp.mpf(x), mp.mp.prec)[k]
+
+    ref.__name__ = f"ref_kelvin_{k}"
+    return ref
+
+
 # (crate name, xsref name, signature, reference, output column)
 FUNCS = [
     ("gamma", "gamma", "d-d", ref_gamma, 0),
@@ -654,6 +704,15 @@ FUNCS = [
     ("owens_t", "owens_t", "d_d-d", ref_owens_t, 0),
     ("fresnel_s", "fresnel", "d-d_d", ref_fresnel_s, 0),
     ("fresnel_c", "fresnel", "d-d_d", ref_fresnel_c, 1),
+    # Kelvin functions (#66).
+    ("ber", "ber", "d-d", _kelvin_ref(0), 0),
+    ("bei", "bei", "d-d", _kelvin_ref(1), 0),
+    ("ker", "ker", "d-d", _kelvin_ref(2), 0),
+    ("kei", "kei", "d-d", _kelvin_ref(3), 0),
+    ("berp", "berp", "d-d", _kelvin_ref(4), 0),
+    ("beip", "beip", "d-d", _kelvin_ref(5), 0),
+    ("kerp", "kerp", "d-d", _kelvin_ref(6), 0),
+    ("keip", "keip", "d-d", _kelvin_ref(7), 0),
 ]
 
 

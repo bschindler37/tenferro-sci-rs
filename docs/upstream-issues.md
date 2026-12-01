@@ -903,3 +903,45 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Evidence** (mpmath 1.4.1; `crates/specials/tests/data/finite_values.csv`, `scripts/gen_finite_values_61.py`): `binom(171, 1e15)` NaN (true 0; `Gamma(172)` is infinite and multiplies `sin(pi (k - n)) = 0`), `lbeta(1e308, 1e308)` NaN (`lgam(a + b)` overflows; true -1.386e308), `radian(0, MAX, 0)` inf (`60 m` overflows; true 5.229e304), `elliprc(0, MAX)` and `elliprf(1e-300, MAX, 1e300)` NaN (the centroid `(x + y + z)/3` overflows; true 1.17e-154, 8.12e-154), `ellipkinc`/`ellipeinc(1e-300, 1e300)` NaN (`m > 1` is rejected, `m sin^2 phi = 1e-300`; true 1e-300), `pmv(100, 150, 0.5)` NaN (`rg * r0` is `inf * tiny`; true -8.901446546425105e212), `eval_chebyt_int(0, MAX)` NaN (`2 x` overflows and `inf * 0`; true 1), `eval_gegenbauer_int(2, -0.5, 0.5)` NaN (normalization `binom(n + 2 alpha - 1, n)` is 0 and `k + 2 alpha` is 0; true 0.375), `zeta(1e100, 2)` NaN (every term underflows, `0/0`; true 0).
 - **Upstream:** not reported.
 - **Here:** `f64` returns the value in each case (see the changelog entry and `tests/finite_values.rs`); where the correct result is still NaN it is NaN (`binom` of a negative integer `n`, `ellipkinc` with `m sin^2 phi > 1`, `pmv` with `|x| > 1`, `zeta(s < 1)`), and the poles stay infinite (`lbeta(-1, 2)`, `zeta(1, q)`). `eval_gegenbauer_int` with `2 alpha <= -n` (a negative-integer `binom` top) stays NaN as in xsf and SciPy, although the value exists by continuity in `alpha`; not changed here. Not fixed on `Df64`: `lbeta`, `binom` and `elliprf` near `f64::MAX` (the double-double arithmetic itself overflows there).
+
+## scipy/xsf: Kelvin functions are NaN, infinite or inaccurate at subnormal `x`, overflow early, and are NaN at `+inf`
+
+- **Affects:** xsf `31177fd9` `include/xsf/cpu/kelvin.h` (`klvna`) and SciPy 1.16.3 (`ber`, `bei`, `ker`, `kei`,
+  `berp`, `beip`, `kerp`, `keip`); found while porting them for tensor4all/tenferro-sci-rs#66.
+- **Evidence** (SciPy 1.16.3; mpmath 1.3.0 `besselk`/`besseli` at `x e^{iπ/4}`, `crates/specials/tests/data/ker.csv` and
+  the other Kelvin reference files):
+  - `klvna` takes `log(x / 2.0)`. At the smallest subnormal `x / 2` is 0: `ker(5e-324)` is `inf` (true
+    744.556), `kei`, `kerp`, `keip` are NaN (true `-π/4`, `-inf` by overflow, 1.84e-321). Where `x / 2` rounds
+    (an odd subnormal mantissa) the logarithm is off: `ker(1.5e-323) = 743.1697` (true 743.4574, 3.9e-4).
+  - `kei'` at subnormal `x` multiplies `log(x/2) + γ ≈ -744` by `dei = 0.5 x` rounded to the subnormal grid,
+    an error of up to 372 units of the smallest subnormal.
+  - `kei'` subtracts `bei x / x` with `bei x = x²/4` computed in `f64`: it is subnormal below `x = 2.98e-154`
+    (keeping fewer bits) and 0 below about `3e-162`, where the term `x/4` is lost.
+    `keip(1e-300) = 3.4594572970693608e-298` in SciPy; the value is `3.4569572970693607e-298` (`7.2e-4`).
+  - The asymptotic branch evaluates `e^{x/√2}` before multiplying by `1/√(2πx)`: it overflows from
+    `x = 1003.78` while `ber`, `bei`, `berp`, `beip` are finite up to `x ≈ 1010`
+    (`ber(1005) = inf`, true value `5.18e306`).
+  - At `x = +inf` every function is NaN (`0 · inf`); `ker`, `kei`, `kerp`, `keip` tend to 0. Beyond
+    `x = f64::MAX / (2π) ≈ 2.86e307` the factor `1/√(2πx)` is 0 and `ber`, `bei`, `berp`, `beip` are NaN
+    where they overflow.
+- **Upstream:** not reported.
+- **Here:** the `f64` port (`src/xsf/kelvin.rs`) returns the values: `ln x - ln 2` when `x / 2` rounds,
+  `kei'` below `2^-1021` from its leading terms, `bei x / x = x/4` once `x²/4` is subnormal (`x < 2.98e-154`), `e^{x/√2}` applied as two halves when it overflows (only results that
+  were `±inf` change), `1/√(2π)/√x` beyond `f64::MAX / (2π)`, and `+0` for the second kind at `+inf`. `tests/kelvin.rs` checks them against mpmath
+  and skips the SciPy comparison there (`scipy_comparable`); `kelvin_special_values.csv` records SciPy's NaN at
+  `+inf` next to the crate's 0. Not changed: the sign of `±inf` (first kind) and `±0` (second kind) beyond
+  the overflow and underflow, which follows the `f64` phase `x/√2` and is meaningless from `x ≈ 1e15`, and
+  xsf's accuracy (5e-10 of the modulus next to `x = 10`, see `ber`).
+
+## scipy/xsref: wrong `kei` references
+
+- **Affects:** xsref `c5fde949`, `tables/scipy_special_tests/kei/*_d-d.parquet`: 117 rows with an infinite
+  tolerance in every platform column.
+- **Evidence:** the reference is `-inf` at `x = 0`, where `kei(0) = -π/4` (DLMF 10.65.2), and at the 116
+  inputs from `x = 1273.03` up, where `kei x` is below `e^{-900}` and rounds to `±0`
+  (`kei(1273.0302092807208)` is `-0.0` in xsf and SciPy; mpmath: `-3.56e-393`). `ker` at the same inputs
+  has `±0` references.
+- **Upstream:** not reported.
+- **Here:** `scripts/import_xsref.py` stores mpmath's value next to xsref's; `tests/kelvin.rs` keeps xsf's
+  criterion on these rows (which passes with the infinite tolerance) and checks the `f64` result against the
+  mpmath values (`f64_kei_is_accurate_where_xsref_is_not`).

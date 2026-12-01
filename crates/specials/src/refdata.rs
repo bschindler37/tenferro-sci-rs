@@ -169,6 +169,14 @@ pub fn data(name: &str) -> (&'static str, usize) {
         "lqn_d" => (include_str!("../tests/data/lqn_d.csv"), 2),
         "lqmn" => (include_str!("../tests/data/lqmn.csv"), 3),
         "lqmn_d" => (include_str!("../tests/data/lqmn_d.csv"), 3),
+        "ber" => (include_str!("../tests/data/ber.csv"), 1),
+        "bei" => (include_str!("../tests/data/bei.csv"), 1),
+        "ker" => (include_str!("../tests/data/ker.csv"), 1),
+        "kei" => (include_str!("../tests/data/kei.csv"), 1),
+        "berp" => (include_str!("../tests/data/berp.csv"), 1),
+        "beip" => (include_str!("../tests/data/beip.csv"), 1),
+        "kerp" => (include_str!("../tests/data/kerp.csv"), 1),
+        "keip" => (include_str!("../tests/data/keip.csv"), 1),
         _ => panic!("no reference data for {name}"),
     }
 }
@@ -232,6 +240,20 @@ pub fn erf_special_values() -> Vec<(String, Vec<f64>, f64, f64)> {
                 .map(|s| num(s))
                 .collect();
             (f[0].to_string(), args, num(f[4]), num(f[5]))
+        })
+        .collect()
+}
+
+/// The exact results of the Kelvin functions (#66): `(function, x, expected, scipy)`,
+/// with signed zeros. `expected` is SciPy's value except where the crate
+/// deliberately differs (`xsf_kelvin_rules` in `scripts/gen_specials_reference.py`).
+pub fn kelvin_special_values() -> Vec<(String, f64, f64, f64)> {
+    include_str!("../tests/data/kelvin_special_values.csv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            (f[0].to_string(), num(f[1]), num(f[4]), num(f[5]))
         })
         .collect()
 }
@@ -405,6 +427,14 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
         "owens_t" => (include_str!("../tests/data/xsref/owens_t.csv"), 2),
         "voigt_profile" => (include_str!("../tests/data/xsref/voigt_profile.csv"), 3),
         "pmv" => (include_str!("../tests/data/xsref/pmv.csv"), 3),
+        "ber" => (include_str!("../tests/data/xsref/ber.csv"), 1),
+        "bei" => (include_str!("../tests/data/xsref/bei.csv"), 1),
+        "ker" => (include_str!("../tests/data/xsref/ker.csv"), 1),
+        "kei" => (include_str!("../tests/data/xsref/kei.csv"), 1),
+        "berp" => (include_str!("../tests/data/xsref/berp.csv"), 1),
+        "beip" => (include_str!("../tests/data/xsref/beip.csv"), 1),
+        "kerp" => (include_str!("../tests/data/xsref/kerp.csv"), 1),
+        "keip" => (include_str!("../tests/data/xsref/keip.csv"), 1),
         _ => panic!("no xsref table for {name}"),
     };
     text.lines()
