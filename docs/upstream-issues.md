@@ -1011,6 +1011,26 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   (`Y_2` overflows). The `Df64` `Y_1` had `f64` accuracy in the same range (the double-double
   division of `2/π` by `x` overflows) and now scales the quotient by `2^600`.
 
+## scipy/xsf: `y0` loses its sign next to its second zero and is accurate to only 1e-15 on `[3, 5]`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/j0.h` (`y0`), SciPy
+  1.16.3 (`scipy.special.y0`), and the `f64` port before the fix. For `x <= 5`, `y0` is the
+  rational function `YP / YQ` plus `(2/pi) ln(x) J0(x)`; Cephes designed `YP / YQ` for an
+  absolute error (its own figure is 1.3e-15).
+- **Evidence:** at `x = 3.957678419314858`, the binary64 input nearest the second zero, xsf,
+  SciPy and the port return `0.0`; mpmath and Arb round to `-4.3331064642935194e-17`. Its
+  neighbours have the wrong sign or up to 5.2e-16 of absolute error. On `[3, 5.5]` the error
+  reaches 27 ULP of the amplitude `sqrt(2/(pi x))`, against at most 1 for Boost.Math
+  and 3 for Julia SpecialFunctions and GSL (tenferro-sci-benchmark harness, 2026-12-01).
+- **Here:** `xsf/j0.rs` evaluates `y0` on `[3, 5.5]` as `d * (Y0(r + d) / d)` with a
+  two-word root `r` and a degree-19 polynomial in `d` (`scripts/gen_y0_f64.py`, from DLMF
+  10.2.3 and 10.21). Against Arb, 247,609 inputs of the interval are within 2 ULP and of the
+  right sign; the 1,066,511 campaign inputs outside it return the same bits as before.
+  `tests/y0_f64.rs` checks the zero, its neighbourhood and the edges. The SciPy parity check
+  of `tests/reference.rs` skips `y0` within 1e-14 of the zero, where SciPy's absolute error
+  exceeds the value.
+- **Upstream:** not reported.
+
 ## scipy/xsf: `yn(n, x)` is `-inf` above the overflow point of `Y_n`, where `Y_n(x)` is finite
 
 - **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`); unchanged on xsf `main` `45447c5`.

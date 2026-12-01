@@ -10,10 +10,18 @@
 //! 2000 by Stephen L. Moshier; C++ translation by SciPy developers (2024).
 //!
 //! Deviation from upstream: NaN and infinities instead of `sf_error`.
+//!
+//! Deviation (accuracy): for `x` in `[3, 5.5]`, `y0` evaluates an approximation
+//! about its second zero, generated independently from DLMF 10.2.3 and 10.21 by
+//! `scripts/gen_y0_f64.py`. Cephes' rational approximation there is designed for
+//! an absolute error of about `1e-15` and loses the sign next to the zero; see
+//! `docs/upstream-issues.md`.
 
 use super::consts::{SQRT1OPI, SQRT2OPI};
 use super::polevl::{p1evl, polevl};
 use core::f64::consts::{FRAC_2_PI, FRAC_PI_4};
+
+mod y0_coefficients;
 
 // Note: all coefficients satisfy the relative error criterion except YP, YQ,
 // which are designed for absolute error.
@@ -144,6 +152,13 @@ pub(crate) fn j0(mut x: f64) -> f64 {
 /// `y0(x) - 2 log(x) j0(x) / pi`, whose value at 0 is
 /// `2 (log(0.5) + EUL) / pi = 0.073804295108687225`.
 pub(crate) fn y0(x: f64) -> f64 {
+    // Nonnegative binary64 values are ordered by their bits, so one unsigned
+    // comparison tests x in [3, 5.5]; negative x and NaN fall outside.
+    const START: u64 = 3.0_f64.to_bits();
+    const WIDTH: u64 = 5.5_f64.to_bits() - START;
+    if x.to_bits().wrapping_sub(START) <= WIDTH {
+        return y0_near_second_zero(x);
+    }
     if x <= 5.0 {
         if x == 0.0 {
             return f64::NEG_INFINITY;
@@ -171,4 +186,20 @@ pub(crate) fn y0(x: f64) -> f64 {
     }
     let p = (w * q - p) * x.cos() + (p + w * q) * x.sin();
     p * SQRT1OPI / x.sqrt()
+}
+
+/// Y0(x) for `x` in `[3, 5.5]`, as `d * (Y0(r + d) / d)` about the second zero
+/// `r = 3.9576...` of Y0.
+///
+/// The two-word root keeps the sign and size of `d` next to `r`, and the
+/// quotient is smooth and bounded away from zero on the interval (it is
+/// `Y0'(r) = -Y1(r)` at `d = 0`). It stays out of line so that the other
+/// branches of [`y0`] compile as before.
+#[inline(never)]
+fn y0_near_second_zero(x: f64) -> f64 {
+    use y0_coefficients::{NEAR_ZERO, ZERO_HI, ZERO_LO};
+
+    // x - ZERO_HI is exact on [3, 5.5] (Sterbenz: ZERO_HI / 2 <= x <= 2 ZERO_HI).
+    let d = (x - ZERO_HI) - ZERO_LO;
+    d * polevl(d, &NEAR_ZERO)
 }

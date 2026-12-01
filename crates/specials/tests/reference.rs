@@ -220,7 +220,10 @@ fn scipy_comparable(name: &str, a: &[f64]) -> bool {
         // SciPy 1.16.3 predates xsf's fixes of the large-argument tails of j0, y0, j1, y1
         // (gh-25199 family: x >= 10 lost digits, 3e-13 at j0(123456.789)) and of i0, i1 near
         // the overflow threshold (scipy/scipy#25823, #25824: inf above 709.78).
-        "j0" | "j1" | "y0" | "y1" => a[0].abs() < 10.0,
+        // Its y0 is accurate to about 1e-15 absolute for x <= 5, more than |Y0| within 1e-14 of
+        // the second zero 3.9577 (0 at the nearest input; `docs/upstream-issues.md`).
+        "y0" => a[0].abs() < 10.0 && (a[0] - 3.957678419314858).abs() >= 1e-14,
+        "j0" | "j1" | "y1" => a[0].abs() < 10.0,
         "i0" | "i1" => a[0].abs() < 709.0,
         // SciPy 1.16.3 returns 0 for kn(n, x >= 700) where K_n(x) is 5e-306 (an overflow
         // test of its AMOS wrapper, `docs/upstream-issues.md`), and its yn for x >= 710 has
