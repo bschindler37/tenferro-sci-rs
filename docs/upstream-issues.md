@@ -897,6 +897,29 @@ cases:
   1 ULP; `tests/expn_f64.rs` checks the depth boundaries against quadrature.
 - **Upstream:** not reported.
 
+## scipy/xsf: the power series of `expn` loses up to 20 ULP for `x <= 1`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`, and
+  SciPy 1.16.3, for `2 <= n <= 50` and `0 < x <= 1`.
+- **Evidence:** the kernel sums the power series of DLMF 8.19.8 forward in binary64. The
+  series alternates and, for small `n`, cancels against `(-x)^(n-1) / (n-1)! (psi(n) - ln x)`;
+  the sum of the absolute terms reaches 3.85 times the value (`n = 2`, next to `x = 1`).
+  Against Arb on about 18,500 dense inputs per order the error reaches 20 ULP at `n = 2` and
+  `3`, 18 at `n = 4` and 5 to 9 at the other orders up to 50, the worst next to `x = 1`
+  (`E_2(0.7418979293761376)` is 17 ULP off). With the summation done exactly 2 to 7 ULP remain,
+  from the rounding of the leading terms. SciPy 1.16.3 returns the same bits as the port before
+  the fix on 28,000 inputs of `(0, 1]` (`n` = 2, 3, 4, 5, 10, 20, 50). Boost.Math, which
+  promotes to long double, stays within 0.58 ULP at `n = 2`, `3`.
+- **Here:** `xsf/expn.rs` (`expn_series`) evaluates the series as one polynomial in `-x` by
+  Horner's rule, with its coefficients from tables of `1/k!`, `1/m` and `psi(n)` in two words
+  (`scripts/gen_expn_f64.py`, no division), the number of terms by the binade of `x`, and the
+  last four, two or one steps in two words on `[1/2, 1]`, `[1/4, 1/2)` and `[1/8, 1/4)`.
+  Against Arb every order from 2 to 50 is within 2 ULP (1 on all but two of them), and the
+  campaign grids within 1; it is also 1.2 to 9 times faster except on `[1/2, 1]` at `n = 2`
+  and `3` (1.00 to 1.02 times the time). `tests/expn_f64.rs` checks 460 inputs against
+  quadrature.
+- **Upstream:** not reported.
+
 ## mpmath 1.3.0: `expint(n, x)` is not reliable for large `n x`
 
 - **Affects:** mpmath 1.3.0, `mpmath.expint(n, x)` (integer `n`).
