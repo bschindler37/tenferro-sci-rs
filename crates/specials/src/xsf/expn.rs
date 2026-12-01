@@ -6,6 +6,9 @@
 //! translation by SciPy developers (2024); the asymptotic expansion for large
 //! `n` (DLMF 8.20(ii)) and the subnormal handling are SciPy changes.
 //!
+//! For `2 <= n <= 50` and `x > 1` the contracted continued fraction from
+//! DLMF 8.19.17 is evaluated backward to limit accumulated roundoff.
+//!
 //! Deviation (bug fix): the large-`n` expansion (`n > 50`, DLMF 8.20(ii)) no longer stops
 //! on a single small term, because `A_2(1/2) = 0` ended the sum before its real terms at
 //! `x = n/2`; SciPy 1.16.3 and xsf have the error (see `expn_large_n` and
@@ -163,15 +166,58 @@ fn expn_large_n(n: i64, x: f64) -> f64 {
     if x > MAXLOG {
         return expn_mul_exp(res / (lambda + 1.0) / p, -x);
     }
-    let expfac = (-lambda * p).exp() / (lambda + 1.0) / p;
+    // The exponential depends on the original x. Reconstructing it as
+    // lambda * p lets the rounding in x / p perturb exp(-x).
+    let expfac = (-x).exp() / (lambda + 1.0) / p;
     expfac * res
+}
+
+/// Denominator of the contracted continued fraction for `e^x E_n(x)`.
+fn expn_denominator(n: f64, x: f64) -> f64 {
+    let depth = if x <= 4.0 {
+        // The slowest convergence is near x = 1 at low orders.
+        let by_x: i32 = if x <= 1.5 {
+            96
+        } else if x <= 2.0 {
+            72
+        } else if x <= 3.0 {
+            60
+        } else {
+            44
+        };
+        let by_order = if n <= 5.0 {
+            96
+        } else if n <= 12.0 {
+            84
+        } else if n <= 24.0 {
+            52
+        } else {
+            34
+        };
+        by_x.min(by_order)
+    } else if x <= 16.0 {
+        32
+    } else if x <= 64.0 {
+        16
+    } else if x <= 400.0 {
+        8
+    } else {
+        5
+    };
+    let b0 = x + n;
+    let mut j = f64::from(depth);
+    let mut f = b0 + 2.0 * j;
+    for _ in 0..depth {
+        let a = j * (n + j - 1.0);
+        j -= 1.0;
+        f = (b0 + 2.0 * j) - a / f;
+    }
+    f
 }
 
 /// Eₙ(x): `+∞` at `x = 0` for `n < 2`, `0` where the result underflows, NaN for
 /// `n < 0`, `x < 0` and NaN.
 pub(crate) fn expn(n: i64, x: f64) -> f64 {
-    const BIG: f64 = 1.44115188075855872E+17;
-
     if n == 1 {
         return exp1(x);
     }
@@ -208,56 +254,12 @@ pub(crate) fn expn(n: i64, x: f64) -> f64 {
 
     // Continued fraction, DLMF 8.19.17
     if x > 1.0 {
-        let nf = n as f64;
-        let mut k: i64 = 1;
-        let mut pkm2 = 1.0;
-        let mut qkm2 = x;
-        let mut pkm1 = 1.0;
-        let mut qkm1 = x + nf;
-        let mut ans = pkm1 / qkm1;
-        let mut t;
-
-        loop {
-            k += 1;
-            let (yk, xk);
-            if k & 1 != 0 {
-                yk = 1.0;
-                xk = (n + (k - 1) / 2) as f64;
-            } else {
-                yk = x;
-                xk = (k / 2) as f64;
-            }
-            let pk = pkm1 * yk + pkm2 * xk;
-            let qk = qkm1 * yk + qkm2 * xk;
-            if qk != 0.0 {
-                let r = pk / qk;
-                t = ((ans - r) / r).abs();
-                ans = r;
-            } else {
-                t = 1.0;
-            }
-            pkm2 = pkm1;
-            pkm1 = pk;
-            qkm2 = qkm1;
-            qkm1 = qk;
-            if pk.abs() > BIG {
-                pkm2 /= BIG;
-                pkm1 /= BIG;
-                qkm2 /= BIG;
-                qkm1 /= BIG;
-            }
-            // `while (t > MACHEP)` of the C++ loop: a NaN `t` ends it.
-            let again = t > MACHEP;
-            if !again {
-                break;
-            }
-        }
-
+        let denominator = expn_denominator(n as f64, x);
         if x > MAXLOG {
-            return expn_mul_exp(ans, -x);
+            return expn_mul_exp(1.0 / denominator, -x);
         }
-        ans *= (-x).exp();
-        return ans;
+        // One division instead of a reciprocal and a product saves a rounding.
+        return (-x).exp() / denominator;
     }
 
     // Power series expansion for 2 <= n <= 50, DLMF 8.19.8.

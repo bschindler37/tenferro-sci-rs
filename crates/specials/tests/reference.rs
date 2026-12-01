@@ -203,10 +203,6 @@ fn f64_tolerance(name: &str, a: &[f64], tol: f64) -> f64 {
             tol.max(3.0 * f64::EPSILON * l)
         }
         "stirling2" if a[0] > 219.0 => 2e-6,
-        // The large-n expansion of expn (n > 50) forms exp(-lambda n) from the rounded product
-        // lambda n, so its error is a few eps x (3.1e-15 at (51, 25.5); the xsref row (51, 494)
-        // has 5.7e-14, within its own tolerance).
-        "expn" if a[0] > 50.0 => tol.max(4.0 * f64::EPSILON * a[1]),
         _ => tol,
     }
 }

@@ -840,6 +840,36 @@ cases:
   `n = 51, 60, 100, 200, 500` are checked against mpmath for both types; the SciPy parity check
   skips `abs(x/n - 1/2) < 1e-9` for `n > 50` (`scipy_comparable` in `tests/reference.rs`).
 
+## scipy/xsf: the rounded exponent in `expn` loses precision for large orders
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`,
+  `detail::expn_large_n`. The large-order expansion evaluates `exp(-(x / n) * n)` in
+  its ordinary range. In DLMF 8.20(ii), the factor is `exp(-x)`.
+- **Evidence:** for `n = 200` and `x = 0x1.b5d9dbc709b60p+8`, reconstructing the exponent
+  shifts it by `-2^-44`. The old Rust port returns `1.0945015694946423e-193`, 513 binary64
+  steps from `1.0945015694947047e-193` (rounded mpmath quadrature, cross-checked with Arb).
+- **Here:** `xsf/expn.rs` evaluates `exp(-x)` directly. `tests/expn_f64.rs` checks the
+  reproducer, the order switch, neighbours of `x = n/2` and underflow against
+  `scripts/gen_expn_f64.py`'s quadrature. The mpmath comparison in `tests/reference.rs`
+  uses the ordinary `2e-15` relative bound for the large-order rows again.
+- **Upstream:** not reported.
+
+## scipy/xsf: the forward continued fraction in `expn` accumulates rounding error
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`, and
+  SciPy 1.16.3.
+- **Evidence:** at `(n, x) = (2, 0x1.2037a46a10f40p+0)` and
+  `(5, 0x1.38abd0ae38370p+0)`, xsf, SciPy and the Rust port return the same
+  value, 20 representable steps below Arb's rounded reference. Evaluating
+  the same final convergent at 192-bit precision reduces those errors to
+  0.87 and 0.13 binary64 ULP in magnitude against the unrounded reference.
+- **Here:** for `2 <= n <= 50` and `x > 1`, `xsf/expn.rs` evaluates the
+  contracted fraction backward with a fixed depth (96 terms near `x = 1` at
+  low orders, 5 beyond `x = 400`) and returns `exp(-x) / f` in one division.
+  Arb: at most 3 ULP (xsf: 20) on 256,459 points, subnormal results within
+  1 ULP; `tests/expn_f64.rs` checks the depth boundaries against quadrature.
+- **Upstream:** not reported.
+
 ## mpmath 1.3.0: `expint(n, x)` is not reliable for large `n x`
 
 - **Affects:** mpmath 1.3.0, `mpmath.expint(n, x)` (integer `n`).
