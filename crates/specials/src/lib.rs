@@ -1038,8 +1038,10 @@ pub fn exp1<T: Real>(x: T) -> T {
 /// The exponential integral Ei(x) = −PV ∫₋ₓ^∞ e^(−t)/t dt for real `x`
 /// (`scipy.special.expi`, DLMF 6.2.5); `Ei(-x) = -E₁(x)` for `x > 0`.
 ///
-/// `-∞` at `x = 0` (and `-0`), `+∞` at `+∞` and for `x` above 716.35 (overflow),
+/// `-∞` at `x = 0` (and `-0`), `+∞` at `+∞` and on overflow near 716.36,
 /// `-0` at `-∞`, NaN for NaN. Ei has one real zero, at 0.3725…
+/// The `f64` kernel factors out the distance from the zero near 0.3725 and
+/// approximates the scaled factor `x e⁻ˣ Ei(x)` for `x > 40`.
 ///
 /// # Examples
 ///

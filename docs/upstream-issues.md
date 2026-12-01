@@ -789,6 +789,36 @@ cases:
   at the two affected points. The high-precision tolerance is unchanged.
 - **Upstream:** not reported.
 
+## scipy/xsf: `expi` spuriously returns zero at the nearest binary64 input to its root
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `include/xsf/expint.h`
+  (real `expi`), and SciPy 1.16.3.
+- **Evidence:** at `x = 0x1.7d72952b4b5fcp-2` both produce `+0.0` from the last
+  addition in the power series. Arb and mpmath both round the value to
+  `-5.1196989365556847e-17`. The real root is slightly above this input
+  (DLMF 6.13.1).
+- **Here:** for `5/16 <= x <= 7/16`, the binary64 path factors out the
+  difference from a two-word root and approximates the quotient. The
+  regression checks both signs, the nearest input and the edges of the
+  polynomial interval.
+- **Upstream:** not reported.
+
+## scipy/xsf: `expi` loses precision when it switches to an asymptotic series
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `include/xsf/expint.h`
+  (real `expi`), and SciPy 1.16.3.
+- **Evidence:** the switch at `x > 40` evaluates DLMF 6.12.2 with terms through
+  `20!/x^20`. At the first binary64 value above 40, the exact truncated expression is
+  about 168.38 ULP below the result, confirmed with mpmath and Arb. The measured error
+  reaches 202 ULP at `x = 0x1.4340000000001p+5`. For `x = 40.5`, SciPy 1.16.3 gives
+  `9831586535606302`, 104 representable steps below the rounded mpmath value
+  `9831586535606510`.
+- **Here:** for `x > 40` the binary64 path interpolates `x exp(-x) Ei(x)` as a
+  polynomial in `1/x`. `tests/expi_f64.rs` checks the switch and overflow boundary
+  against mpmath. `tests/reference.rs` uses a local SciPy parity allowance only
+  for `Ei(40.5)`.
+- **Upstream:** not reported.
+
 ## scipy/xsf: `expn(n, x)` for `n > 50` is wrong at and next to `x = n/2`
 
 - **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`,

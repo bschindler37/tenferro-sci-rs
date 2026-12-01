@@ -2,8 +2,10 @@
 //!
 //! The polynomial approximations shared by `exp1` and `scaled_exp1` were
 //! generated independently from DLMF 6.2.2 and 6.6.2 by `scripts/gen_exp1_f64.py`.
+//! The Ei polynomial approximations were generated independently from DLMF
+//! 6.2.5, 6.12.2 and 6.13.1 by `scripts/gen_expi_f64.py`.
 //!
-//! Ported from xsf `include/xsf/expint.h` (the real `expi`, and the unscaled calculation
+//! Ported from xsf `include/xsf/expint.h` (the real `expi` power series and the unscaled calculation
 //! for small arguments and asymptotic expansion for large arguments in `scaled_exp1`)
 //! at commit `31177fd9a458539cf05c04d215341245d0245e53`. `expi` is xsf's
 //! translation of the Fortran routine `EIXZ` of Zhang and Jin,
@@ -17,6 +19,7 @@ use super::consts::{MAXLOG, SCIPY_EULER};
 use super::polevl::polevl;
 
 mod exp1_coefficients;
+mod expi_coefficients;
 
 /// E₁(x) for real `x`: `+∞` at 0, NaN for `x < 0`.
 pub(crate) fn exp1(x: f64) -> f64 {
@@ -68,7 +71,17 @@ pub(crate) fn expi(x: f64) -> f64 {
         f64::NEG_INFINITY
     } else if x < 0.0 {
         -exp1(-x)
-    } else if x.abs() <= 40.0 {
+    } else if x <= 40.0 {
+        // Centered interval test for [5/16, 7/16].
+        if (x - 0.375).abs() <= 0.0625 {
+            use expi_coefficients::{NEAR_ZERO, ZERO_HI, ZERO_LO};
+
+            // The subtraction of ZERO_HI is exact on this interval (Sterbenz).
+            // Keep ZERO_LO so the nearest input to the root still has its sign.
+            let d = (x - ZERO_HI) - ZERO_LO;
+            return d * polevl(d, &NEAR_ZERO);
+        }
+
         // Power series around x=0
         let mut ei = 1.0;
         let mut r = 1.0;
@@ -85,19 +98,16 @@ pub(crate) fn expi(x: f64) -> f64 {
         // Special use-case needed because exp(inf) / inf is undefined/NaN
         f64::INFINITY
     } else {
-        // Asymptotic expansion (the series is not convergent)
-        let mut ei = 1.0;
-        let mut r = 1.0;
-        for k in 1..=20 {
-            r = r * f64::from(k) / x;
-            ei += r;
-        }
+        // Interpolate x exp(-x) Ei(x) in 1/x. A fixed truncation of the
+        // asymptotic series loses precision just above the switch at 40.
+        let inverse = 1.0 / x;
+        let scaled = inverse * polevl(inverse, &expi_coefficients::TAIL);
         if x > MAXLOG {
             // exp(x) overflows before Ei does, so apply it in two halves
             let h = (x / 2.0).exp();
-            h * (h / x * ei)
+            h * (h * scaled)
         } else {
-            x.exp() / x * ei
+            x.exp() * scaled
         }
     }
 }

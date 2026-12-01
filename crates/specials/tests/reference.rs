@@ -293,11 +293,12 @@ fn f64_matches_mpmath_and_scipy() {
             }
             // digammainv and gen_harmonic are not in SciPy 1.16.3 (no value).
             if let Some(s) = r.scipy.filter(|_| scipy_comparable(name, &a)) {
-                // Allow the known SciPy discrepancies at E1(1) and Ei(-1).
-                // The mpmath comparison above uses its own tolerance.
+                // Allow the known SciPy discrepancies at E1(1), Ei(-1), and
+                // Ei(40.5). The mpmath comparison above uses its own tolerance.
                 let tol_sp = match name {
                     "exp1" if a[0] == 1.0 => 1.3e-15,
                     "expi" if a[0] == -1.0 => 1.3e-15,
+                    "expi" if a[0] == 40.5 => 2.2e-14,
                     _ => tol_sp,
                 };
                 let e = error(got, (s, 0.0), f64_floor(name, &a, s, tol_sp, floor));
