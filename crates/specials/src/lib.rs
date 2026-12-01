@@ -2428,7 +2428,7 @@ pub fn j1<T: Real>(x: T) -> T {
 ///
 /// `-∞` at `x = 0`, NaN for `x < 0`, `Y_0(+∞)` is NaN as in SciPy. Algorithms and accuracy
 /// as [`j0`] (`Df64`: the power series with `ln(x/2)` for `x <= 2`, Neumann's series on Miller's
-/// values up to 40). On `[3, 5.5]` the `f64` kernel replaces Cephes' approximations with one
+/// values up to 40). On `[2.5, 5.5]` the `f64` kernel replaces Cephes' approximations with one
 /// about the second zero 3.9577, so it is relatively accurate there, also next to the zero.
 ///
 /// # Examples
@@ -2446,7 +2446,9 @@ pub fn y0<T: Real>(x: T) -> T {
 
 /// The Bessel function of the second kind `Y_1(x)` (DLMF 10.2.3).
 ///
-/// `-∞` at `x = 0`, NaN for `x < 0` and at `+∞`. Algorithms and accuracy as [`y0`].
+/// `-∞` at `x = 0`, NaN for `x < 0` and at `+∞`. Algorithms and accuracy as [`y0`]; on
+/// `[2.5, 5.5]` the `f64` kernel replaces Cephes' approximations with one about the first two
+/// zeros 2.1971 and 5.4297, so it is relatively accurate there, also next to the second zero.
 ///
 /// # Examples
 ///
