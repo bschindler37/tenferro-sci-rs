@@ -12,9 +12,9 @@ fn y0_keeps_sign_and_accuracy_around_its_second_zero() {
         let (x, reference) = (next(), next());
         let got = specials::y0(x);
         let ulps = got.to_bits().abs_diff(reference.to_bits());
-        // Inside [3, 5.5] the error is relative; the neighbours outside are on
+        // Inside [2.5, 5.5] the error is relative; the neighbours outside are on
         // the Cephes kernels, which are accurate in absolute terms.
-        let accurate = if (3.0..=5.5).contains(&x) {
+        let accurate = if (2.5..=5.5).contains(&x) {
             ulps <= 4
         } else {
             (got - reference).abs() <= 8e-16
