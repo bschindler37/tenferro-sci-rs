@@ -757,6 +757,23 @@ cases:
 - **Here:** `tests/xsref.rs` allows 2e-15 for that one row on every platform (`XSF_KNOWN_ROWS`);
   `xsf/sici.rs` drops the dead computation.
 
+## scipy/xsf: `Ci` loses its sign near its second positive zero
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/sici.h`,
+  SciPy 1.16.3, and the binary64 Rust port.
+- **Evidence:** at `x = 0x1.b12cd2f74f769p+1` the three implementations return
+  `-4.440892098500626e-16`, whereas Arb and mpmath round to
+  `+5.656852201571236e-17`. The two adjacent binary64 inputs both return zero;
+  their references are `+1.839512404267297e-16` and `-7.081419639530496e-17`.
+  The small-argument formula adds `gamma + log(x)` to a rational correction of
+  the opposite sign.
+- **Here:** for `|x|` in `[3.25, 3.5]`, `xsf/sici.rs` evaluates
+  `d * (Ci(r + d) / d)` with a two-word root `r` and a degree-9 Chebyshev fit
+  of the quotient (`scripts/gen_ci_f64.py`); `tests/ci_f64.rs` checks the
+  three inputs above. Arb: at most 2 ULP and the right sign on 291,905 points;
+  `Si` and every other input return the same bits as before.
+- **Upstream:** not reported.
+
 ## scipy/xsf: `sici` and `shichi` return `Si(-0) = Shi(-0) = +0`, though both are odd
 
 - **Affects:** xsf `31177fd9` (`include/xsf/cephes/sici.h`, `shichi.h`) and SciPy 1.16.3:

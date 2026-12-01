@@ -1117,6 +1117,8 @@ pub fn expn<T: Real>(n: i64, x: T) -> T {
 /// SciPy). For `x < 0` the cosine integral is complex; the
 /// `f64` kernel (xsf's Cephes `sici`) returns the real part `Ci(|x|)` there, and
 /// `Ci(-∞)` is NaN. `Ci(0) = -∞`, `Ci(+∞) = 0`. Both are NaN for NaN.
+/// Near `|x| = 3.38418…`, the `f64` kernel factors out the distance from the
+/// second positive zero of Ci.
 ///
 /// # Examples
 ///

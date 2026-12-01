@@ -7,6 +7,9 @@
 //! Cephes Math Library Release 2.1, Copyright 1984, 1987, 1989 by Stephen L.
 //! Moshier; C++ translation by SciPy developers (2024).
 //!
+//! The local approximation at Ci's second positive zero was generated
+//! independently from DLMF 6.2.13 and 6.13 by `scripts/gen_ci_f64.py`.
+//!
 //! xsf's `x > 1e9` branch computes `si = pi/2 - cos(x)/x`, `ci = sin(x)/x` and
 //! then continues into the `x > 4` branch, which overwrites both; this port
 //! keeps the behavior (the dead computation is not reproduced), see
@@ -14,6 +17,8 @@
 
 use super::consts::SCIPY_EULER;
 use super::polevl::{p1evl, polevl};
+
+mod ci_coefficients;
 
 const SICI_SN: [f64; 6] = [
     -8.39167827910303881427E-11,
@@ -186,6 +191,15 @@ pub(crate) fn sici(x: f64) -> (f64, f64) {
     }
 
     let z = x * x;
+    // Nonnegative binary64 values are ordered by their bits, so one unsigned
+    // comparison tests x in [3.25, 3.5].
+    const CI_START: u64 = 3.25_f64.to_bits();
+    const CI_WIDTH: u64 = 3.5_f64.to_bits() - CI_START;
+    if x.to_bits().wrapping_sub(CI_START) <= CI_WIDTH {
+        return sici_near_ci_zero(x, z, sign);
+    }
+    // The Si and Ci rational functions stay in one block, where the compiler
+    // pairs their polynomial evaluations.
     let mut s = x * polevl(z, &SICI_SN) / polevl(z, &SICI_SD);
     let c = z * polevl(z, &SICI_CN) / polevl(z, &SICI_CD);
 
@@ -194,4 +208,21 @@ pub(crate) fn sici(x: f64) -> (f64, f64) {
     }
     // real part if x < 0
     (s, SCIPY_EULER + x.ln() + c)
+}
+
+/// `sici` for `|x|` in `[3.25, 3.5]`, where Ci has its second positive zero.
+///
+/// `ln(x) + γ + correction` cancels to a few ULP of absolute error near the
+/// zero, which flips the sign of the result; the local approximation factors
+/// out the distance to the zero instead. It stays out of line so that the
+/// common path compiles to the same paired evaluation as before.
+#[inline(never)]
+fn sici_near_ci_zero(x: f64, z: f64, sign: bool) -> (f64, f64) {
+    use ci_coefficients::{NEAR_ZERO, ZERO_HI, ZERO_LO};
+
+    let s = x * polevl(z, &SICI_SN) / polevl(z, &SICI_SD);
+    // The subtraction of ZERO_HI is exact here (Sterbenz).
+    let d = (x - ZERO_HI) - ZERO_LO;
+    let c = d * polevl(d, &NEAR_ZERO);
+    (if sign { -s } else { s }, c)
 }
