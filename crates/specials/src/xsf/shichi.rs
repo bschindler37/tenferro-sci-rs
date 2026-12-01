@@ -11,10 +11,18 @@
 //! Deviation from upstream: for `710.48 < |x| < 717.05`, where xsf's `cosh(x)` and `sinh(x)`
 //! overflow and it returns `±inf` although `Shi` and `Chi` (about `e^x/(2x)`) are finite, the
 //! asymptotic expansion is scaled by `e^x/2` in two halves (`docs/upstream-issues.md`).
+//!
+//! Deviation from upstream: for `|x|` in `[0.4375, 0.625]`, about Chi's positive zero 0.5238,
+//! Chi is evaluated as the distance to the zero times a polynomial, generated independently
+//! from DLMF 6.2.16 by `scripts/gen_chi_f64.py`. xsf's `gamma + ln(x) + c` is accurate there
+//! in absolute terms only (`docs/upstream-issues.md`).
+//!
 //! Everywhere else the result is xsf's bit for bit.
 
 use super::consts::{MACHEP, SCIPY_EULER};
-use super::polevl::chbevl;
+use super::polevl::{chbevl, polevl};
+
+mod chi_coefficients;
 
 const SHICHI_S1: [f64; 22] = [
     1.83889230173399459482E-17,
@@ -214,6 +222,13 @@ pub(crate) fn shichi(x: f64) -> (f64, f64) {
         }
 
         s *= x;
+        // Nonnegative binary64 values are ordered by their bits, so one unsigned
+        // comparison tests x in [0.4375, 0.625].
+        const START: u64 = 0.4375_f64.to_bits();
+        const WIDTH: u64 = 0.625_f64.to_bits() - START;
+        if x.to_bits().wrapping_sub(START) <= WIDTH {
+            return (if sign { -s } else { s }, chi_near_zero(x));
+        }
         c = c_;
     }
 
@@ -221,4 +236,16 @@ pub(crate) fn shichi(x: f64) -> (f64, f64) {
         s = -s;
     }
     (s, SCIPY_EULER + x.ln() + c)
+}
+
+/// Chi for `x` in `[0.4375, 0.625]`, about its positive zero 0.5238.
+///
+/// `gamma + ln(x) + c` cancels to a few ULP of absolute error near the zero; the
+/// local approximation factors out the distance to the zero instead.
+#[inline(never)]
+fn chi_near_zero(x: f64) -> f64 {
+    use chi_coefficients::{NEAR_ZERO, ZERO_HI, ZERO_LO};
+    // The subtraction of ZERO_HI is exact for x in [0.26, 1.05] (Sterbenz).
+    let d = (x - ZERO_HI) - ZERO_LO;
+    d * polevl(d, &NEAR_ZERO)
 }

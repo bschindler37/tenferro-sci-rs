@@ -270,6 +270,12 @@ fn f64_floor(name: &str, a: &[f64], reference: f64, tol: f64, floor: f64) -> f64
     floor.max(refdata::jacobi_floor(scale, 100.0, f64::EPSILON, tol))
 }
 
+/// The intervals about the first two zeros of Ci where the `f64` kernel
+/// replaces xsf's evaluation.
+fn near_ci_zero(x: f64) -> bool {
+    (0.5..=0.75).contains(&x) || (2.0..=4.0).contains(&x)
+}
+
 #[test]
 fn f64_matches_mpmath_and_scipy() {
     for &(name, tol_mp, tol_sp, _, floor) in TOL.iter().chain(&TOL_BESSEL).chain(&TOL_EXPINT) {
@@ -298,6 +304,12 @@ fn f64_matches_mpmath_and_scipy() {
                     "exp1" if a[0] == 1.0 => 1.3e-15,
                     "expi" if a[0] == -1.0 => 1.3e-15,
                     "expi" if a[0] == 40.5 => 2.2e-14,
+                    // About their zeros the f64 kernels factor out the distance to the
+                    // zero; SciPy's gamma + ln(x) + c is accurate there to 9.6e-16 (Ci)
+                    // and 1.1e-16 (Chi) absolute (Arb, 2026-12-01, on 580,000 and 290,000
+                    // inputs), relative to the floor 0.05 below 2e-14 and 2.5e-15.
+                    "sici_ci" if near_ci_zero(a[0].abs()) => 2e-14,
+                    "shichi_chi" if (0.4375..=0.625).contains(&a[0].abs()) => 2.5e-15,
                     _ => tol_sp,
                 };
                 let e = error(got, (s, 0.0), f64_floor(name, &a, s, tol_sp, floor));

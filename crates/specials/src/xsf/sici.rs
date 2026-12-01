@@ -7,8 +7,12 @@
 //! Cephes Math Library Release 2.1, Copyright 1984, 1987, 1989 by Stephen L.
 //! Moshier; C++ translation by SciPy developers (2024).
 //!
-//! The local approximation at Ci's second positive zero was generated
-//! independently from DLMF 6.2.13 and 6.13 by `scripts/gen_ci_f64.py`.
+//! Deviation from upstream: for `|x|` in `[0.5, 0.75]` and `[2, 4]`, about
+//! Ci's first two positive zeros 0.6165 and 3.3842, Ci is evaluated as the
+//! distance to the zero times a polynomial on each of four and eight pieces,
+//! generated independently from DLMF 6.2.13 and 6.13 by `scripts/gen_ci_f64.py`.
+//! xsf's `gamma + ln(x) + c` is accurate there in absolute terms only
+//! (`docs/upstream-issues.md`). Si is xsf's everywhere.
 //!
 //! xsf's `x > 1e9` branch computes `si = pi/2 - cos(x)/x`, `ci = sin(x)/x` and
 //! then continues into the `x > 4` branch, which overwrites both; this port
@@ -192,11 +196,20 @@ pub(crate) fn sici(x: f64) -> (f64, f64) {
 
     let z = x * x;
     // Nonnegative binary64 values are ordered by their bits, so one unsigned
-    // comparison tests x in [3.25, 3.5].
-    const CI_START: u64 = 3.25_f64.to_bits();
-    const CI_WIDTH: u64 = 3.5_f64.to_bits() - CI_START;
-    if x.to_bits().wrapping_sub(CI_START) <= CI_WIDTH {
-        return sici_near_ci_zero(x, z, sign);
+    // comparison tests x in [2, 4], one x in [0.5, 0.75].
+    const SECOND_START: u64 = 2.0_f64.to_bits();
+    const SECOND_WIDTH: u64 = 4.0_f64.to_bits() - SECOND_START;
+    const FIRST_START: u64 = 0.5_f64.to_bits();
+    const FIRST_WIDTH: u64 = 0.75_f64.to_bits() - FIRST_START;
+    if x.to_bits().wrapping_sub(SECOND_START) <= SECOND_WIDTH {
+        use ci_coefficients::{NEAR_SECOND_ZERO, SECOND_ZERO_HI, SECOND_ZERO_LO};
+        let zero = (SECOND_ZERO_HI, SECOND_ZERO_LO);
+        return sici_near_ci_zero(x, z, sign, zero, 2.0, &NEAR_SECOND_ZERO);
+    }
+    if x.to_bits().wrapping_sub(FIRST_START) <= FIRST_WIDTH {
+        use ci_coefficients::{FIRST_ZERO_HI, FIRST_ZERO_LO, NEAR_FIRST_ZERO};
+        let zero = (FIRST_ZERO_HI, FIRST_ZERO_LO);
+        return sici_near_ci_zero(x, z, sign, zero, 0.5, &NEAR_FIRST_ZERO);
     }
     // The Si and Ci rational functions stay in one block, where the compiler
     // pairs their polynomial evaluations.
@@ -210,19 +223,55 @@ pub(crate) fn sici(x: f64) -> (f64, f64) {
     (s, SCIPY_EULER + x.ln() + c)
 }
 
-/// `sici` for `|x|` in `[3.25, 3.5]`, where Ci has its second positive zero.
+/// `sici` for `|x|` in `[0.5, 0.75]` or `[2, 4]`, about the first or the second
+/// positive zero `zero.0 + zero.1` of Ci. The interval starts at the power of
+/// two `start` and is cut into pieces of width `start / 8`, one row of `pieces`
+/// each.
 ///
-/// `ln(x) + γ + correction` cancels to a few ULP of absolute error near the
-/// zero, which flips the sign of the result; the local approximation factors
-/// out the distance to the zero instead. It stays out of line so that the
-/// common path compiles to the same paired evaluation as before.
+/// `ln(x) + γ + correction` cancels to a few ULP of absolute error near a zero,
+/// which flips the sign of the result next to it; the local approximation
+/// factors out the distance to the zero instead. It stays out of line so that
+/// the common path compiles to the same paired evaluation as before.
 #[inline(never)]
-fn sici_near_ci_zero(x: f64, z: f64, sign: bool) -> (f64, f64) {
-    use ci_coefficients::{NEAR_ZERO, ZERO_HI, ZERO_LO};
-
+fn sici_near_ci_zero<const N: usize, const M: usize>(
+    x: f64,
+    z: f64,
+    sign: bool,
+    zero: (f64, f64),
+    start: f64,
+    pieces: &[[f64; N]; M],
+) -> (f64, f64) {
     let s = x * polevl(z, &SICI_SN) / polevl(z, &SICI_SD);
-    // The subtraction of ZERO_HI is exact here (Sterbenz).
-    let d = (x - ZERO_HI) - ZERO_LO;
-    let c = d * polevl(d, &NEAR_ZERO);
+    // The subtraction of zero.0 is exact for x in [zero.0 / 2, 2 zero.0]
+    // (Sterbenz), which contains both intervals: [0.31, 1.23] and [1.69, 6.77].
+    let d = (x - zero.0) - zero.1;
+    // In the binade of start, the three leading bits of the fraction number the
+    // pieces, and setting the next bit gives the midpoint m; the upper end of
+    // the interval belongs to the last piece. Integer operations keep this off
+    // the path to the polynomial; t = x - m is exact (Sterbenz).
+    const PIECE: u32 = f64::MANTISSA_DIGITS - 1 - 3;
+    let first = start.to_bits();
+    let k = ((x.to_bits() - first) >> PIECE).min(M as u64 - 1);
+    let middle = f64::from_bits(first + (k << PIECE) + (1 << (PIECE - 1)));
+    let t = x - middle;
+    let c = d * even_odd(t, &pieces[k as usize]);
     (if sign { -s } else { s }, c)
+}
+
+/// The polynomial with the descending coefficients `coef`, as `E(u^2) + u O(u^2)`:
+/// two Horner chains of half the length that run in parallel (`u` is at most
+/// half a piece and the terms decrease, so the two parts do not cancel).
+fn even_odd<const N: usize>(u: f64, coef: &[f64; N]) -> f64 {
+    let v = u * u;
+    // a holds the powers of the parity of N - 1, b the others.
+    let (mut a, mut b) = (coef[0], coef[1]);
+    let (pairs, rest) = coef[2..].as_chunks::<2>();
+    for &[p, q] in pairs {
+        a = a * v + p;
+        b = b * v + q;
+    }
+    match rest {
+        [c] => (a * v + c) + u * b,
+        _ => b + u * a,
+    }
 }

@@ -757,21 +757,31 @@ cases:
 - **Here:** `tests/xsref.rs` allows 2e-15 for that one row on every platform (`XSF_KNOWN_ROWS`);
   `xsf/sici.rs` drops the dead computation.
 
-## scipy/xsf: `Ci` loses its sign near its second positive zero
+## scipy/xsf: `Ci` and `Chi` are accurate only in absolute terms near their small zeros, and `Ci` loses its sign next to its second
 
-- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/sici.h`,
-  SciPy 1.16.3, and the binary64 Rust port.
-- **Evidence:** at `x = 0x1.b12cd2f74f769p+1` the three implementations return
-  `-4.440892098500626e-16`, whereas Arb and mpmath round to
-  `+5.656852201571236e-17`. The two adjacent binary64 inputs both return zero;
-  their references are `+1.839512404267297e-16` and `-7.081419639530496e-17`.
-  The small-argument formula adds `gamma + log(x)` to a rational correction of
-  the opposite sign.
-- **Here:** for `|x|` in `[3.25, 3.5]`, `xsf/sici.rs` evaluates
-  `d * (Ci(r + d) / d)` with a two-word root `r` and a degree-9 Chebyshev fit
-  of the quotient (`scripts/gen_ci_f64.py`); `tests/ci_f64.rs` checks the
-  three inputs above. Arb: at most 2 ULP and the right sign on 291,905 points;
-  `Si` and every other input return the same bits as before.
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/sici.h` and
+  `cephes/shichi.h`, SciPy 1.16.3, and the binary64 Rust port before the fix. For `|x| <= 4`
+  (`Ci`) and `|x| < 8` (`Chi`) both compute `gamma + ln(x) + c` with a correction `c` of the
+  opposite sign, which cancels next to a zero.
+- **Evidence:** at `x = 0x1.b12cd2f74f769p+1`, the binary64 input nearest the second positive
+  zero 3.38418 of Ci, xsf, SciPy and the port returned `-4.440892098500626e-16`, whereas Arb
+  and mpmath round to `+5.656852201571236e-17`; the two adjacent inputs returned zero. Around
+  the first zero 0.61650 of Ci, on the rest of `[2, 4]` (up to 117 ULP), and around the only
+  positive zero 0.52382 of Chi the signs are right but the error is set by the absolute
+  1e-16 scale: SciPy is within 9.6e-16 (Ci) and 1.1e-16 (Chi) of Arb on 580,000 and
+  290,000 inputs of the intervals below, up to 4.5e15 ULP next to a zero
+  (tenferro-sci-benchmark, 2026-12-01). On its grids Julia SpecialFunctions and GSL are 16 to
+  47 ULP off on `[3, 3.25]` and `[3.5, 4]`; next to the first zero of Ci Julia is up to 140 and
+  GSL 589 ULP off, next to the zero of Chi GSL up to 1610.
+- **Here:** `xsf/sici.rs` evaluates Ci for `|x|` in `[0.5, 0.75]` and `[2, 4]` as
+  `(x - r) q(x)`, with `r` the first or the second zero held as two words and `q` a polynomial
+  on each of four and eight pieces (degrees 10 and 9, `scripts/gen_ci_f64.py`, from DLMF 6.2.13
+  and 6.13); `xsf/shichi.rs` evaluates Chi on `[0.4375, 0.625]` the same way with one polynomial
+  of degree 15 (`scripts/gen_chi_f64.py`, from DLMF 6.2.16). Against Arb, at most 3 ULP (Ci)
+  and 2 ULP (Chi) on the same inputs, every sign right; every other input, and Si and Shi
+  everywhere, return the same bits as before. `tests/ci_f64.rs` and `tests/chi_f64.rs` check
+  the zeros, their neighbourhoods and the edges of the pieces; the SciPy parity check of
+  `tests/reference.rs` allows SciPy its absolute error on the intervals.
 - **Upstream:** not reported.
 
 ## scipy/xsf: `sici` and `shichi` return `Si(-0) = Shi(-0) = +0`, though both are odd

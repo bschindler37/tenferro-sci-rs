@@ -1117,8 +1117,9 @@ pub fn expn<T: Real>(n: i64, x: T) -> T {
 /// SciPy). For `x < 0` the cosine integral is complex; the
 /// `f64` kernel (xsf's Cephes `sici`) returns the real part `Ci(|x|)` there, and
 /// `Ci(-∞)` is NaN. `Ci(0) = -∞`, `Ci(+∞) = 0`. Both are NaN for NaN.
-/// Near `|x| = 3.38418…`, the `f64` kernel factors out the distance from the
-/// second positive zero of Ci.
+/// For `|x|` in `[0.5, 0.75]` and `[2, 4]`, the `f64` kernel factors out the distance from the
+/// first and the second positive zero of Ci, 0.6165 and 3.3842, so Ci is relatively accurate
+/// there; Cephes' `γ + ln x + c` is accurate in absolute terms only.
 ///
 /// # Examples
 ///
@@ -1149,7 +1150,8 @@ pub fn sici<T: Real>(x: T) -> (T, T) {
 /// the `f64` kernel (xsf's Cephes `shichi`) returns the real part `Chi(|x|)`. `Shi`
 /// and `Chi` overflow to `±∞` from `|x| = 717.05` up (xsf's `f64` kernel returns `±∞` already
 /// from 710.48, where its `cosh` overflows; this port applies `e^x/2` in two halves there,
-/// `docs/upstream-issues.md`). NaN for NaN.
+/// `docs/upstream-issues.md`). NaN for NaN. For `|x|` in `[0.4375, 0.625]`, the `f64` kernel
+/// factors out the distance from the zero 0.5238 of Chi, so Chi is relatively accurate there.
 ///
 /// # Examples
 ///
