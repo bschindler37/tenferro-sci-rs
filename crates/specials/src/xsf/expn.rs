@@ -16,6 +16,7 @@
 //! only, so no loop depends on the size of `n`.
 
 use super::consts::{MACHEP, MAXLOG, MINLOG, SCIPY_EULER};
+use super::expint::exp1;
 use super::gamma::rgamma;
 use super::polevl::polevl;
 
@@ -171,6 +172,10 @@ fn expn_large_n(n: i64, x: f64) -> f64 {
 pub(crate) fn expn(n: i64, x: f64) -> f64 {
     const BIG: f64 = 1.44115188075855872E+17;
 
+    if n == 1 {
+        return exp1(x);
+    }
+
     // NaN for NaN, then the domain error of xsf (n < 0 or x < 0; no global flag here).
     if x.is_nan() || n < 0 || x < 0.0 {
         return f64::NAN;
@@ -255,7 +260,7 @@ pub(crate) fn expn(n: i64, x: f64) -> f64 {
         return ans;
     }
 
-    // Power series expansion, DLMF 8.19.8
+    // Power series expansion for 2 <= n <= 50, DLMF 8.19.8.
     let mut psi = -SCIPY_EULER - x.ln();
     for i in 1..n {
         psi += 1.0 / i as f64;
@@ -265,7 +270,7 @@ pub(crate) fn expn(n: i64, x: f64) -> f64 {
     let mut xk = 0.0;
     let mut yk = 1.0;
     let mut pk = 1.0 - n as f64;
-    let mut ans = if n == 1 { 0.0 } else { 1.0 / pk };
+    let mut ans = 1.0 / pk;
     loop {
         xk += 1.0;
         yk *= z / xk;

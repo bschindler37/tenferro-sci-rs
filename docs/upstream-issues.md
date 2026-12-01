@@ -778,6 +778,17 @@ cases:
   they are still compared with mpmath. xsref's `expn` table has one row with `n = 1.8` (SciPy's
   `d_d` loop truncates it to 1); `scripts/import_xsref.py` drops it.
 
+## SciPy 1.16.3: `exp1(1)` and `expi(-1)` differ from the rounded E₁ reference
+
+- **Evidence:** SciPy's `exp1(1)` gives `0.2193839343955205`. The mpmath reference
+  rounds to `0.21938393439552029`. The difference is eight representable steps,
+  about 8.44 ULP against the unrounded reference. The same difference appears
+  with opposite sign for `expi(-1)`.
+- **Here:** the binary64 `exp1` polynomial gives the rounded mpmath value at
+  `x = 1`. The SciPy parity check uses a local relative tolerance of `1.3e-15`
+  at the two affected points. The high-precision tolerance is unchanged.
+- **Upstream:** not reported.
+
 ## scipy/xsf: `expn(n, x)` for `n > 50` is wrong at and next to `x = n/2`
 
 - **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`,

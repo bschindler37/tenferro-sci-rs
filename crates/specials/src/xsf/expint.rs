@@ -1,9 +1,12 @@
 //! The exponential integrals E₁ and Ei and the scaled E₁ for real `x`, for `f64`.
 //!
-//! Ported from xsf `include/xsf/expint.h` (`exp1`, `expi`, `scaled_exp1` and its
-//! helper `detail::expint1_factor_cont_frac`; the real-argument overloads only)
-//! at commit `31177fd9a458539cf05c04d215341245d0245e53`. `exp1` and `expi` are
-//! xsf's translations of the Fortran routines `E1XB` and `EIXZ` of Zhang and Jin,
+//! The polynomial approximations shared by `exp1` and `scaled_exp1` were
+//! generated independently from DLMF 6.2.2 and 6.6.2 by `scripts/gen_exp1_f64.py`.
+//!
+//! Ported from xsf `include/xsf/expint.h` (the real `expi`, and the unscaled calculation
+//! for small arguments and asymptotic expansion for large arguments in `scaled_exp1`)
+//! at commit `31177fd9a458539cf05c04d215341245d0245e53`. `expi` is xsf's
+//! translation of the Fortran routine `EIXZ` of Zhang and Jin,
 //! "Computation of Special Functions" (Wiley, 1996); see
 //! `LICENSE-NOTICE-zhang-jin-specfun`. `scaled_exp1` was written for SciPy
 //! (xsf, BSD-3-Clause, `LICENSE-BSD-3-Clause-xsf`).
@@ -11,36 +14,50 @@
 //! The Cephes constants `MAXLOG` and `SCIPY_EULER` come from `xsf::consts`.
 
 use super::consts::{MAXLOG, SCIPY_EULER};
+use super::polevl::polevl;
+
+mod exp1_coefficients;
 
 /// E₁(x) for real `x`: `+∞` at 0, NaN for `x < 0`.
 pub(crate) fn exp1(x: f64) -> f64 {
-    const GA: f64 = SCIPY_EULER;
+    use exp1_coefficients::{EXP_SCALE, EXP_SHIFT_HI, EXP_SHIFT_LO};
 
     if x == 0.0 {
         return f64::INFINITY;
     }
+    if x < 0.0 || x.is_nan() {
+        return f64::NAN;
+    }
     if x <= 1.0 {
-        let mut e1 = 1.0;
-        let mut r = 1.0;
-        for k in 1..26 {
-            let k = f64::from(k);
-            r = -r * k * x / (k + 1.0).powi(2);
-            e1 += r;
-            if r.abs() <= e1.abs() * 1e-15 {
-                break;
-            }
-        }
-        return -GA - x.ln() + x * e1;
+        return exp1_small(x);
     }
-    // `(int)(80.0 / x)`; for NaN, C++ is undefined here and Rust gives 0.
-    let m = 20 + (80.0 / x) as i32;
-    let mut t0 = 0.0;
-    for k in (1..=m).rev() {
-        let k = f64::from(k);
-        t0 = k / (1.0 + k / (x + t0));
+    // E1(x) < exp(-x)/x < 2^-1075 for x >= 740 (DLMF 6.2.2).
+    if x >= 740.0 {
+        return 0.0;
     }
-    let t = 1.0 / (x + t0);
-    (-x).exp() * t
+
+    let inverse = 1.0 / x;
+    if x <= 700.0 {
+        (exp1_factor(x, inverse) * inverse) * (-x).exp()
+    } else {
+        // DLMF 6.12.1: for positive x the first omitted term bounds the
+        // error in the scaled factor. Here 8! / x^8 < 7e-19.
+        let factor = polevl(
+            inverse,
+            &[-5040.0, 720.0, -120.0, 24.0, -6.0, 2.0, -1.0, 1.0],
+        );
+        // The shift is near the normal-to-subnormal boundary of E1 at x = 701.84.
+        // Subtraction is exact by Sterbenz. The final power-of-two scaling
+        // rounds directly to the subnormal grid when needed.
+        let exponent = (EXP_SHIFT_HI - x) + EXP_SHIFT_LO;
+        ((factor * inverse) * exponent.exp()) * EXP_SCALE
+    }
+}
+
+/// E₁(x) for `0 < x <= 1`, using the regular part `E₁(x) + ln(x)` (DLMF 6.6.2).
+#[inline(always)]
+fn exp1_small(x: f64) -> f64 {
+    polevl(2.0 * x - 1.0, &exp1_coefficients::SMALL) - x.ln()
 }
 
 /// Ei(x) for real `x`: `-∞` at 0, `-E₁(-x)` for `x < 0`.
@@ -85,18 +102,21 @@ pub(crate) fn expi(x: f64) -> f64 {
     }
 }
 
-/// The factor `F(x)` of `E₁(x) = exp(-x)/x F(x)` from the continued fraction
-/// 5.1.22 of Abramowitz & Stegun, for moderate `x`.
-fn expint1_factor_cont_frac(x: f64) -> f64 {
-    // The number of terms to use in the truncated continued fraction
-    // depends on x.  Larger values of x require fewer terms.
-    let m = 20 + (80.0 / x) as i32;
-    let mut t0 = 0.0;
-    for k in (1..=m).rev() {
-        let k = f64::from(k);
-        t0 = k / (x + k / (1.0 + t0));
+/// Approximate `x exp(x) E₁(x)` for `x > 1`, mapping each interval in `1/x` to `[-1, 1]`.
+// A separate call regressed the unscaled E1 hot loop in the paired benchmark.
+#[inline(always)]
+fn exp1_factor(x: f64, inverse: f64) -> f64 {
+    use exp1_coefficients::{FROM_1, FROM_2, FROM_4, TAIL};
+
+    if x < 2.0 {
+        polevl(4.0 * inverse - 3.0, &FROM_1)
+    } else if x < 4.0 {
+        polevl(8.0 * inverse - 3.0, &FROM_2)
+    } else if x < 8.0 {
+        polevl(16.0 * inverse - 3.0, &FROM_4)
+    } else {
+        polevl(16.0 * inverse - 1.0, &TAIL)
     }
-    1.0 / (1.0 + t0)
 }
 
 /// `x exp(x) E₁(x)`: 0 at 0, NaN for `x < 0`, increasing to 1.
@@ -108,12 +128,10 @@ pub(crate) fn scaled_exp1(x: f64) -> f64 {
         return 0.0;
     }
     if x <= 1.0 {
-        // For small x, the naive implementation is sufficiently accurate.
-        return x * x.exp() * exp1(x);
+        return x * x.exp() * exp1_small(x);
     }
     if x <= 1250.0 {
-        // For moderate x, use the continued fraction expansion.
-        return expint1_factor_cont_frac(x);
+        return exp1_factor(x, 1.0 / x);
     }
     // For large x, use the asymptotic expansion.  This is equation 5.1.51
     // from Abramowitz & Stegun, "Handbook of Mathematical Functions".

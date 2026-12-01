@@ -4,9 +4,9 @@
 //! and, with the `xprec` feature (on by default), for [`xprec::Df64`]. The
 //! two use different algorithms ([`Strategy`]):
 //!
-//! * **`f64`** runs kernels ported from SciPy's
-//!   [xsf](https://github.com/scipy/xsf) (Cephes), so results agree with
-//!   `scipy.special` to within a few ulp.
+//! * **`f64`** primarily runs kernels ported from SciPy's
+//!   [xsf](https://github.com/scipy/xsf) (Cephes). Individual function docs describe
+//!   distinct kernels such as the polynomial approximations in [`exp1`].
 //! * **`Df64`** runs precision-adaptive algorithms (series, asymptotic
 //!   expansions and recurrences truncated at the type's epsilon), because
 //!   Cephes' rational approximations stop at double precision.
@@ -1014,9 +1014,10 @@ pub fn exprel<T: Real>(x: T) -> T {
 /// The exponential integral E₁(x) = ∫ₓ^∞ e^(−t)/t dt for real `x`
 /// (`scipy.special.exp1`, DLMF 6.2.1).
 ///
-/// `+∞` at `x = 0` (and `-0`), `0` at `+∞` and where the result underflows
-/// (`x` above about 745), NaN for `x < 0` (E₁ is complex there; see [`expi`]
-/// for the real function on the negative axis) and for NaN.
+/// `+∞` at `x = 0` (and `-0`), `0` at `+∞` and where the result rounds to zero,
+/// NaN for `x < 0` (E₁ is complex there; see [`expi`] for the real function on the
+/// negative axis) and for NaN. The `f64` kernel uses polynomial approximations
+/// and retains subnormal results down to the underflow boundary near `x = 738.5`.
 ///
 /// # Examples
 ///
@@ -1061,6 +1062,8 @@ pub fn expi<T: Real>(x: T) -> T {
 /// which increases from `F(0) = 0` to `lim F = 1`.
 ///
 /// `0` at `x = 0`, NaN for `x < 0` and for NaN. `F(+∞) = 1`.
+/// For `1 < x <= 1250`, the `f64` kernel evaluates the scaled polynomial
+/// factor also used by [`exp1`].
 ///
 /// # Examples
 ///
@@ -1085,6 +1088,7 @@ pub fn scaled_exp1<T: Real>(x: T) -> T {
 /// `+∞` at `x = 0` for `n < 2` and `1/(n - 1)` for `n >= 2`, `0` at `+∞` and
 /// where the result underflows, NaN for `n < 0`, `x < 0` and NaN. `n` is an `i64`
 /// (xsf's kernel takes an `int`).
+/// At `n = 1` this evaluates the same function as [`exp1`].
 ///
 /// # Examples
 ///
