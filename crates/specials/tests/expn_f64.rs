@@ -38,9 +38,16 @@ fn continued_fraction_matches_quadrature() {
     // The test also covers the power series on the other side of x = 1.
     check_quadrature(include_str!("data/expn_cf_f64.csv"), |x| {
         if x <= 1.0 {
-            8
+            2
         } else {
             4
         }
     });
+}
+
+#[test]
+fn power_series_matches_quadrature() {
+    // 2 <= n <= 50 and x <= 1: the series alternates and, for small n, cancels against its
+    // logarithmic term; the kernel carries its leading terms in two words.
+    check_quadrature(include_str!("data/expn_series_f64.csv"), |_| 2);
 }
