@@ -2428,7 +2428,8 @@ pub fn j1<T: Real>(x: T) -> T {
 ///
 /// `-∞` at `x = 0`, NaN for `x < 0`, `Y_0(+∞)` is NaN as in SciPy. Algorithms and accuracy
 /// as [`j0`] (`Df64`: the power series with `ln(x/2)` for `x <= 2`, Neumann's series on Miller's
-/// values up to 40).
+/// values up to 40). On `[3, 5.5]` the `f64` kernel replaces Cephes' approximations with one
+/// about the second zero 3.9577, so it is relatively accurate there, also next to the zero.
 ///
 /// # Examples
 ///
