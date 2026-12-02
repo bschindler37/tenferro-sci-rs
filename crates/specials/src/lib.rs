@@ -86,8 +86,8 @@
 //! | `lqmn(m, n, x)` | [`lqmn`] | 2e-29, with a factor `1/abs(1 - x^2)^m` (`m + 1` for the derivative); at `x = ±1` the values are `±∞` (xsf: `1e300`) and the derivatives NaN |
 //! | `j0(x)`, `j1(x)` (`cyl_bessel_j0`, `cyl_bessel_j1`) | [`j0`], [`j1`] | 2e-29 for `abs(x)` up to 1e308; absolute, about 1e-30 `1/sqrt(1 + abs(x))`, next to the zeros |
 //! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
-//! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
-//! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
+//! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 (measured within `7 2^-106`, 8.6e-32, against Arb) |
+//! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (measured within `6 2^-106`, 7.4e-32, against Arb; results below 1e-292 have a subnormal low word: `f64` accuracy there) |
 //! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost below `abs(n) = 1000`, then constant-work Debye; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31`, a stable recurrence for `x > 2`, within `abs(n)/2 + 4` ulp, and Debye's expansion for `abs(n) >= 32`, within 4 ulp at a cost independent of `n` (`docs/upstream-issues.md`) |
 //! | `yn(n, x)` | [`yn`] | `(4 abs(n) + 128) 2^-106`, about `4.9e-32 abs(n) + 1.6e-30`, times the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` for `abs(n) >= 2`: relative for `x <= n` (`M_n` within 16 % of `abs(Y_n)` there), absolute in units of the amplitude `M_n >= sqrt(2/(π x))` next to the zeros (see [`yn`]); linear below `abs(n) = 1000`, bounded transition recurrence up to `abs(n) < 16384`, then constant-work Debye/Airy; `n = 0`, `±1` as `y0`, `y1` |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
@@ -2466,7 +2466,9 @@ pub fn y1<T: Real>(x: T) -> T {
 ///
 /// Overflows to `+∞` above `abs(x) = 713.98`. `I_0(±∞)` is NaN as in SciPy (xsf's two-halves
 /// evaluation gives `∞/∞`; the limit is `+∞`, `docs/upstream-issues.md`). `Df64` sums the power
-/// series (positive terms) for `abs(x) <= 40` and Hankel's expansion beyond.
+/// series (positive terms) for `abs(x) <= 4`, a fixed polynomial of `exp(-x) I_0(x)` (Chebyshev
+/// interpolants on four pieces per octave, coefficients in two words) up to 40 and Hankel's
+/// expansion beyond.
 ///
 /// # Examples
 ///
@@ -2534,8 +2536,8 @@ pub fn i1e<T: Real>(x: T) -> T {
 /// The modified Bessel function of the second kind `K_0(x)` (DLMF 10.25.3).
 ///
 /// `+∞` at `x = 0`, NaN for `x < 0`, `0` at `+∞`. `f64` is xsf's (Cephes) kernel. `Df64` uses
-/// the power series for `x <= 1`, the trapezoidal rule on the integral `∫ exp(-x cosh t) dt`
-/// (DLMF 10.32.9, positive terms) up to 40 and Hankel's expansion beyond. Results below
+/// the power series for `x <= 1`, a fixed polynomial of `exp(x) K_0(x)` (Chebyshev interpolants
+/// on four pieces per octave, coefficients in two words) up to 40 and Hankel's expansion beyond. Results below
 /// about `1e-292` (`x` above 672) have a subnormal low word, so their relative accuracy falls
 /// towards that of `f64`.
 ///
