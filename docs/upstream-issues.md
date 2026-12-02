@@ -945,3 +945,46 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** `scripts/import_xsref.py` stores mpmath's value next to xsref's; `tests/kelvin.rs` keeps xsf's
   criterion on these rows (which passes with the infinite tolerance) and checks the `f64` result against the
   mpmath values (`f64_kei_is_accurate_where_xsref_is_not`).
+
+## Incomplete gamma: representable tails discarded by the factor cutoff
+
+At xsf `31177fd9a458539cf05c04d215341245d0245e53`,
+`cephes/igam.h::igam_fac` returns zero below `-MAXLOG`, even when the resulting
+P or Q is representable as a subnormal. For example, `gammainc(1, 1e-310)`
+is `1e-310` and `gammaincc(1, 720)` is `exp(-720)` (about `2.03223e-313`),
+where the upstream factor cutoff returns zero. This port uses the independent
+scaled series/fraction path when that factor vanishes. The regression
+`preserve_representable_tails` checks actual values in minimum-subnormal units.
+
+SciPy 1.16.3 additionally predates xsf gh-456: for subnormal positive shape,
+P may return zero instead of one and Q loses accuracy. The pinned xsf fixes
+are retained; the mathematical fixtures and the upstream tiny-shape
+regressions check these independently of SciPy parity. No upstream post has
+been made for the factor-cutoff finding.
+
+The inverse wrappers also explicitly return NaN for probabilities outside
+`[0,1]`. Upstream igami/igamci set a domain error but continue evaluating;
+SciPy 1.16.3 can consequently return a plausible zero, for example
+`gammaincinv(0,2)`. The committed boundary fixture keeps both SciPy's value and
+the port's NaN convention; the dedicated inverse-boundary test covers both
+scalar strategies.
+
+On macOS/aarch64, two `gammainccinv` xsref fallback rows exceed the canonical
+GCC criterion: `(a,q)=(0.02417002245783806,0.9688677787780762)` and
+`(0.06227754056453705,0.9688677787780762)`. The results differ by about
+`1.37e-14` and `5.48e-15` relative from the stored fallback values; the original
+Darwin columns already carry those errors. The test allows those two existing
+Darwin tolerances on that platform only, retains the GCC criterion for every
+other row, and separately checks all finite inputs against mpmath. For the
+first input mpmath gives approximately `2.6096478664367127e-63`, between the
+fallback value `2.6096478664367276e-63` and the Rust value
+`2.609647866436692e-63`. These fallback values are parity data, not exact
+mathematical ground truth.
+
+For subnormal shape or probability the f64 inverse also uses the independent
+scaled solver. The upstream `Gamma(a)` initial estimate can overflow, producing
+NaN even when the answer is representable (for example the rounded zero
+`gammaincinv(1e-310,1e-310)`), and rounding a subnormal residual limits a normal
+root's accuracy. Invalid non-finite initial estimates also take this solver.
+The internal xsf seed routine remains separate, so refinement never recurses
+through this recovery path.

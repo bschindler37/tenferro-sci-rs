@@ -64,6 +64,10 @@ pub fn parse(text: &str, nargs: usize) -> Vec<Row> {
 pub fn data(name: &str) -> (&'static str, usize) {
     match name {
         "gamma" => (include_str!("../tests/data/gamma.csv"), 1),
+        "gammainc" => (include_str!("../tests/data/gammainc.csv"), 2),
+        "gammaincc" => (include_str!("../tests/data/gammaincc.csv"), 2),
+        "gammaincinv" => (include_str!("../tests/data/gammaincinv.csv"), 2),
+        "gammainccinv" => (include_str!("../tests/data/gammainccinv.csv"), 2),
         "lgamma" => (include_str!("../tests/data/lgamma.csv"), 1),
         "rgamma" => (include_str!("../tests/data/rgamma.csv"), 1),
         "digamma" => (include_str!("../tests/data/digamma.csv"), 1),
@@ -351,8 +355,10 @@ pub struct XsrefRow {
     pub desired: f64,
     /// True where xsref used an older SciPy instead of an arbitrary-precision reference.
     pub fallback: bool,
-    /// xsref's tolerance for this platform.
+    /// xsref's canonical gcc-linux-x86_64 tolerance.
     pub tol: f64,
+    /// Original xsref tolerance for clang/darwin/aarch64.
+    pub tol_darwin: f64,
     /// mpmath value as a double-double pair, if defined.
     pub dd: Option<(f64, f64)>,
     /// 1-based line in the CSV file.
@@ -374,6 +380,10 @@ const TOL_COLUMN: usize = 1;
 pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
     let (text, nargs) = match name {
         "gamma" => (include_str!("../tests/data/xsref/gamma.csv"), 1),
+        "gammainc" => (include_str!("../tests/data/xsref/gammainc.csv"), 2),
+        "gammaincc" => (include_str!("../tests/data/xsref/gammaincc.csv"), 2),
+        "gammaincinv" => (include_str!("../tests/data/xsref/gammaincinv.csv"), 2),
+        "gammainccinv" => (include_str!("../tests/data/xsref/gammainccinv.csv"), 2),
         "lgamma" => (include_str!("../tests/data/xsref/lgamma.csv"), 1),
         "rgamma" => (include_str!("../tests/data/xsref/rgamma.csv"), 1),
         "gammasgn" => (include_str!("../tests/data/xsref/gammasgn.csv"), 1),
@@ -450,6 +460,7 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
                 fallback: f[n + 1] == "1",
                 // Columns n+2..n+5: clang-darwin-aarch64, gcc-linux-x86_64, other.
                 tol: num(f[n + 2 + TOL_COLUMN]),
+                tol_darwin: num(f[n + 2]),
                 dd: (!f[n + 5].is_empty()).then(|| (num(f[n + 5]), num(f[n + 6]))),
                 line: i + 1,
             }
