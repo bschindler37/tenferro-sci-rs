@@ -84,3 +84,21 @@ fn lambertw_and_spence_special_values() {
     assert!(specials::spence(-1e-300).is_nan());
     assert!(specials::spence(f64::NAN).is_nan());
 }
+
+#[test]
+fn lambertw_f64_w0_switch_is_within_2_ulp() {
+    // Correctly rounded Arb reference for this binary64 switch neighbour (384-bit precision).
+    let x = f64::from_bits(0x3fac_28f5_c28f_5c2c);
+    let want = f64::from_bits(0x3faa_ba49_bbdd_95e7);
+    let got = specials::lambertw(x, 0);
+    assert!(ulps(got, want) <= 2, "W₀({x:?}) = {got:?}, want {want:?}");
+}
+
+#[test]
+fn lambertw_f64_wm1_nearzero_is_within_2_ulp() {
+    // Correctly rounded Arb reference for this binary64 tail input (384-bit precision).
+    let x = f64::from_bits(0xb6d1_4c94_4c56_afa1);
+    let want = f64::from_bits(0xc05a_7219_888b_c027);
+    let got = specials::lambertw(x, -1);
+    assert!(ulps(got, want) <= 2, "W₋₁({x:?}) = {got:?}, want {want:?}");
+}
