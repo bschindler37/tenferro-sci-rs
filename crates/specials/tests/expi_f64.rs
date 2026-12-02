@@ -52,3 +52,18 @@ fn positive_ei_matches_mpmath_at_switch_and_overflow() {
         );
     }
 }
+
+#[test]
+fn positive_ei_below_40_within_2_ulp() {
+    // (0, 40]: every row edge of the kernel's tables, the switches, tiny and subnormal x and
+    // random points. xsf's power series up to 40 lost up to 17 ULP here.
+    let mut failures = Vec::new();
+    for (x, reference) in reference_rows(include_str!("data/expi_low_f64.csv")) {
+        let got = specials::expi(x);
+        let error = got.to_bits().abs_diff(reference.to_bits());
+        if !got.is_finite() || got.is_sign_negative() != reference.is_sign_negative() || error > 2 {
+            failures.push(format!("x={x:?}, got {got:?}, want {reference:?} ({error} ULP)"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
