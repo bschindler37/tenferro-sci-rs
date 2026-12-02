@@ -2626,11 +2626,14 @@ pub fn k1e<T: Real>(x: T) -> T {
 /// at most 4 ulp from `n = 32`, 15 at `n = 31`, 10 at `n = 20` (until the fourth round, 107 ulp
 /// at `n = 100`, 588 at `n = 1000`, 2137 at `n = 5000`).
 ///
-/// `Df64`: the relative error is below `(3.5 abs(n) + 40) 2^-106` (about
-/// `4.3e-32 abs(n) + 4.9e-31`). Below `abs(n) = 1000`, upward recurrence adds roundoff at each
-/// order. From 1000 on, Debye's expansion avoids order-linear work and its cancellation-sensitive
-/// exponent is evaluated around the zero of `eta`; the reference fixture checks both paths and
-/// orders through `i64::MIN` against direct mpmath values and 600-bit evaluations of DLMF 10.41.4.
+/// `Df64`: the absolute error is below `(3.5 abs(n) + 40) 2^-106 |K_n(x)| + 2^-1074`, where
+/// `2^-1074` is the smallest positive `f64`. Away from underflow this gives the relative bound
+/// `4.3e-32 abs(n) + 4.9e-31`; near underflow the additive term accounts for the binary64
+/// subnormal spacing of the low word, so double-double relative precision is not guaranteed.
+/// Below `abs(n) = 1000`, upward recurrence adds roundoff at each order. From 1000 on, Debye's
+/// expansion avoids order-linear work and its cancellation-sensitive exponent is evaluated around
+/// the zero of `eta`; the reference fixture checks both paths and orders through `i64::MIN` against
+/// direct mpmath values and 600-bit evaluations of DLMF 10.41.4.
 ///
 /// # Examples
 ///

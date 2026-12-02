@@ -483,7 +483,7 @@ pub(super) struct EtaCentre {
 /// The centres: `z0 = 0.6627...` (the zero of `eta`) first, then `j / 32` for
 /// `j = 10..=40`.
 #[rustfmt::skip]
-pub(super) const ETA_CENTRES: [EtaCentre; 32] = [
+pub(super) static ETA_CENTRES: [EtaCentre; 32] = [
     EtaCentre {
         z: [0.6627434193491816, 8.155323790501267e-18, -8.29631437622682e-35, 2.373849970347682e-51],
         eta: [0.0, 0.0, 0.0],

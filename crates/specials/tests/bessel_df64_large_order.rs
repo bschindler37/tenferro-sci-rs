@@ -1,18 +1,22 @@
 //! Large-order double-double `K_n` and `Y_n` against direct mpmath values and independent
 //! 600-bit evaluations of the DLMF Debye/Airy expansions. Rows include the `n=1000` dispatch,
-//! the `n=16384` Airy switch, and orders through `i64::MIN`; the stated allowance is
-//! `(4 |n| + 128) 2^-106` relative for K and times `M_n = sqrt(J_n^2 + Y_n^2)` for Y.
+//! the `n=16384` Airy switch, a subnormal K result, and orders through `i64::MIN`. The K
+//! allowance is `(3.5 |n| + 40) 2^-106 |K_n| + 2^-1074`, accounting for the low word's subnormal
+//! spacing; the Y allowance is `(4 |n| + 128) 2^-106 M_n`, with `M_n = sqrt(J_n^2 + Y_n^2)`.
 
-#![cfg(feature = "xprec")]
-
-use specials::{kn, yn};
+#[cfg(feature = "xprec")]
+use specials::kn;
+use specials::yn;
+#[cfg(feature = "xprec")]
 use xprec::Df64;
 
+#[cfg(feature = "xprec")]
 fn field_bits(s: &str) -> f64 {
     f64::from_bits(u64::from_str_radix(s, 16).unwrap())
 }
 
 #[test]
+#[cfg(feature = "xprec")]
 fn large_order_kn_yn_match_reference() {
     let mut count = 0;
     let mut worst = 0.0_f64;
@@ -32,7 +36,12 @@ fn large_order_kn_yn_match_reference() {
             _ => panic!("unknown Bessel kind {kind}"),
         };
         let error = (got - want).abs().hi();
-        let allowance = (4.0 * n.unsigned_abs() as f64 + 128.0) * 2.0_f64.powi(-106) * scale;
+        let relative = match kind {
+            "K" => (3.5 * n.unsigned_abs() as f64 + 40.0) * 2.0_f64.powi(-106) * scale,
+            "Y" => (4.0 * n.unsigned_abs() as f64 + 128.0) * 2.0_f64.powi(-106) * scale,
+            _ => panic!("unknown Bessel kind {kind}"),
+        };
+        let allowance = relative + if kind == "K" { f64::from_bits(1) } else { 0.0 };
         worst = worst.max(error / allowance);
         assert!(
             got.is_finite() && error <= allowance,
@@ -45,6 +54,7 @@ fn large_order_kn_yn_match_reference() {
 }
 
 #[test]
+#[cfg(feature = "xprec")]
 fn extreme_orders_finish_with_the_expected_range_class() {
     let one = Df64::from(1.0);
     assert!(kn(i64::MAX, one).is_infinite());
@@ -55,4 +65,16 @@ fn extreme_orders_finish_with_the_expected_range_class() {
     let huge = Df64::from(1.0e300);
     assert_eq!(kn(i64::MAX, huge), Df64::from(0.0));
     assert_eq!(kn(i64::MIN, huge), Df64::from(0.0));
+}
+
+#[cfg(not(feature = "xprec"))]
+#[test]
+fn f64_large_order_yn_remains_available_without_xprec() {
+    // The fixture's mpmath reference for Y_1000(1000); this keeps the suite active in the
+    // no-default-features gate while the Df64 cases above require `xprec`.
+    let got = yn(1000, 1000.0_f64);
+    assert!(
+        (got + 0.07747600152072075).abs() <= 2e-15,
+        "yn(1000, 1000) = {got}"
+    );
 }

@@ -302,7 +302,7 @@ def tables():
         "/// The centres: `z0 = 0.6627...` (the zero of `eta`) first, then `j / 32` for",
         f"/// `j = {CENTRES.start}..={CENTRES.stop - 1}`.",
         "#[rustfmt::skip]",
-        f"pub(super) const ETA_CENTRES: [EtaCentre; {len(centres)}] = [",
+        f"pub(super) static ETA_CENTRES: [EtaCentre; {len(centres)}] = [",
     ]
     for z, e, e1, taylor in centres:
         lines += [
@@ -420,7 +420,9 @@ def fixture():
                 ref = mp.bessely(n_abs, x)
                 jn = mp.besselj(n_abs, x)
                 scale = mp.sqrt(jn * jn + ref * ref)
-                if n_abs == 1000:
+                # The Airy form is independently checked in its transition scaling; points
+                # deeper in the subcritical region exercise the Debye path against mpmath.
+                if n_abs == 1000 and abs(x - n_abs) <= 40 * mp.root(n_abs, 3):
                     airy_ref, _ = yn_airy(n_abs, x)
                     assert abs(airy_ref - ref) < mp.mpf(10) ** -24 * scale, (
                         n_abs, x, airy_ref, ref
@@ -452,6 +454,15 @@ def fixture():
         add("K", n, n, mp.mpf(n) / 2, True)
         for multiple in (-3, -2, 0, 2, 3):
             add("Y", n, n, mp.mpf(n) + multiple * mp.root(n, 3), True)
+
+    # Keep the subcritical Y_1000 row from the general findings regression under Arb too.
+    add("Y", 1000, 1000, mp.mpf(float.fromhex("0x1.75e73a4cf9f89p+8")), True)
+
+    # A subnormal K result: the double-double's low word cannot retain 106-bit relative
+    # precision once both result words are limited by the binary64 subnormal spacing.
+    subnormal_x = mp.mpf(float.fromhex("0x1.1cd53b49794c0p+10"))
+    subnormal_x += mp.mpf(float.fromhex("0x1.0000000000000p-44"))
+    add("K", 999, 999, subnormal_x, True)
 
     # High-order K, including the extreme i64 magnitude where the x low word resolves the
     # cancellation in n*eta. The reference evaluates DLMF 10.41.4 at 600-bit precision.
