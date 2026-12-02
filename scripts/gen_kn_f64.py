@@ -129,6 +129,7 @@ def coefficients():
         "",
         f"/// `(-1)^k Q_k(s)` for `k = 1..={TERMS}`, ascending in `s = p^2`, with",
         "/// `U_k(p) = p^k Q_k(p^2)` (each rounded once from the exact rational).",
+        "#[rustfmt::skip]",
         f"pub(super) const DEBYE: [&[f64]; {TERMS}] = [",
     ]
     for poly in q:
@@ -139,6 +140,7 @@ def coefficients():
         "];",
         "",
         f"/// `(ic_i, -ln(ic_i) hi, lo)`: `ic_i` is `1 / (1 + (i + 1/2) / {LOG_TABLE})` to 12 bits.",
+        "#[rustfmt::skip]",
         f"pub(super) const LOG_TABLE: [(f64, f64, f64); {LOG_TABLE}] = [",
         *(f"    ({ic!r}, {hi!r}, {lo!r})," for ic, hi, lo in table),
         "];",

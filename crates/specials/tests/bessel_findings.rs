@@ -833,10 +833,10 @@ fn eval_df64(f: &str, n: i64, x: Df64) -> Df64 {
 
 /// The `f64` tolerance in ulps of the reference: 2 for the kernels (one rounding of `ln x - ln 2`
 /// or of `(2/π)/x` on top of xsf's error there), and for `kn` above `n = 31` the stated error of
-/// its recurrence, which grows linearly in `n`.
+/// Debye's expansion (4 ulp; until the fourth round, the recurrence's `1.25 n + 16`).
 fn tol_f64(f: &str, n: i64, why: &str) -> f64 {
     if why == "kn" && f == "kn" && n > 2 {
-        1.25 * n as f64 + 16.0
+        4.0
     } else {
         2.0
     }
