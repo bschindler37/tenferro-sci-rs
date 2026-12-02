@@ -14,7 +14,9 @@ fn distance(a: f64, b: f64) -> u64 {
     a.to_bits().abs_diff(b.to_bits())
 }
 
-const FUNCTIONS: [(&str, fn(f64) -> f64); 8] = [
+type UnaryKernel = fn(f64) -> f64;
+
+const FUNCTIONS: [(&str, UnaryKernel); 8] = [
     ("i0", specials::i0::<f64>),
     ("i0e", specials::i0e::<f64>),
     ("i1", specials::i1::<f64>),
