@@ -87,9 +87,9 @@
 //! | `ndtri_exp(y)` | [`ndtri_exp`] | 1e-30 |
 //! | `fresnel(x)` | [`fresnel`](fn@fresnel) | 2e-30 (`S` and `C`) |
 //! | `ber(x)`, `bei(x)` | [`ber`], [`bei`] | `8 ε (1 + abs(x))` of `abs(ber x + i bei x)` (`ε = 2^-106`); `f64`: xsf's accuracy, down to 5e-10 next to `abs(x) = 10` (see [`ber`]) |
-//! | `ker(x)`, `kei(x)` | [`ker`], [`kei`] | `8 ε (1 + x)` of `abs(ker x + i kei x)`; `f64`: xsf's, down to 5e-10 next to `x = 10` |
+//! | `ker(x)`, `kei(x)` | [`ker`], [`kei`] | `8 ε (1 + x)` of `abs(ker x + i kei x)`, excluding underflow-limited precision (see [`ber`]); `f64`: xsf's, down to 5e-10 next to `x = 10` |
 //! | `berp(x)`, `beip(x)` | [`berp`], [`beip`] | `8 ε (1 + abs(x))` of `abs(ber' x + i bei' x)`; `f64`: xsf's, down to 5e-10 next to `abs(x) = 10` |
-//! | `kerp(x)`, `keip(x)` | [`kerp`], [`keip`] | `8 ε (1 + x)` of `abs(ker' x + i kei' x)`; `f64`: xsf's, down to 5e-10 next to `x = 10` |
+//! | `kerp(x)`, `keip(x)` | [`kerp`], [`keip`] | `8 ε (1 + x)` of `abs(ker' x + i kei' x)`, excluding underflow-limited precision (see [`ber`]); `f64`: xsf's, down to 5e-10 next to `x = 10` |
 //! | `owens_t(h, a)` | [`owens_t`] | `f64` only, 1e-14 (9.7e-15 measured); no `Df64` version |
 //! | `voigt_profile(x, σ, γ)` | [`voigt_profile`] | `f64` only, 5e-14 (1.1e-14 measured); no `Df64` version |
 //! | `eval_jacobi(n, α, β, x)`, integer `n` | [`eval_jacobi_int`] | 1e-28 away from zeros, in general `(n + 1) ε` times the largest term of the recurrence over the result (`α + β` not a negative integer below `-1`; NaN there) |
@@ -1678,8 +1678,11 @@ pub fn fresnel<T: Real>(x: T) -> (T, T) {
 ///   10.32.8 (`K_ν`) by the trapezoidal rule for `2 < abs(x) < 50`; the Hankel
 ///   expansion DLMF 10.40.2 with the connection formula 10.34.2 from 50. The
 ///   error is below `8 ε (1 + abs(x))` of the modulus, `ε = 2^-106` (about
-///   `1e-31 (1 + abs(x))`): the phase and the exponent `x/√2` carry a relative
-///   rounding error `ε`.
+///   `1e-31 (1 + abs(x))`), outside the underflow-limited range: the phase and
+///   the exponent `x/√2` carry a relative rounding error `ε`. This bound does
+///   not apply to subnormal results. Df64 has f64's exponent range, and even
+///   a normal result below about `1e-292` has a subnormal low word, so its
+///   relative accuracy gradually falls towards f64 accuracy near underflow.
 ///
 /// `ber`, `bei`, `berp`, `beip` grow like `e^{x/√2}/√(2πx)` and overflow to
 /// `±∞` above `abs(x) ≈ 1010` (up to `f64::MAX`; xsf gives NaN beyond
@@ -1688,12 +1691,14 @@ pub fn fresnel<T: Real>(x: T) -> (T, T) {
 /// `abs(x) >= 1100` the `Df64` path returns the `f64` kernel's `±∞` or `±0`.
 /// The sign there is that of the phase `x/√2` rounded to `f64`, which is
 /// meaningless once its rounding error approaches π (`abs(x) ≳ 1e15`).
-/// Where xsf's intermediate `e^{x/√2}` overflows (`1003.78 < abs(x) < 1010`)
-/// or its `log(x/2)` rounds (subnormal `x`), or its `1/√(2πx)` rounds to 0
-/// (`abs(x) > f64::MAX / (2π)`), the `f64` path returns the
-/// finite value instead of xsf's `±∞` or NaN, and `keip` keeps the term `x/4`
-/// that xsf loses once `x²/4` is subnormal (`x < 2.98e-154`; 7.2e-4 relative at
-/// `x = 1e-300`); see `docs/upstream-issues.md`.
+/// Where xsf's intermediate `e^{x/√2}` overflows (from `abs(x) ≈ 1003.78`),
+/// the `f64` path preserves finite first-kind results until the individual
+/// function overflows around `abs(x) ≈ 1010`. Above `f64::MAX / (2π)`, where
+/// xsf's factor `1/√(2πx)` rounds to 0, these functions already overflow:
+/// the `f64` path returns `±∞` instead of xsf's NaN, not a finite value.
+/// For subnormal `x`, it also avoids rounding in `log(x/2)`, and `keip` keeps
+/// the term `x/4` that xsf loses once `x²/4` is subnormal (`x < 2.98e-154`;
+/// 7.2e-4 relative at `x = 1e-300`); see `docs/upstream-issues.md`.
 ///
 /// # Examples
 ///

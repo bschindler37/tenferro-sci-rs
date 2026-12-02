@@ -38,6 +38,9 @@
 //! error grows like `x ε` for large `x`. Next to a zero of a function the
 //! error is relative to the modulus of the complex pair it belongs to (for
 //! example `|ber x + i bei x|`), not to the function itself.
+//! This relative-accuracy statement excludes underflow-limited precision:
+//! subnormal results, and normal results whose low word becomes subnormal,
+//! cannot retain full double-double precision in f64's exponent range.
 
 use super::tables::EULER_GAMMA;
 use super::{add, div, ln, mul, sqrt};

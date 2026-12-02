@@ -12,8 +12,8 @@
 //! (Rust does not contract them into FMA), so the results are those of xsf
 //! built without FMA contraction.
 //!
-//! Deviations from upstream, each returning a value where xsf returns NaN or an
-//! infinity although the true value is finite (`docs/upstream-issues.md`):
+//! Deviations from upstream preserve finite values, subnormal accuracy, or the
+//! correct overflow/limit classification (`docs/upstream-issues.md`):
 //!
 //! * `log(x / 2)` is `ln x - ln 2` when `x / 2` rounds (a subnormal `x / 2` of
 //!   an odd mantissa; 0 at the smallest subnormal, where xsf gives `ker = inf`
