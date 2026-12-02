@@ -68,7 +68,7 @@ fn series_short(v: f64) -> f64 {
 
 /// `spence(x) = Li2(1 - x)`: NaN for `x < 0`, NaN and `+∞` (xsf).
 pub(crate) fn spence(x: f64) -> f64 {
-    if !(x >= 0.0) || x == f64::INFINITY {
+    if x.is_nan() || x < 0.0 || x == f64::INFINITY {
         return f64::NAN;
     }
     if x == 1.0 {
