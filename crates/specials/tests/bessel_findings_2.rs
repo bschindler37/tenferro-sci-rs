@@ -1074,7 +1074,7 @@ fn eval_df64(f: &str, n: i64, x: Df64) -> Df64 {
 fn tol_f64(f: &str, n: i64) -> f64 {
     let n = n.unsigned_abs() as f64;
     match f {
-        "kn" => KN_F64_ULP_PER_ORDER * n + KN_F64_ULP,
+        "kn" => kn_f64_tol(n),
         "yn" => 2.0 * n + 8.0,
         _ => 2.0,
     }
@@ -1164,11 +1164,17 @@ fn df64_matches_arb_at_the_second_benchmark_findings() {
     );
 }
 
-// The accuracy of `kn` stated in its documentation (`lib.rs`): `1.25 abs(n) + 16` ulp in `f64` and
-// `(3.5 abs(n) + 40) 2^-106` in `Df64` (until this test: "up to 0.75 ulp per order", and `3e-30`
-// up to `abs(n) = 200`, `1.5e-32 abs(n)` above).
-const KN_F64_ULP_PER_ORDER: f64 = 1.25;
-const KN_F64_ULP: f64 = 16.0;
+// The accuracy of `kn` stated in its documentation (`lib.rs`): in `f64` 4 ulp for `abs(n) >= 32`
+// (Debye's expansion) and `abs(n)/2 + 4` ulp for `2 <= abs(n) <= 31` (until the fourth round:
+// `1.25 abs(n) + 16`; before this test: "up to 0.75 ulp per order"), `(3.5 abs(n) + 40) 2^-106`
+// in `Df64` (until this test: `3e-30` up to `abs(n) = 200`, `1.5e-32 abs(n)` above).
+fn kn_f64_tol(n: f64) -> f64 {
+    if n >= 32.0 {
+        4.0
+    } else {
+        (n / 2.0).floor() + 4.0
+    }
+}
 #[cfg(feature = "xprec")]
 fn kn_df64_tol(n: f64) -> f64 {
     (3.5 * n + 40.0) * 2.0_f64.powi(-106)

@@ -98,7 +98,7 @@
 //! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
-//! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost in `abs(n)`; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31` and a stable recurrence otherwise, within `1.25 abs(n) + 16` ulp (`docs/upstream-issues.md`) |
+//! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost in `abs(n)`; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31`, a stable recurrence for `x > 2`, within `abs(n)/2 + 4` ulp, and Debye's expansion for `abs(n) >= 32`, within 4 ulp at a cost independent of `n` (`docs/upstream-issues.md`) |
 //! | `yn(n, x)` | [`yn`] | `(4 abs(n) + 128) 2^-106`, about `4.9e-32 abs(n) + 1.6e-30`, times the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` for `abs(n) >= 2`: relative for `x <= n` (`M_n` within 16 % of `abs(Y_n)` there), absolute in units of the amplitude `M_n >= sqrt(2/(π x))` next to the zeros (see [`yn`]; linear cost in `abs(n)`); `n = 0`, `±1` as `y0`, `y1` |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
@@ -2869,32 +2869,44 @@ pub fn k1e<T: Real>(x: T) -> T {
 /// The modified Bessel function of the second kind `K_n(x)` of integer order `n` (DLMF
 /// 10.25.3); `K_(-n) = K_n`.
 ///
-/// `+∞` at `x = 0` and where `K_n(x)` overflows, NaN for `x < 0`. `f64` is xsf's `kn` (its power
-/// series) for `x <= 2` and `abs(n) <= 31`. Everywhere else, and where that series reports an
-/// overflow, it runs the upward recurrence `K_(j+1) = K_(j-1) + (2j/x) K_j` on `exp(x) K_j(x)`
-/// from `k0e` and `k1e` (xsf's own `kn` is inaccurate above `x = 2` and returns `+∞` for every
+/// `+∞` at `x = 0` and where `K_n(x)` overflows, NaN for `x < 0`. `f64`, for `abs(n) <= 31`, is
+/// xsf's `kn` (its power series) for `x <= 2`, and elsewhere, or where that series reports an
+/// overflow, the upward recurrence `K_(j+1) = K_(j-1) + (2j/x) K_j` on `exp(x) K_j(x)` from `k0e`
+/// and `k1e` (xsf's own `kn` is inaccurate above `x = 2` and returns `+∞` for every
 /// `abs(n) > 31`; `scipy.special.kn` calls the real-order `cyl_bessel_k` instead;
-/// `docs/upstream-issues.md`). The recurrence carries a binary exponent and applies `exp(-x)` at
-/// the end, so the result is `+∞` or `0` only where `K_n(x)` overflows or underflows (within the
-/// error below of `f64::MAX`, the classification follows the computed value). `Df64` runs the
-/// same recurrence from its own `K_0` and `K_1` for every `n`. The cost is linear in `abs(n)`
-/// until the result overflows.
+/// `docs/upstream-issues.md`). For `abs(n) >= 32` it is Debye's uniform expansion (DLMF 10.41.4)
+/// with twelve terms, `K_n(x) = sqrt(π/(2R)) exp(-n η) S` with `R = sqrt(n^2 + x^2)` and
+/// `n η = R - n ln((n + R)/x)` in two words, whose cost does not depend on `n`. The result is `+∞`
+/// or `0` only where `K_n(x)` overflows or underflows (within the error below of `f64::MAX`, the
+/// classification follows the computed value). `Df64` runs the recurrence from its own `K_0` and
+/// `K_1` for every `n`, at a cost linear in `abs(n)` until the result overflows.
 ///
 /// # Accuracy
 ///
-/// The relative error grows linearly in `abs(n)` and is below `1.25 abs(n) + 16` ulp in `f64`
-/// and `(3.5 abs(n) + 40) 2^-106` (about `4.3e-32 abs(n) + 4.9e-31`) in `Df64`. Every term of
-/// the recurrence is positive, so no step amplifies an earlier relative error; each step adds its
-/// own roundings. The rounding of `2/x` is the same in every step, and `K_n` depends on it
-/// through a polynomial of degree `n - 1`: it contributes up to `n` times its relative error, at
-/// most one ulp per order in `f64` and 2.8 units of `2^-106` (the largest error of xprec's `2/x`
-/// on 2e5 random arguments) in `Df64`. The other roundings of a step change sign from step to
-/// step and add up like a random walk (about `3 sqrt(n)` ulp or units), and the start values and
-/// the final `exp(-x)` add a few ulp or about 25 units. The worst case, with every rounding at
-/// its bound and of the same sign, is about `4 abs(n)` ulp (`Df64`: 14 units per order). Measured
-/// against Arb on a dense grid of `n` from 2 to 5000 and on the sets of tenferro-sci-benchmark:
-/// at most 107 ulp at `n = 100`, 588 at `n = 1000`, 2137 at `n = 5000` (`Df64`: 275 units of
-/// `2^-106` at `n = 100`, 1688 at `n = 1000`, 6361 at `n = 5000`).
+/// `f64`: within 4 ulp for `abs(n) >= 32`. The first omitted term of Debye's expansion is below
+/// `2^-59` there (`max |U_13(p)| / 32^13 = 1.3e-18`, DLMF 10.41.10), the two-word `n η` keeps
+/// `exp(-n η)` relatively accurate, and the rest is a few roundings (square roots, `exp`, three
+/// products). The double-word logarithm in `n η` has an absolute error of about `2^-86`, so above
+/// `abs(n) = 10^9` the error grows as about `abs(n) 2^-33` ulp (94 ulp at `n = 2^40`). For
+/// `2 <= abs(n) <= 31` the error is below `abs(n)/2 + 4` ulp: the series corrects `(2/x)^n` for
+/// the rounding of `2/x`, and the recurrence rounds `2j/x` once in every step, so that no rounding
+/// enters every step with the same sign; the remaining ones add up like a random walk.
+/// `kn(0, x)` and `kn(±1, x)` are [`k0`] and [`k1`], with their accuracy. Measured against Arb on
+/// a dense grid of `n` from 2 to 5000, on the sets of tenferro-sci-benchmark and up to `n = 10^9`:
+/// at most 4 ulp from `n = 32`, 15 at `n = 31`, 10 at `n = 20` (until the fourth round, 107 ulp
+/// at `n = 100`, 588 at `n = 1000`, 2137 at `n = 5000`).
+///
+/// `Df64`: the relative error grows linearly in `abs(n)` and is below `(3.5 abs(n) + 40) 2^-106`
+/// (about `4.3e-32 abs(n) + 4.9e-31`). Every term of the recurrence is positive, so no step
+/// amplifies an earlier relative error; each step adds its own roundings. The rounding of `2/x`
+/// is the same in every step, and `K_n` depends on it through a polynomial of degree `n - 1`: it
+/// contributes up to `n` times its relative error, at most 2.8 units of `2^-106` (the largest
+/// error of xprec's `2/x` on 2e5 random arguments). The other roundings of a step change sign from
+/// step to step and add up like a random walk (about `3 sqrt(n)` units), and the start values and
+/// the final `exp(-x)` add about 25 units. The worst case, with every rounding at its bound and
+/// of the same sign, is about 14 units per order. Measured against Arb on a dense grid of `n` from
+/// 2 to 5000 and on the sets of tenferro-sci-benchmark: 275 units of `2^-106` at `n = 100`, 1688
+/// at `n = 1000`, 6361 at `n = 5000`.
 ///
 /// # Examples
 ///

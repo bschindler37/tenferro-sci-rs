@@ -1021,6 +1021,15 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   `exp(-r)` overflowed (`n >= 1200`): `f64` read the bits of `inf` (`kn(2000, 1212.86)` was
   `5.09e89` for `5.64e89`) and `Df64` returned `+inf`; the value is now quartered first. The
   asymptotic expansion is not ported.
+- **Fourth round** (2026-12-02, f64): the linear growth came from `2/x`, rounded once and
+  multiplied in every step, so that its rounding entered every order with the same sign. xsf's
+  power series has the same defect through `zmn = (2/x)^n` (36 ulp at `n = 31`, campaign set W).
+  For `|n| >= 32`, `f64` `kn` now evaluates Debye's uniform expansion (DLMF 10.41.4, twelve terms,
+  `n eta` in two words) at a cost independent of `n`, within 4 ulp up to `n = 10^9` (Arb, dense
+  grid from 32 to 5000 and the campaign sets; 0.058 of the recurrence's time at `n = 1000`).
+  Below 32 the series multiplies `zmn` by `1 + n d`, `d` the relative error of `2/x` from Dekker's
+  exact product (`n >= 3`), and the recurrence rounds `2j/x` once per step: within `n/2 + 4` ulp
+  (15 at `n = 31`). `Df64` is unchanged.
 
 ## scipy/xsf: `kn(2, x)` is `+inf` for `1.05e-154 < x < 1.49e-154`, where `K_2(x)` is finite
 
@@ -1032,7 +1041,8 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   `kn(2, 1.1602455276349119e-154)` is `+inf`; `K_2 = 1.4856968056713816e308`.
 - **Upstream:** not reported.
 - **Here:** where the series reports an overflow, `kn` runs the recurrence of the entry above,
-  which returns `+inf` only for a genuine overflow. Elsewhere the series is xsf's bit for bit.
+  which returns `+inf` only for a genuine overflow. Elsewhere the series is xsf's bit for bit for
+  `n <= 2`; from `n = 3` it corrects `(2/x)^n` for the rounding of `2/x` (entry above).
 
 ## scipy/xsf: `k0`, `k0e`, `k1`, `k1e`, `kn(0 or 1, x)` at odd subnormal `x`
 
