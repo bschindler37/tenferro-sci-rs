@@ -11,12 +11,13 @@
 //!   is formed from an exact sum of `x` and `1/e` in four `f64` pieces, so the
 //!   result keeps its accuracy down to `x + 1/e = 1e-33` (the residual form
 //!   `w e^w - x` would lose a factor `1/p`). Used for `|p| <= 1/2`.
-//! * Near zero (`|x| < 0.01`, `W₀`): the Taylor series
+//! * Near zero (`|x| < 1e-20`, `W₀`): the Taylor series
 //!   `Σ (-n)^(n-1) x^n/n!` (Corless et al., eq. 3.1).
-//! * Elsewhere: Halley's iteration (DLMF 4.13(iii)) from the `f64` kernel's
-//!   value (`xsf::lambertw`, used as the starting guess only), on
-//!   `w e^w - x` for `W₀` with `x <= 3`, and on `w + ln|w| - ln|x|` (no overflow,
-//!   no underflow of `e^w`) for `|w| >= 1`.
+//! * Elsewhere: one Halley step (DLMF 4.13(iii), cubic) from the `f64` kernel's
+//!   value (`xsf::lambertw`, within 2 ulp, used as the starting guess only), on
+//!   `w e^w - x`; on `w + ln|w| - ln|x|` for `W₋₁` with `x > -1e-280` (no underflow
+//!   of `e^w`) and for `W₀` with `x > 1e300` (no overflow of `w e^w`). Next to the
+//!   branch point the Newton iteration in `v` starts from the kernel's value too.
 //!
 //! The `f64` branch point of xsf (`-0.36787944117144233`, which lies 1.2e-17
 //! below `-1/e`) is not special here: `x < -1/e` is exact and gives NaN.
@@ -45,38 +46,35 @@ fn branch_distance<T: Real>(x: T) -> T {
         INV_E_PIECES[2],
         INV_E_PIECES[3],
     ];
-    let mut e: Vec<f64> = vec![];
-    for &t in &terms {
+    let mut e = [0.0; 6];
+    for (n, &t) in terms.iter().enumerate() {
         let mut q = t;
-        for h in e.iter_mut() {
+        for h in e[..n].iter_mut() {
             let (s, err) = two_sum(q, *h);
             q = s;
             *h = err;
         }
-        e.push(q);
+        e[n] = q;
     }
     // e is increasing in magnitude: the last entry is the leading part.
-    let hi = *e.last().unwrap_or(&0.0);
-    let rest: f64 = e.iter().rev().skip(1).sum();
-    let (s, err) = two_sum(hi, rest);
+    let rest: f64 = e[..5].iter().rev().sum();
+    let (s, err) = two_sum(e[5], rest);
     T::from_dd(s, err)
 }
 
-/// `h(v) = Σ 2 (j + 1) v^j/(j + 2)!` and `h'(v)`.
+/// `h(v) = Σ 2 (j + 1) v^j/(j + 2)!` and `h'(v)`, with one division per term:
+/// `q = v^(j-1)/(j + 2)!` from the previous `v^(j-1)/(j + 1)!`.
 fn h_and_derivative<T: Real>(v: T) -> (T, T) {
     let eps = T::epsilon();
     let mut h = k::<T>(1.0); // j = 0: 2/2!
     let mut dh = T::zero();
-    let mut pw; // v^(j-1)
-    let mut fact = k::<T>(2.0); // (j + 2)!
-    let mut vj = T::one(); // v^j
+    let mut prev = k::<T>(0.5); // v^(j-1)/(j + 1)! at j = 1
     for j in 1..60 {
         let jf = f64::from(j);
-        fact = fact * k::<T>(jf + 2.0);
-        pw = vj; // v^(j-1)
-        vj = vj * v;
-        let th = k::<T>(2.0 * (jf + 1.0)) * vj / fact;
-        let tdh = k::<T>(2.0 * (jf + 1.0) * jf) * pw / fact;
+        let q = prev / k::<T>(jf + 2.0); // v^(j-1)/(j + 2)!
+        prev = q * v; // v^j/(j + 2)!
+        let th = k::<T>(2.0 * (jf + 1.0)) * prev;
+        let tdh = k::<T>(2.0 * (jf + 1.0) * jf) * q;
         h = h + th;
         dh = dh + tdh;
         if th.abs() <= eps * h.abs() && tdh.abs() <= eps * h.abs() {
@@ -86,13 +84,18 @@ fn h_and_derivative<T: Real>(v: T) -> (T, T) {
     (h, dh)
 }
 
-/// `w = -1 + v` with `p = v √h(v)`.
-fn from_branch_point<T: Real>(p: T) -> T {
+/// `w = -1 + v` with `p = v √h(v)`, by Newton's method from `v0` (the `f64` kernel's `w + 1`,
+/// or `p` where that has the wrong sign).
+fn from_branch_point<T: Real>(p: T, v0: f64) -> T {
     if p == T::zero() {
         return -T::one();
     }
     let eps = T::epsilon();
-    let mut v = p;
+    let mut v = if v0 != 0.0 && (v0 > 0.0) == (p > T::zero()) {
+        k::<T>(v0)
+    } else {
+        p
+    };
     for _ in 0..40 {
         let (h, dh) = h_and_derivative(v);
         let sh = h.sqrt();
@@ -100,7 +103,8 @@ fn from_branch_point<T: Real>(p: T) -> T {
         let fp = sh + v * dh / (k::<T>(2.0) * sh);
         let dv = f / fp;
         v = v - dv;
-        if dv.abs() <= eps * v.abs() {
+        // Quadratic convergence: the next step would change v by about dv^2 (|w| >= 1/2).
+        if dv.abs() <= eps * v.abs() || dv.abs() * dv.abs() <= eps * k::<T>(1e-2) {
             break;
         }
     }
@@ -130,24 +134,21 @@ fn near_zero<T: Real>(x: T) -> T {
     sum
 }
 
-fn halley_residual<T: Real>(x: T, mut w: T) -> T {
-    for _ in 0..3 {
-        let ew = w.exp();
-        let f = w * ew - x;
-        w = w - f / (ew * (w + T::one()) - (w + k::<T>(2.0)) * f / (k::<T>(2.0) * w + k::<T>(2.0)));
-    }
-    w
+/// One Halley step on `w e^w - x` (DLMF 4.13(iii)): the start is the `f64` kernel's value,
+/// within 2 ulp, so the cubic step leaves an error far below `Float::epsilon()`.
+fn halley_residual<T: Real>(x: T, w: T) -> T {
+    let ew = w.exp();
+    let f = w * ew - x;
+    let w1 = w + T::one();
+    w - f / (ew * w1 - (w + k::<T>(2.0)) * f / (k::<T>(2.0) * w1))
 }
 
-fn halley_log<T: Real>(x: T, mut w: T) -> T {
-    let lx = ln(x.abs());
-    for _ in 0..3 {
-        let f = w + ln(w.abs()) - lx;
-        let f1 = T::one() + w.recip();
-        let f2 = -(w * w).recip();
-        w = w - k::<T>(2.0) * f * f1 / (k::<T>(2.0) * f1 * f1 - f * f2);
-    }
-    w
+/// One Halley step on `w + ln|w| - ln|x|` (no underflow of `e^w`), for `W₋₁` next to 0.
+fn halley_log<T: Real>(x: T, w: T) -> T {
+    let f = w + ln(w.abs()) - ln(x.abs());
+    let f1 = T::one() + w.recip();
+    let f2 = -(w * w).recip();
+    w - k::<T>(2.0) * f * f1 / (k::<T>(2.0) * f1 * f1 - f * f2)
 }
 
 /// `W_k(x)` for `k = 0` or `-1`; NaN where the value is not real.
@@ -178,22 +179,26 @@ pub(crate) fn lambertw<T: Real>(x: T, k_branch: i64) -> T {
     }
     // p^2 = 2 e (x + 1/e)
     let p2 = k::<T>(2.0) * T::E() * d;
+    let seed = xsf::lambertw::lambertw_real(x.approx_f64(), k_branch);
     if p2.approx_f64() <= 0.25 {
         let p = p2.sqrt();
-        return from_branch_point(if k_branch == 0 { p } else { -p });
+        let v0 = if seed.is_finite() { seed + 1.0 } else { 0.0 };
+        return from_branch_point(if k_branch == 0 { p } else { -p }, v0);
     }
-    let seed = xsf::lambertw::lambertw_real(x.approx_f64(), k_branch);
     let w = k::<T>(seed);
     if k_branch == 0 {
-        if x.abs().approx_f64() < 0.01 {
+        if x.abs().approx_f64() < 1e-20 {
+            // Two or three terms; e^w - 1 would be all rounding.
             return near_zero(x);
         }
-        if x.approx_f64() > 3.0 {
-            halley_log(x, w)
-        } else {
-            halley_residual(x, w)
+        if x.approx_f64() > 1e300 {
+            // w e^w would round to +inf next to f64::MAX.
+            return halley_log(x, w);
         }
-    } else {
+        halley_residual(x, w)
+    } else if x.approx_f64() > -1e-280 {
         halley_log(x, w)
+    } else {
+        halley_residual(x, w)
     }
 }
