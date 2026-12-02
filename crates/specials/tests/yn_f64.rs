@@ -27,8 +27,9 @@ fn yn_matches_arb_near_zeros_and_switches() {
         let near_zero = fields.next().unwrap() == "1";
         let got = specials::yn(n, x);
         let scaled_error = (got - reference).abs() / ulp(amplitude);
-        // The local Taylor correction is bounded by the stored binary64 slope; the fixture
-        // sweep measures at most 11.9 amplitude-ULP, so allow 16 to leave rounding headroom.
+        // Next to zeros the result comes from the local Taylor series about a tabulated zero
+        // (x < 40), Debye's expansion, or the double-word recurrence; the fixture measures at
+        // most 7.9 amplitude-ULP, so allow 16 to leave rounding headroom.
         let allowed = if near_zero { 16.0 } else { 64.0 };
         let recurrence_regression_limit = match (n, x.to_bits()) {
             (31, 0x40120d386ace5b08) => Some(9.0),
@@ -67,7 +68,7 @@ fn yn_matches_arb_near_zeros_and_switches() {
         }
         rows += 1;
     }
-    assert!(rows > 4_000, "only {rows} rows");
+    assert!(rows > 1_500, "only {rows} rows");
     assert!(
         failures.is_empty(),
         "{} of {rows} rows failed; worst overall was {:.3} amplitude-ULP at yn({}, {:?}); worst near a zero was {:.3}:\n{}",

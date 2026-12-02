@@ -28,9 +28,10 @@ Mathematical sources (all tables are generated here, independently of any librar
 * Bi and Bi' (DLMF 9.2) at the nodes of a Taylor table, from mpmath.
 * Double-word tables: c - atan(c) and atanh(c) - c at c = i/256, -ln(ic) for a logarithm
   (as scripts/gen_kn_f64.py), and the bits of 1/(2 pi) for a Payne-Hanek reduction.
-* Zeros of Y_n for 2 <= n <= ZERO_ORDERS below the start of Debye's region (DLMF 10.21), from
-  Arb (python-flint) by bisection and Newton's method, each checked with mpmath, with
-  Y_n'(z) = Y_(n-1)(z) (DLMF 10.6.2).
+* Zeros of Y_n below min(X_HANKEL, start of Debye's region) + 1 (DLMF 10.21), from Arb
+  (python-flint) by bisection and Newton's method, each checked with mpmath, with
+  Y_n'(z) = Y_(n-1)(z) (DLMF 10.6.2). Above X_HANKEL, yn.rs computes Y_n next to its zeros at
+  run time (Hankel's expansion of Y_0 and Y_1 and the recurrence, in two words).
 
 The fixture holds Y_n(x) rounded from Arb at a precision raised until the radius is below 2^-80
 of the value (or of the modulus next to zeros) for n <= 10^5; above, from the same expansions
@@ -66,7 +67,10 @@ CUBE = 86.0
 # chooses between Debye's expansions and, in the transition region, the recurrence (below
 # AIRY_MIN) or the Airy-type expansion.
 RECURRENCE_MAX = 999
-ZERO_ORDERS = RECURRENCE_MAX
+# Zeros are tabulated below X_HANKEL (+ 1); they are above n (DLMF 10.21.3), so only orders
+# below X_HANKEL + 1 have any.
+X_HANKEL = 40.0
+ZERO_ORDERS = 40
 AIRY_MIN = 1000
 AIRY_DEGREE = 34
 AIRY_K = 3
@@ -376,7 +380,7 @@ def zero_table():
     rows, starts = [], []
     for n in range(2, ZERO_ORDERS + 1):
         starts.append(len(rows))
-        top = osc_threshold(n) + 1.0
+        top = min(osc_threshold(n), X_HANKEL) + 1.0
         for z in zeros_below(n, top):
             hi = float(z)
             lo = float(z - mp.mpf(hi))
@@ -458,7 +462,6 @@ def tables():
     a_series = [airy_a(k) for k in range(1, AIRY_K)]
     b_series = [[v * cbrt2 for v in airy_b(k)] for k in range(AIRY_K)]
     zeros, starts = zero_table()
-    x_osc = [osc_threshold(n) for n in range(2, ZERO_ORDERS + 1)]
     lines = [
         "//! Tables of `Y_n(x)` for `f64`: Debye's expansions (DLMF 10.19.3, 10.19.6, 10.41.10), the",
         "//! Airy-type expansion (DLMF 10.20.4, 10.20.10, 9.7.2), Bi and Bi' (DLMF 9.2), double-word",
@@ -538,21 +541,17 @@ def tables():
         "",
         *poly_block("AIRY_B", ["/// `B_k(q)`, `k = 0..`, ascending in `q`."], b_series),
         "",
-        f"/// `x` from which Debye's expansion is accurate, for `2 <= n <= {ZERO_ORDERS}` (index `n - 2`).",
-        "#[rustfmt::skip]",
-        f"pub(super) const X_OSC: [f64; {len(x_osc)}] = [",
-        *(f"    {rust_f64(v)}," for v in x_osc),
-        "];",
-        "",
-        f"/// Zeros `z` of `Y_n` below `X_OSC + 1` for `2 <= n <= {ZERO_ORDERS}`, as",
+        f"/// Zeros `z` of `Y_n` below `min(X_OSC, {X_HANKEL:g}) + 1` for `2 <= n <= {ZERO_ORDERS}` (`X_OSC`: the",
+        "/// start of Debye's region), as `(z hi, z lo, Y_(n-1)(z))`; the zeros of `Y_n` are",
+        "/// `ZEROS[ZERO_START[n-2]..ZERO_START[n-1]]`.",
         "/// `(z hi, z lo, Y_(n-1)(z))`; the zeros of `Y_n` are `ZEROS[ZERO_START[n-2]..ZERO_START[n-1]]`.",
         "#[rustfmt::skip]",
-        f"pub(super) static ZEROS: [(f64, f64, f64); {len(zeros)}] = [",
+        f"pub(super) const ZEROS: [(f64, f64, f64); {len(zeros)}] = [",
         *(f"    ({rust_f64(a)}, {rust_f64(b)}, {rust_f64(cc)})," for a, b, cc in zeros),
         "];",
         "#[rustfmt::skip]",
         f"pub(super) const ZERO_START: [u16; {len(starts)}] = [",
-        *(f"    {v}," for v in starts),
+        *("    " + ", ".join(str(v) for v in starts[i:i + 16]) + "," for i in range(0, len(starts), 16)),
         "];",
     ]
     return "\n".join(lines) + "\n"
@@ -573,10 +572,11 @@ def bits(x):
 
 
 def fixture():
-    # Keep every zero used by the local Taylor refinement, with its closest
-    # binary64 input and points on both sides inside and outside the radius.
-    # Add a sample of the asymptotic switch for larger orders, including the
-    # recurrence/Airy boundary, plus independent high-order reference points.
+    # Every tabulated zero, with its closest binary64 input, its neighbours and points on both
+    # sides inside and at the radius of the local Taylor series; then zeros above X_HANKEL, where
+    # yn.rs computes the value in two words at run time, for a sample of orders through the
+    # recurrence's limit. Add a sample of the asymptotic switches for larger orders, including
+    # the recurrence/Airy boundary, plus independent high-order reference points.
     points = {}
 
     def add_arb(n, x, near_zero=False):
@@ -593,13 +593,14 @@ def fixture():
         y, amplitude = result
         points[key] = (n, x, float(y.mid()), float(amplitude.mid()), near_zero)
 
-    for n in range(2, 65):
-        for z in zeros_below(n, osc_threshold(n) + 1.0):
-            center = float(z)
+    rows, starts = zero_table()
+    for n in range(2, ZERO_ORDERS + 1):
+        for hi, lo, _slope in rows[starts[n - 2]:starts[n - 1]]:
+            z = mp.mpf(hi) + mp.mpf(lo)
             xs = {
-                center,
-                math.nextafter(center, 0.0),
-                math.nextafter(center, math.inf),
+                hi,
+                math.nextafter(hi, 0.0),
+                math.nextafter(hi, math.inf),
                 float(z - mp.mpf(NEAR_RADIUS)),
                 float(z - mp.mpf(NEAR_RADIUS) / 2),
                 float(z + mp.mpf(NEAR_RADIUS) / 2),
@@ -608,12 +609,13 @@ def fixture():
             for x in xs:
                 add_arb(n, x, near_zero=True)
 
-    # Check recurrence-only transition orders at their zeros too. These
-    # orders are deliberately sparse so fixture generation stays quick.
-    for n in (65, 100, 256, 999):
+    for n in (10, 20, 31, 40, 50, 64, 65, 100, 256, 999):
         for z in zeros_below(n, osc_threshold(n) + 1.0):
+            if z < X_HANKEL:
+                continue
             center = float(z)
-            for x in (math.nextafter(center, 0.0), center, math.nextafter(center, math.inf)):
+            for x in (math.nextafter(center, 0.0), center, math.nextafter(center, math.inf),
+                      float(z - mp.mpf(2) ** -12), float(z + mp.mpf(2) ** -12)):
                 add_arb(n, x, near_zero=True)
 
     # Regression points from a dense Arb sweep exposed accumulated recurrence
