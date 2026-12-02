@@ -192,7 +192,8 @@ pub(crate) fn ratio<T: Real>(a: T, x: T, upper: bool) -> T {
         return uniform(a, x, upper, T::zero());
     }
     // For small shape, form Q directly: subtracting P from one loses the tail.
-    if x <= k(1.1) && (a < k(0.1) || x > a) {
+    // P itself can be tiny when x<=a, so keep its positive lower series there.
+    if x <= k(1.1) && (a < k(0.1) || x > a) && (upper || x > a) {
         let q = upper_series(a, x, T::zero());
         return if upper { q } else { T::one() - q };
     }

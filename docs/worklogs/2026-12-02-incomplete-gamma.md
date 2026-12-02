@@ -56,3 +56,12 @@ their oracle values at 256 and 640 bits. Zero and non-finite inverse shapes
 reject every interior probability before complementary-tail recursion, while
 the endpoint conventions remain explicit. The Boost applicability notice also
 covers the igami-derived inverse file.
+
+The dispatcher cross-provider review also found cancellation in adaptive P for
+small shapes and tiny x: the Q-specific small-shape branch formed P as 1-Q.
+It now evaluates the positive lower series directly when x<=a, retaining the
+direct Q series for upper tails. Generated forward cases (0.09,1e-300),
+(0.05,1e-100), (0.01,1e-200) and inverse cases (0.09,1e-27), (0.05,1e-5)
+exercise this gap in the original input grid. Both the inverse oracle and
+round-trip checks cover the inherited inverse error; the round-trip budget
+accounts explicitly for subnormal spacing in a tiny root's low word.

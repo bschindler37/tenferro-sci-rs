@@ -145,7 +145,7 @@ fn f64_mpmath_and_scipy() {
                 );
             }
         }
-        assert_eq!(count, if name.ends_with("inv") { 52 } else { 134 });
+        assert_eq!(count, if name.ends_with("inv") { 54 } else { 137 });
         println!("{name}: {count} f64 oracle rows, worst relative error {worst:e}");
     }
 }
@@ -398,6 +398,26 @@ fn inverse_keeps_low_words() {
                 .abs()
                 .approx_f64()
                 > 1e-22
+        );
+    }
+}
+
+#[cfg(feature = "xprec")]
+#[test]
+fn inverse_small_shape_lower_tail_round_trip() {
+    use xprec::Df64;
+    for (a, p) in [(0.09, 1e-27), (0.05, 1e-5)] {
+        let a = Df64::new(a);
+        let p = Df64::new(p);
+        let root = gammaincinv(a, p);
+        let recovered = gammainc(a, root);
+        // For tiny roots the low word has absolute subnormal spacing. Since
+        // P ~ x^a/Gamma(a+1), its relative condition number in x tends to a.
+        let bound = 2e-29 + 4. * f64::from_bits(1) / root.approx_f64() * a.approx_f64();
+        let error = ((recovered - p) / p).abs().approx_f64();
+        assert!(
+            error <= bound,
+            "a={a:?}, p={p:?}, x={root:?}, P={recovered:?}; relative error {error:e}, bound {bound:e}"
         );
     }
 }

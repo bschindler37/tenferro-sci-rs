@@ -7,4 +7,5 @@
   transition boundaries, both input words, and subnormal results. (#14 slice)
 - Recover large-shape f64 tails when the original series iteration cap is
   exhausted, and consistently reject zero/non-finite inverse shapes at
-  interior probabilities. (#68 review follow-up)
+  interior probabilities. Preserve small-shape Df64 lower tails and their
+  inverses by evaluating P directly. (#68 review follow-up)

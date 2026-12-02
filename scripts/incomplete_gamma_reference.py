@@ -178,7 +178,7 @@ def gamma_inverse(a, p, upper=False):
 
 
 def self_test():
-    """Check both large-shape oracles against positive Poisson sums.
+    """Check large-shape Poisson sums and tiny-x defining-integral bounds.
 
     This independent identity has only positive terms and requires neither
     numerical quadrature nor a uniform asymptotic expansion.
@@ -227,8 +227,20 @@ def self_test():
                     actual,
                     expected,
                 )
+    for prec in (256, 640):
+        with mp.workprec(prec):
+            for a, x in ((0.09, 1e-300), (0.05, 1e-100), (0.01, 1e-200)):
+                a, x = mp.mpf(a), mp.mpf(x)
+                leading = mp.exp(a * mp.log(x) - mp.loggamma(a + 1))
+                # e^-x <= P / (x^a/Gamma(a+1)) <= 1 by the defining
+                # integral. Here x is far below the comparison precision.
+                assert abs(gamma_ratio(a, x) / leading - 1) < mp.mpf(2) ** -160
+            for a, p in ((0.09, 1e-27), (0.05, 1e-5)):
+                a, p = mp.mpf(a), mp.mpf(p)
+                leading = mp.exp((mp.log(p) + mp.loggamma(a + 1)) / a)
+                assert abs(gamma_inverse(a, p) / leading - 1) < mp.mpf(2) ** -160
     print(
-        "incomplete-gamma oracle: density expansion and scaled quadrature agree with positive Poisson sums at 256/640 bits"
+        "incomplete-gamma oracle: Poisson sums and tiny-x integral bounds agree at 256/640 bits"
     )
 
 
