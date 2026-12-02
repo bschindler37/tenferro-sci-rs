@@ -88,8 +88,8 @@
 //! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
-//! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost in `abs(n)`; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31`, a stable recurrence for `x > 2`, within `abs(n)/2 + 4` ulp, and Debye's expansion for `abs(n) >= 32`, within 4 ulp at a cost independent of `n` (`docs/upstream-issues.md`) |
-//! | `yn(n, x)` | [`yn`] | `(4 abs(n) + 128) 2^-106`, about `4.9e-32 abs(n) + 1.6e-30`, times the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` for `abs(n) >= 2`: relative for `x <= n` (`M_n` within 16 % of `abs(Y_n)` there), absolute in units of the amplitude `M_n >= sqrt(2/(π x))` next to the zeros (see [`yn`]; linear cost in `abs(n)`); `n = 0`, `±1` as `y0`, `y1` |
+//! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost below `abs(n) = 1000`, then constant-work Debye; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31`, a stable recurrence for `x > 2`, within `abs(n)/2 + 4` ulp, and Debye's expansion for `abs(n) >= 32`, within 4 ulp at a cost independent of `n` (`docs/upstream-issues.md`) |
+//! | `yn(n, x)` | [`yn`] | `(4 abs(n) + 128) 2^-106`, about `4.9e-32 abs(n) + 1.6e-30`, times the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` for `abs(n) >= 2`: relative for `x <= n` (`M_n` within 16 % of `abs(Y_n)` there), absolute in units of the amplitude `M_n >= sqrt(2/(π x))` next to the zeros (see [`yn`]); linear below `abs(n) = 1000`, bounded transition recurrence up to `abs(n) < 16384`, then constant-work Debye/Airy; `n = 0`, `±1` as `y0`, `y1` |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
 //!
@@ -2608,8 +2608,8 @@ pub fn k1e<T: Real>(x: T) -> T {
 /// with twelve terms, `K_n(x) = sqrt(π/(2R)) exp(-n η) S` with `R = sqrt(n^2 + x^2)` and
 /// `n η = R - n ln((n + R)/x)` in two words, whose cost does not depend on `n`. The result is `+∞`
 /// or `0` only where `K_n(x)` overflows or underflows (within the error below of `f64::MAX`, the
-/// classification follows the computed value). `Df64` runs the recurrence from its own `K_0` and
-/// `K_1` for every `n`, at a cost linear in `abs(n)` until the result overflows.
+/// classification follows the computed value). `Df64` uses the recurrence below `abs(n) = 1000`
+/// and Debye's expansion from that order on, with work independent of `n`.
 ///
 /// # Accuracy
 ///
@@ -2626,17 +2626,11 @@ pub fn k1e<T: Real>(x: T) -> T {
 /// at most 4 ulp from `n = 32`, 15 at `n = 31`, 10 at `n = 20` (until the fourth round, 107 ulp
 /// at `n = 100`, 588 at `n = 1000`, 2137 at `n = 5000`).
 ///
-/// `Df64`: the relative error grows linearly in `abs(n)` and is below `(3.5 abs(n) + 40) 2^-106`
-/// (about `4.3e-32 abs(n) + 4.9e-31`). Every term of the recurrence is positive, so no step
-/// amplifies an earlier relative error; each step adds its own roundings. The rounding of `2/x`
-/// is the same in every step, and `K_n` depends on it through a polynomial of degree `n - 1`: it
-/// contributes up to `n` times its relative error, at most 2.8 units of `2^-106` (the largest
-/// error of xprec's `2/x` on 2e5 random arguments). The other roundings of a step change sign from
-/// step to step and add up like a random walk (about `3 sqrt(n)` units), and the start values and
-/// the final `exp(-x)` add about 25 units. The worst case, with every rounding at its bound and
-/// of the same sign, is about 14 units per order. Measured against Arb on a dense grid of `n` from
-/// 2 to 5000 and on the sets of tenferro-sci-benchmark: 275 units of `2^-106` at `n = 100`, 1688
-/// at `n = 1000`, 6361 at `n = 5000`.
+/// `Df64`: the relative error is below `(3.5 abs(n) + 40) 2^-106` (about
+/// `4.3e-32 abs(n) + 4.9e-31`). Below `abs(n) = 1000`, upward recurrence adds roundoff at each
+/// order. From 1000 on, Debye's expansion avoids order-linear work and its cancellation-sensitive
+/// exponent is evaluated around the zero of `eta`; the reference fixture checks both paths and
+/// orders through `i64::MIN` against direct mpmath values and 600-bit evaluations of DLMF 10.41.4.
 ///
 /// # Examples
 ///
@@ -2659,10 +2653,11 @@ pub fn kn<T: Real>(n: i64, x: T) -> T {
 /// The Bessel function of the second kind `Y_n(x)` of integer order `n` (DLMF 10.2.3);
 /// `Y_(-n) = (-1)^n Y_n`.
 ///
-/// `-∞` (times `(-1)^n`) at `x = 0` and where the recurrence overflows, NaN for `x < 0` and at
-/// `+∞`. `f64` is xsf's forward recurrence from `Y_0` and `Y_1`; `Df64` evaluates the same
-/// recurrence from its own `Y_0` and `Y_1`. The cost is linear in `abs(n)` until the
-/// recurrence overflows.
+/// `-∞` (times `(-1)^n`) at `x = 0` and where the value overflows, NaN for `x < 0` and at `+∞`.
+/// `f64` is xsf's forward recurrence from `Y_0` and `Y_1`. `Df64` uses the forward recurrence below
+/// `abs(n) = 1000`; larger orders use Debye expansions outside the transition and an Airy-type
+/// expansion inside it. The bounded transition recurrence is used only up to order 16383; the
+/// Airy path handles larger orders with work independent of `n`.
 ///
 /// # Accuracy
 ///
@@ -2676,7 +2671,7 @@ pub fn kn<T: Real>(n: i64, x: T) -> T {
 /// `2/π`, Watson §13.74), so next to the zeros the error is absolute in units of the amplitude.
 /// The `f64` kernel is xsf's, without a stated bound.
 ///
-/// The reason is the propagation of errors in the recurrence
+/// Below the large-order switch, errors propagate through the recurrence
 /// `Y_(j+1) = (2j/x) Y_j - Y_(j-1)`. An error `e` added to `Y_(j+1)` reaches `Y_n` as
 /// `e (π x/2) (Y_j J_n - J_j Y_n)` (the Casoratian `J_(j+1) Y_j - J_j Y_(j+1) = 2/(π x)`, DLMF
 /// 10.5.5), at most `e (π x/2) M_j M_n`. Where `Y_j` oscillates (`j < x`), `(π x/2) M_j^2` is
@@ -2689,13 +2684,10 @@ pub fn kn<T: Real>(n: i64, x: T) -> T {
 /// others, which change sign from step to step and add up like a random walk. The errors of
 /// `Y_0` and `Y_1` (at most about 70 units of their modulus) carry over to `Y_n` in units of
 /// `M_n` and give the constant term. Every rounding at its bound and of the same sign gives
-/// about `17 abs(n)` units. Measured against Arb on a dense grid (`n` = 2 to 5000, about 10^4
-/// points per order: `x` log-uniform up to 1e300, next to the transition `x = n`, and the doubles
-/// and double-double pairs next to the zeros): from `n = 50` up at most `1.6 abs(n)` to
-/// `2.25 abs(n)` units of `2^-106 M_n` (1125 at `n = 500`, 1631 at 1000, 8003 at 5000), up to 72
-/// units for `n <= 10`, 0.53 of the bound at most. On the sets of tenferro-sci-benchmark
-/// (`n` = 2 to 1000) at most 0.69 of the bound, checked with the smaller
-/// `max(abs(Y_n), sqrt(2/(π x)))` in place of `M_n`.
+/// about `17 abs(n)` units. The existing Arb regression rows through `n = 5000` check the
+/// recurrence and large-order paths. The additional fixture checks direct mpmath values around
+/// `n = 1000` and 600-bit DLMF evaluations through `i64::MIN`, including the `n = 16384` Airy
+/// switch.
 ///
 /// # Examples
 ///

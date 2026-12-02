@@ -53,6 +53,10 @@
 //! overflowing quantities use the helpers `mul`, `div` and `add` of the parent
 //! module (xprec returns NaN where a double-double product overflows).
 
+mod debye;
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
+mod large_order;
+
 use super::reduce::reduce_2pi;
 use super::tables::EULER_GAMMA;
 use super::{add, div, div_tiny, ln, mul, sqrt};
@@ -67,6 +71,10 @@ const SERIES_K: f64 = 1.0;
 const ASYMPTOTIC: f64 = 40.0;
 /// `I` overflows above this `x` (`I_0(713.9869...)` is the largest `f64`).
 const I_OVERFLOW: f64 = 720.0;
+/// `kn` evaluates Debye's expansion from this order on (`debye.rs`).
+const KN_DEBYE: u64 = 1000;
+/// `yn` evaluates Debye's and the Airy-type expansions from this order on (`debye.rs`).
+const YN_LARGE: u64 = 1000;
 /// `K` is below the smallest subnormal above this `x`.
 const K_UNDERFLOW: f64 = 760.0;
 
@@ -558,7 +566,8 @@ pub(crate) fn k1e<T: Real>(x: T) -> T {
 }
 
 /// `K_n(x)` for any integer `n` (`K_(-n) = K_n`): `+inf` at 0 and on overflow,
-/// NaN for `x < 0`. The cost is linear in `|n|` until the result overflows.
+/// NaN for `x < 0`. `Df64` uses the upward recurrence below `KN_DEBYE`; Debye's expansion from
+/// that order on has bounded work independent of `n`.
 ///
 /// `exp(x) K_j(x) = cur 2^e`: where the scaled recurrence would overflow, both
 /// terms are scaled by `2^-512` (exactly). The scaled values only grow with `j`,
@@ -572,6 +581,9 @@ pub(crate) fn kn<T: Real>(n: i64, x: T) -> T {
         return T::nan();
     }
     let n = n.unsigned_abs();
+    if n >= KN_DEBYE {
+        return debye::kn_debye(n, x);
+    }
     let mut prev = k_scaled(0, x);
     if n == 0 {
         return k_unscale(prev, x);
@@ -642,8 +654,9 @@ fn unscale_exp<T: Real>(v: T, e: i64, x: T) -> T {
 }
 
 /// `Y_n(x)` for any integer `n` (`Y_(-n) = (-1)^n Y_n`): `-inf` (times
-/// `(-1)^n`) at 0 and on overflow, NaN for `x < 0`. The cost is linear in
-/// `|n|` until the recurrence overflows.
+/// `(-1)^n`) at 0 and on overflow, NaN for `x < 0`. `Df64` uses the recurrence below `YN_LARGE`;
+/// larger orders use Debye expansions and the Airy-type transition expansion, with a bounded
+/// transition recurrence only below the Airy switch.
 pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     let sign = if n < 0 && n.unsigned_abs() & 1 == 1 {
         -T::one()
@@ -662,6 +675,9 @@ pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     }
     if x < T::zero() {
         return T::nan();
+    }
+    if n >= YN_LARGE {
+        return mul(sign, debye::yn_large(n, x));
     }
     let mut anm2 = y0(x);
     let mut anm1 = y1(x);
