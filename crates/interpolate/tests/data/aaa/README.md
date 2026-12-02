@@ -9,7 +9,7 @@ sha256 `5fbaad29…70f02`, which is also the sha256 of the file at that commit).
 
 Two files. `cases.csv`: 38 rows (the `#` header lines record SciPy, NumPy, Python, platform and date). `inputs.csv`: the
 frozen inputs, see below. Generate with `uv run scripts/gen_interpolate_aaa_reference.py` from the repository root; `--check`
-regenerates in memory and compares (options and the structure of every outcome exactly; the numbers within `1e-6` relative / `1e-9` absolute, the weights
+regenerates in memory and compares (options and the structure of every outcome exactly; the numbers within `1e-6` relative / `1e-9` absolute, except the 13 items below, the weights
 not at all because they are defined up to a scalar factor; the four rounding-level fits below, with their `.after` rows, by input, options, status and samples kept only). Regenerating is a separate commit. Produced on Linux x86_64,
 Python 3.12.3, SciPy 1.16.3, NumPy 2.3.5.
 
@@ -35,6 +35,33 @@ the two cannot drift.
 On macOS (Accelerate) three rows (`pole_on_interval`, `tan_spiral`, `froissart_30_none_found` and its `.after`) differ from the
 data written on Linux (OpenBLAS) beyond the `--check` tolerance, with identical inputs and support points; `--check` is, for now,
 a Linux contract.
+
+The same rows differ between Linux runners too (#58). With the same frozen inputs and the same script, one CI runner reproduced
+the data within `1e-6` and another did not, on 13 items: the residues and `r(grid)` (`val_re`) of `pole_on_interval`; the poles,
+residues, roots and `r(grid)` (`val_re`, `val_im`) of `tan_spiral`; the poles, residues and roots of `froissart_30_none_found` and
+its `.after` row. The AAA weights come from an SVD and these fits are ill-conditioned (`tan_spiral`'s smallest singular values are
+`1e-13`; `froissart_30_none_found` is a saturated `rtol = 0` fit), so what is computed from the weights moves with the BLAS kernels.
+`--check` keeps comparing those items, each against its own bound in `CHECK_EXCEPTIONS` in the script, and prints the observed
+tolerance for each on every run, so a drift shows in the log before it trips; a listed item that moves past its bound, or an entry
+that matches nothing compared, fails the check. Every other number keeps `1e-6` / `1e-9`.
+
+| Item | Observed (AMD EPYC 7763 CI runner; AMD Zen 3 host, OpenBLAS Zen / Haswell kernels: the same) | Bound |
+|---|---|---|
+| `pole_on_interval`: residues, `val_re` | 1.5e-6, 1.5e-6 | 5e-6 |
+| `tan_spiral`: poles, residues, roots | 2.3e-3, 4.5e-3, 2.9e-4 | 1e-2, 2e-2, 1e-3 |
+| `tan_spiral`: `val_re`, `val_im` | 2.5e-2, 4.3e-4 | 1e-1, 2e-3 |
+| `froissart_30_none_found` and `.after`: poles, residues, roots | 2.8e-6, 1.8e-5, 3.2e-6 | 1e-5, 1e-4, 1e-5 |
+
+"Observed" is the smallest relative tolerance that passes, against the committed data. The other GitHub `ubuntu-24.04` runner type,
+Intel Xeon 6975P-C, reproduces the data exactly (0 on every item, in 5 runs of CI run 46944669016; the AMD EPYC 7763 values are
+job 143694732939 of the same run). Each bound is about three times that, rounded up to 1, 2 or 5 times a power of ten. One and four threads give identical
+values. OpenBLAS's pre-AVX2 kernels (`OPENBLAS_CORETYPE=Sandybridge`, `Nehalem`, `Prescott`) move these items up to 200 times further
+and push `exp_real` and `abs_x_rtol1e-8` past `1e-6`; no CI runner uses them, and `--check` does not claim them.
+
+`r(±inf)` of a fit whose rational has a pole at infinity is `inf` or a huge finite number depending on rounding
+(`nonfinite_y_dropped`: `1.27e16` in the data, `inf` on another host). `--check` treats an infinity and a finite value of the same
+sign beyond `1e12` as equal, as it does for eigenvalues at infinity. (Before #58 the relative tolerance made an infinity match any
+finite value.)
 
 Format: one row per call (`snapshot = fit`) or per call of `r.clean_up(tol)` on the object of an earlier row
 (`snapshot = after_clean_up`, `input_of` names it). Floats are `repr(float)`, vectors `;`-separated, complex vectors two columns

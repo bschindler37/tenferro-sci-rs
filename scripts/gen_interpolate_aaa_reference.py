@@ -43,6 +43,7 @@ string-identical to ``inputs.csv``, so the generator and the tests cannot drift.
 from __future__ import annotations
 
 import argparse
+import cmath
 import datetime
 import hashlib
 import math
@@ -51,6 +52,7 @@ import re
 import sys
 import warnings
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import scipy
@@ -69,6 +71,42 @@ BARY_SHA256 = "5fbaad29bf2fc497d71d0d105e7bb026f58a720a6963df1c1a2c01e55ac70f02"
 # for the entries that are rounding noise (the last errors, the zero entries of a vector).
 CHECK_REL = 1e-6
 CHECK_ABS = 1e-9
+
+
+class CheckException(NamedTuple):
+    bound: float  # the relative tolerance that replaces CHECK_REL for this item (CHECK_ABS stays)
+    reason: str
+
+
+# The items of --check that do not reproduce within CHECK_REL across runners (#58), keyed by (row id, quantity): an eigenvalue
+# quantity of eigen_rels (`poles`, `residues`, `roots`) or a column. Every other compared number keeps CHECK_REL / CHECK_ABS. A
+# listed item still fails beyond its bound, and --check prints its observed tolerance on every run, so a drift shows in the log
+# before it trips; an entry that matches no compared quantity fails as stale.
+#
+# Measured (the `needed rel` that --check prints) against the committed data on the two GitHub ubuntu-24.04 runner types (#58):
+# Intel Xeon 6975P-C reproduces the data exactly (0 on every item, 5 runs of PR #69's CI run 46944669016); AMD EPYC 7763 (job
+# 143694732939 of the same run) gives the values in the comments, as does a local AMD Zen 3 host (OpenBLAS kernels Zen and
+# Haswell, 1 and 4 threads: identical). Each bound is about 3x that, rounded up to 1, 2 or 5 times a power of ten. OpenBLAS's pre-AVX2 kernels (Sandybridge, Nehalem, Prescott)
+# move these items up to 200x further and two more rows past CHECK_REL; no CI runner uses them, and --check does not claim them.
+_SVD = "AAA weights come from an SVD; the pole set is not reproducible at CHECK_REL across LAPACK/BLAS builds"
+CHECK_EXCEPTIONS: dict[tuple[str, str], CheckException] = {
+    # a pole inside the interval: r is evaluated next to it, the residue is that of a pole the fit only approximates
+    ("pole_on_interval", "residues"): CheckException(5e-6, _SVD),  # 1.5e-6
+    ("pole_on_interval", "val_re"): CheckException(5e-6, _SVD),  # 1.5e-6
+    # rtol = 1e-13 on tan: the smallest singular values are ~1e-13, so the weights carry few significant digits
+    ("tan_spiral", "poles"): CheckException(1e-2, _SVD),  # 2.3e-3
+    ("tan_spiral", "residues"): CheckException(2e-2, _SVD),  # 4.5e-3
+    ("tan_spiral", "roots"): CheckException(1e-3, _SVD),  # 2.9e-4
+    ("tan_spiral", "val_re"): CheckException(1e-1, _SVD),  # 2.5e-2
+    ("tan_spiral", "val_im"): CheckException(2e-3, _SVD),  # 4.3e-4
+    # the saturated fit (rtol = 0, 30 terms): every residual is rounding; the .after row is the same state (no doublet found)
+    ("froissart_30_none_found", "poles"): CheckException(1e-5, _SVD),  # 2.8e-6
+    ("froissart_30_none_found", "residues"): CheckException(1e-4, _SVD),  # 1.8e-5
+    ("froissart_30_none_found", "roots"): CheckException(1e-5, _SVD),  # 3.2e-6
+    ("froissart_30_none_found.after", "poles"): CheckException(1e-5, _SVD),  # 2.8e-6
+    ("froissart_30_none_found.after", "residues"): CheckException(1e-4, _SVD),  # 1.8e-5
+    ("froissart_30_none_found.after", "roots"): CheckException(1e-5, _SVD),  # 3.2e-6
+}
 
 COLUMNS = [
     "id", "snapshot", "input_of", "group", "dtype", "rtol", "max_terms", "clean_up", "clean_up_tol", "clean_up_arg",
@@ -405,27 +443,41 @@ def to_csv(rows) -> str:
     return "\n".join(head + body) + "\n"
 
 
-def close(a: str, b: str) -> bool:
+def needed_rel(a: complex, b: complex, floor: float = 0.0) -> float:
+    """The smallest relative tolerance `rel` with |a - b| <= CHECK_ABS + rel * max(|a|, |b|, floor): 0 if a and b are equal
+    (or both NaN), inf if they cannot pass at any tolerance (one is not finite, or the scale is zero)."""
+    if a == b or (cmath.isnan(a) and cmath.isnan(b)):
+        return 0.0
+    if not (cmath.isfinite(a) and cmath.isfinite(b)):
+        return math.inf
+    excess = abs(a - b) - CHECK_ABS
+    if excess <= 0.0:
+        return 0.0
+    scale = max(abs(a), abs(b), floor)
+    return excess / scale if scale > 0.0 else math.inf
+
+
+def value_rel(u: float, v: float) -> float:
+    """needed_rel of two real entries, where an infinity and a finite value of the same sign beyond FAR agree: `r(+-inf)` of a
+    fit with a pole at infinity is `inf` or a huge finite number depending on rounding (`nonfinite_y_dropped`: `1.27e16` in the
+    data, `inf` on another runner), as an eigenvalue at infinity is (FAR, below)."""
+    for p, q in ((u, v), (v, u)):
+        if math.isinf(p) and math.isfinite(q) and abs(q) > FAR and math.copysign(1.0, p) == math.copysign(1.0, q):
+            return 0.0
+    return needed_rel(u, v)
+
+
+def column_rel(a: str, b: str) -> float:
+    """value_rel of two `;`-joined float cells, the worst entry; inf if their lengths differ or a cell is not a float."""
     if a == b:
-        return True
-    try:
-        xs, ys = a.split(";"), b.split(";")
-    except AttributeError:
-        return False
+        return 0.0
+    xs, ys = a.split(";"), b.split(";")
     if len(xs) != len(ys):
-        return False
-    for u, v in zip(xs, ys):
-        try:
-            fu, fv = float(u), float(v)
-        except ValueError:
-            return False
-        if math.isnan(fu) and math.isnan(fv):
-            continue
-        if fu == fv:
-            continue
-        if not abs(fu - fv) <= CHECK_ABS + CHECK_REL * max(abs(fu), abs(fv)):
-            return False
-    return True
+        return math.inf
+    try:
+        return max(value_rel(float(u), float(v)) for u, v in zip(xs, ys))
+    except ValueError:
+        return math.inf
 
 
 # The rows whose fit has run into rounding level (rtol = 0 and more terms than the function needs): their support points, weights,
@@ -479,69 +531,96 @@ def greedy_pairs(want: list[complex], got: list[complex]) -> list[int]:
     return pairs
 
 
-def eigen_differences(old: dict[str, str], new: dict[str, str]) -> list[str]:
-    """Names of the eigenvalue quantities that differ between two rows, as unordered sets."""
+def eigen_rels(old: dict[str, str], new: dict[str, str]) -> dict[str, float]:
+    """needed_rel of the eigenvalue quantities (poles, residues, roots) of two rows, compared as unordered sets: the worst
+    pair of each; inf for a quantity whose count of finite values differs. Poles and roots are relative to max(|value|, 1),
+    a residue to max(|res|, 1e-3 max|support value|); non-finite residues are not compared."""
     if not old["sp_re"]:
-        return []
+        return {}
     far = FAR * max([1.0] + [abs(c) for c in complex_list(old, "sp")])
-    bad = []
-
-    def tolerance_ok(a: complex, b: complex, floor: float) -> bool:
-        return abs(a - b) <= CHECK_ABS + CHECK_REL * max(abs(a), abs(b), floor)
-
+    out = {}
     old_p, new_p = complex_list(old, "poles"), complex_list(new, "poles")
     old_r, new_r = complex_list(old, "res"), complex_list(new, "res")
     keep_old = [i for i, p in enumerate(old_p) if abs(p) <= far]
     keep_new = [i for i, p in enumerate(new_p) if abs(p) <= far]
     if len(keep_old) != len(keep_new):
-        return ["poles (count)"]
-    wp, gp = [old_p[i] for i in keep_old], [new_p[i] for i in keep_new]
-    wr, gr = [old_r[i] for i in keep_old], [new_r[i] for i in keep_new]
-    scale = max([abs(c) for c in complex_list(old, "sv")] + [0.0])
-    for i, j in enumerate(greedy_pairs(wp, gp)):
-        if not tolerance_ok(wp[i], gp[j], 1.0):
-            bad.append("poles")
-            break
-    for i, j in enumerate(greedy_pairs(wp, gp)):
-        finite = all(map(math.isfinite, (wr[i].real, wr[i].imag, gr[j].real, gr[j].imag)))
-        if finite and not tolerance_ok(wr[i], gr[j], 1e-3 * scale):
-            bad.append("residues")
-            break
+        out["poles"] = math.inf  # no pairing, so the residues are not compared either
+    else:
+        wp, gp = [old_p[i] for i in keep_old], [new_p[i] for i in keep_new]
+        wr, gr = [old_r[i] for i in keep_old], [new_r[i] for i in keep_new]
+        scale = max([abs(c) for c in complex_list(old, "sv")] + [0.0])
+        pairs = list(enumerate(greedy_pairs(wp, gp)))
+        out["poles"] = max([needed_rel(wp[i], gp[j], 1.0) for i, j in pairs] + [0.0])
+        out["residues"] = max([needed_rel(wr[i], gr[j], 1e-3 * scale) for i, j in pairs
+                               if cmath.isfinite(wr[i]) and cmath.isfinite(gr[j])] + [0.0])
     old_z = [z for z in complex_list(old, "roots") if abs(z) <= far]
     new_z = [z for z in complex_list(new, "roots") if abs(z) <= far]
     if len(old_z) != len(new_z):
-        bad.append("roots (count)")
-    elif any(not tolerance_ok(old_z[i], new_z[j], 1.0) for i, j in enumerate(greedy_pairs(old_z, new_z))):
-        bad.append("roots")
-    return bad
+        out["roots"] = math.inf
+    else:
+        out["roots"] = max([needed_rel(old_z[i], new_z[j], 1.0) for i, j in enumerate(greedy_pairs(old_z, new_z))] + [0.0])
+    return out
+
+
+def runner() -> str:
+    """The CPU model and the BLAS SciPy was built with: which of them a --check log ran on (#58)."""
+    cpu = platform.machine()
+    try:
+        names = [ln.split(":", 1)[1].strip() for ln in Path("/proc/cpuinfo").read_text().splitlines()
+                 if ln.startswith("model name")]
+        cpu = names[0] if names else cpu
+    except OSError:
+        pass
+    blas = scipy.show_config(mode="dicts")["Build Dependencies"]["blas"]
+    return f"{cpu}; SciPy {scipy.__version__} with {blas['name']} {blas['version']}"
 
 
 def check(path: Path, frozen: dict[str, dict[str, str]]) -> int:
-    old = [ln for ln in path.read_text().splitlines() if not ln.startswith("#")]
+    print("runner:", runner())
+    old =[ln for ln in path.read_text().splitlines() if not ln.startswith("#")]
     assert_cases_inputs(old, frozen, str(path))
     new = [ln for ln in to_csv(build(Inputs(frozen))).splitlines() if not ln.startswith("#")]
     if len(old) != len(new):
         print(f"row count differs: committed {len(old) - 1}, regenerated {len(new) - 1}")
         return 1
     bad = 0
+    used = set()
     names = old[0].split(",")
     for lo, ln in zip(old[1:], new[1:]):
         fo, fn = lo.split(","), ln.split(",")
-        noise = is_noise(fo[names.index("id")], fo[names.index("input_of")])
-        if not noise:
-            for what in eigen_differences(dict(zip(names, fo)), dict(zip(names, fn))):
-                bad += 1
-                print(f"{fo[0]}: {what} differ")
+        old_row, new_row = dict(zip(names, fo)), dict(zip(names, fn))
+        rid = old_row["id"]
+        noise = is_noise(rid, old_row["input_of"])
+        # (quantity, label, needed relative tolerance) of every float quantity compared within a tolerance
+        rels = [] if noise else [(q, q, rel) for q, rel in eigen_rels(old_row, new_row).items()]
         for c, a, b in zip(names, fo, fn):
             if (noise and (c not in EXACT or c in NOISE_STATE_COUNTS)) or c in EIGEN_COLUMNS or c in INPUT_COLUMNS:
                 continue
-            ok = (a == b) if c in EXACT else close(a, b)
-            # the weights are defined up to a scalar: not compared here (the Rust tests fit the factor)
-            if c in ("w_re", "w_im"):
+            if c in ("w_re", "w_im"):  # defined up to a scalar: only the length (the Rust tests fit the factor)
                 ok = len(a.split(";")) == len(b.split(";"))
+            elif c in EXACT:
+                ok = a == b
+            else:
+                rels.append((c, f"column {c}", column_rel(a, b)))
+                continue
             if not ok:
                 bad += 1
-                print(f"{fo[0]}: column {c} differs")
+                print(f"{rid}: column {c} differs")
+        for q, label, rel in rels:
+            exception = CHECK_EXCEPTIONS.get((rid, q))
+            if exception is None:
+                if rel > CHECK_REL:
+                    bad += 1
+                    print(f"{rid}: {label} differs: needs rel {rel:.1e} > {CHECK_REL:g}")
+                continue
+            used.add((rid, q))
+            over = rel > exception.bound
+            bad += over
+            print(f"{rid}: {label}: recorded exception, observed rel {rel:.1e}, bound {exception.bound:g}"
+                  + (" EXCEEDED" if over else ""))
+    for key in CHECK_EXCEPTIONS.keys() - used:
+        bad += 1
+        print(f"stale exception {key}: no such quantity is compared within a tolerance")
     print("check:", "FAILED" if bad else "ok", f"({len(old) - 1} rows)")
     return 1 if bad else 0
 
