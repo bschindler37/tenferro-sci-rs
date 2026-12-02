@@ -19,6 +19,9 @@ Outputs (committed; regenerating them is a separate commit):
 * crates/specials/tests/data/elementary_special_values.csv  -- the same for the
   elementary helpers of #19 (`uv run scripts/gen_specials_reference.py elementary`
   writes only those and their reference files)
+* crates/specials/tests/data/kelvin_special_values.csv  -- the same for the
+  Kelvin functions of #66 (`uv run scripts/gen_specials_reference.py kelvin`
+  writes those and their reference files, `kelvin_special` only the former)
 * crates/specials/src/generic/tables.rs  -- Bernoulli-number tables and constants
 
 Every real number is written as a double-double pair `hi,lo` with
@@ -2218,6 +2221,279 @@ def write_erf_special_values():
 
 
 # --------------------------------------------------------------------------
+# Kelvin functions (#66): ber, bei, ker, kei and their derivatives berp, beip,
+# kerp, keip. The reference, under `stable()`, is mpmath's real ber/bei/ker/kei of
+# orders 0 and 1 for x <= 2 (the derivatives by DLMF 10.63.1, at a precision raised
+# for their cancellation), and above the modified Bessel functions at z = x e^(i pi/4)
+# (ber + i bei = I_0(z), ker + i kei = K_0(z), DLMF 10.61.1-2; ber' + i bei' =
+# e^(i pi/4) I_1(z), ker' + i kei' = -e^(i pi/4) K_1(z), DLMF 10.29.2-3). Every
+# point is checked against independent formulas at 320 bits (`_kelvin_check`):
+# the power series DLMF 10.65 and the Bessel functions for x <= 2, mpmath's real
+# functions for x <= 60 and the Hankel expansion (DLMF 10.40.2 with 10.34.2,
+# remainder below e^(-2x) < 2^-170) above.
+# Points: both sides of xsf's switches at 10 and 40 and of the port's at 2^-1021
+# (x/2 subnormal) and 2^-510 (x^2/4 subnormal), of the double-double switches at
+# 2^-900, 2, 50 and 1100 (also by the low word alone), the f64 overflow of
+# e^(x/sqrt 2) at 1003.78, double-double inputs with a subnormal low word,
+# the overflow and underflow of the results, subnormal
+# and tiny x, f64 neighbours and the double-double rounding of 24 zeros, negative
+# x, and fixed-seed random f64 and double-double arguments.
+# --------------------------------------------------------------------------
+
+import functools
+
+KELVIN = ["ber", "bei", "ker", "kei", "berp", "beip", "kerp", "keip"]
+RNGK = random.Random(20261266)
+
+
+@functools.lru_cache(maxsize=None)
+def _kelvin_bessel(x, prec):
+    """The eight values at x > 0 and `prec` bits from I_0, I_1, K_0, K_1 at x e^(i pi/4).
+    Accurate relative to the modulus of each pair; the smaller part of a pair can lose its
+    digits (mpmath 1.3.0's besselk gives Im(-e^(i pi/4) K_1) = kei'(5e-324) = 0, true 1.8e-321)."""
+    with mp.workprec(prec):
+        x = mp.mpf(x)
+        e4 = mp.mpc(1, 1) / mp.sqrt(2)
+        z = x * e4
+        i0, i1 = mp.besseli(0, z), mp.besseli(1, z)
+        k0, k1 = mp.besselk(0, z), mp.besselk(1, z)
+        bp, kp = e4 * i1, -e4 * k1
+        return (i0.real, i0.imag, k0.real, k0.imag, bp.real, bp.imag, kp.real, kp.imag)
+
+
+@functools.lru_cache(maxsize=None)
+def _kelvin_real(x, prec):
+    """The eight values at x > 0 and `prec` bits from mpmath's real ber, bei, ker, kei of orders
+    0 and 1, each relatively accurate: the derivatives by DLMF 10.63.1 (sqrt(2) ber' = ber_1 + bei_1,
+    sqrt(2) bei' = bei_1 - ber_1, sqrt(2) ker' = ker_1 + kei_1, sqrt(2) kei' = kei_1 - ker_1), whose
+    terms cancel by up to 8/x^2 for small x: the precision is raised by 2 log2(1/x) bits."""
+    x = mp.mpf(x)
+    with mp.workprec(prec + 2 * max(0, -mp.mag(x)) + 20):
+        s2 = mp.sqrt(2)
+        b1, i1, k1, j1 = mp.ber(1, x), mp.bei(1, x), mp.ker(1, x), mp.kei(1, x)
+        v = (mp.ber(0, x), mp.bei(0, x), mp.ker(0, x), mp.kei(0, x), (b1 + i1) / s2, (i1 - b1) / s2, (k1 + j1) / s2, (j1 - k1) / s2)
+    with mp.workprec(prec):
+        return tuple(+t for t in v)
+
+
+def _kelvin_values(x, prec):
+    """The reference: mpmath's real functions for x <= 2 (where the parts of a pair differ in size
+    by up to 1/x^2), the modified Bessel functions above (pair parts of the same size except next
+    to zeros, where the tests measure the error against the modulus)."""
+    return _kelvin_real(x, prec) if x <= 2 else _kelvin_bessel(x, prec)
+
+
+def _kelvin_series(x):
+    """The eight values at 0 < x <= 2 from the power series DLMF 10.65.1-2, differentiated term
+    by term; every series is summed separately, so each value is relatively accurate."""
+    x = mp.mpf(x)
+    u = x * x / 4
+    l = mp.log(x / 2)
+    sums = [mp.mpf(0)] * 8  # ber, bei, psi-ber, psi-bei and their x-derivatives
+    k = 0
+    while True:
+        for n, (a, b) in ((2 * k, (0, 2)), (2 * k + 1, (1, 3))):
+            t = (-1) ** k * u**n / mp.factorial(n) ** 2
+            dt = (-1) ** k * n * u ** (n - 1) * x / 2 / mp.factorial(n) ** 2 if n else mp.mpf(0)
+            psi = mp.digamma(n + 1)
+            sums[a] += t
+            sums[b] += psi * t
+            sums[a + 4] += dt
+            sums[b + 4] += psi * dt
+        if u ** (2 * k + 1) / mp.factorial(2 * k + 1) ** 2 < mp.mpf(2) ** -(mp.mp.prec + 2 * max(0, -mp.mag(x)) + 40):
+            break
+        k += 1
+    ber, bei, sb, si, dber, dbei, dsb, dsi = sums
+    q = mp.pi / 4
+    ker = -l * ber + q * bei + sb
+    kei = -l * bei - q * ber + si
+    dker = -ber / x - l * dber + q * dbei + dsb
+    dkei = -bei / x - l * dbei - q * dber + dsi
+    return (ber, bei, ker, kei, dber, dbei, dker, dkei)
+
+
+def _kelvin_mpmath(x):
+    """The eight values from mpmath's ber, bei, ker, kei (orders 0 and 1, DLMF 10.63.1)."""
+    return _kelvin_real(x, mp.mp.prec)
+
+
+def _kelvin_hankel(x):
+    """The eight values from the Hankel expansions of K_nu(z) and K_nu(z e^(-i pi)) (DLMF 10.40.2),
+    I_nu(z) = -(i/pi) (K_nu(z e^(-i pi)) - (-1)^nu K_nu(z)) (DLMF 10.34.2), summed to the smallest term."""
+    x = mp.mpf(x)
+    z = x * mp.mpc(1, 1) / mp.sqrt(2)
+    w = -z  # z e^(-i pi), on the principal branch through sqrt(w) = -i sqrt(z)
+
+    def series(nu, zz):
+        s, t, kk = mp.mpc(1), mp.mpc(1), 1
+        while True:
+            nt = t * (4 * nu * nu - (2 * kk - 1) ** 2) / (8 * kk * zz)
+            if abs(nt) >= abs(t) or abs(nt) < mp.mpf(2) ** -(mp.mp.prec + 20):
+                return s
+            s, t, kk = s + nt, nt, kk + 1
+
+    sz = mp.sqrt(z)
+    kz = [mp.sqrt(mp.pi / 2) / sz * mp.exp(-z) * series(nu, z) for nu in (0, 1)]
+    kw = [mp.sqrt(mp.pi / 2) / (-1j * sz) * mp.exp(-w) * series(nu, w) for nu in (0, 1)]
+    i0 = -1j / mp.pi * (kw[0] - kz[0])
+    i1 = -1j / mp.pi * (kw[1] + kz[1])
+    e4 = mp.mpc(1, 1) / mp.sqrt(2)
+    bp, kp = e4 * i1, -e4 * kz[1]
+    return (i0.real, i0.imag, kz[0].real, kz[0].imag, bp.real, bp.imag, kp.real, kp.imag)
+
+
+def _kelvin_check(x):
+    """Fail generation unless independent formulas agree with the reference at x > 0, at 320 bits:
+    for x <= 2 the power series (each value to 2^-140 relative) and the modified Bessel functions
+    (to 2^-140 of the modulus of each pair (ber, bei), (ker, kei), (ber', bei'), (ker', kei'));
+    above, mpmath's real functions (x <= 60) or the Hankel expansion, to 2^-140 of the modulus."""
+    with mp.workprec(320):
+        ref = _kelvin_values(x, 320)
+        if x <= 2:
+            checks = [(_kelvin_series(x), False), (_kelvin_bessel(x, 320), True)]
+        else:
+            checks = [(_kelvin_real(x, 320) if x <= 60 else _kelvin_hankel(x), True)]
+        for other, modulus in checks:
+            for k in range(8):
+                scale = mp.sqrt(ref[k] ** 2 + ref[k ^ 1] ** 2) if modulus else abs(ref[k])
+                if abs(ref[k] - other[k]) > scale * mp.mpf(2) ** -140:
+                    raise SystemExit(f"Kelvin oracles disagree: {KELVIN[k]}({x}): {ref[k]} vs {other[k]}")
+
+
+_KELVIN_CHECKED = set()
+
+
+def mp_kelvin(k):
+    """Output k of the Kelvin values. ber, bei are even and ber', bei' odd in x; the others are
+    undefined for x < 0 (NaN, in the special values) and infinite at 0 except kei(0), kei'(0)."""
+
+    def ref(x):
+        if x == 0:
+            return [mp.mpf(1), None, None, -mp.pi / 4, None, None, None, None][k]
+        if x < 0 and k in (2, 3, 6, 7):
+            return None
+        ax = abs(mp.mpf(x))
+        if (ax, 0) not in _KELVIN_CHECKED and ax < 2000:
+            _kelvin_check(ax)
+            _KELVIN_CHECKED.add((ax, 0))
+        v = _kelvin_values(ax, mp.mp.prec)[k]
+        return -v if x < 0 and k in (4, 5) else v
+
+    ref.__name__ = f"mp_{KELVIN[k]}"
+    return ref
+
+
+def _kelvin_zero(k, lo, hi):
+    """The zero of Kelvin function k in (lo, hi) (a single sign change), at 256 bits."""
+    f = lambda t: _kelvin_bessel(t, 256)[k]
+    a, b = mp.mpf(lo), mp.mpf(hi)
+    if mp.sign(f(a)) == mp.sign(f(b)):
+        raise SystemExit(f"no sign change of {KELVIN[k]} in ({lo}, {hi})")
+    with mp.workprec(256):
+        return mp.findroot(f, (a, b), solver="anderson", tol=mp.mpf(2) ** -240)
+
+
+# A bracket of one zero per function in the series regime, in xsf's first asymptotic
+# regime (10 <= x < 40, the double-double quadrature) and above 50 (double-double Hankel).
+KELVIN_ZERO_BRACKETS = {
+    "ber": [(2.79, 2.90), (20.50, 20.61), (51.60, 51.71)],
+    "bei": [(4.97, 5.08), (22.72, 22.83), (53.82, 53.93)],
+    "ker": [(1.66, 1.77), (19.39, 19.50), (50.49, 50.60)],
+    "kei": [(3.86, 3.97), (21.61, 21.72), (52.71, 52.82)],
+    "berp": [(5.98, 6.09), (19.36, 19.47), (50.48, 50.59)],
+    "beip": [(3.72, 3.83), (21.59, 21.70), (52.70, 52.81)],
+    "kerp": [(2.61, 2.72), (20.48, 20.59), (51.59, 51.70)],
+    "keip": [(4.88, 4.99), (22.70, 22.81), (53.81, 53.92)],
+}
+
+
+def _f64_beside(t):
+    """The f64 values just below and above the real t, and its double-double rounding."""
+    h = float(t)
+    lo, hi = (math.nextafter(h, -math.inf), h) if h > t else (h, math.nextafter(h, math.inf))
+    return [lo, hi, ("dd", mp.mpf(t))]
+
+
+def _f64_around(t):
+    """The f64 below, at and above t."""
+    return [math.nextafter(t, -math.inf), t, math.nextafter(t, math.inf)]
+
+
+def rndk(lo, hi, dd_word=False):
+    """A log-uniform x in [lo, hi]; with dd_word, a double-double with a random low word."""
+    u = mp.exp(mp.log(lo) + (mp.log(hi) - mp.log(lo)) * mp.mpf(RNGK.random()))
+    if dd_word:
+        return ("dd", u * (1 + mp.mpf(RNGK.random()) * mp.mpf(2) ** -60))
+    return float(u)
+
+
+KELVIN_X = [
+    5e-324, 1e-320, 2.2250738585072014e-308, 4.450147717014403e-308, 1e-300, 1e-200, 1e-160, 1.5e-154,
+    1e-100, 1e-20, 1e-8, 1e-3, 0.1, 0.5, 1.0, 1.5, 2.5, 3.0, 4.5, 6.0, 8.75, 9.9, 12.0, 17.3, 25.0, 33.0,
+    75.0, 123.4, 300.0, 700.0, 1000.0, 1003.5, 1003.78, 1003.8, 1005.0, 1009.9, 1010.5, 1050.0, 1053.0,
+    1054.5, 1060.0, 1200.0, 1e4, 1e6,
+    THIRD, PI, TENE,
+]
+KELVIN_X += _f64_around(2.0**-1021) + _f64_around(2.0**-510) + _f64_around(2.0) + _f64_around(10.0) + _f64_around(40.0) + _f64_around(50.0) + _f64_around(1100.0)
+KELVIN_X += around(2) + around(10) + around(40) + around(50) + around(1100)
+KELVIN_X += [rndk(1e-3, 1090) for _ in range(40)] + [rndk(1e-3, 1090, dd_word=True) for _ in range(30)]
+KELVIN_X += [-0.5, -3.0, -12.0, -45.0, -60.0, -1000.0, -1009.9, ("dd", -mp.mpf(1) / 3), ("dd", -10 * mp.e)]
+_KELVIN_ZEROS = [_kelvin_zero(KELVIN.index(n), a, b) for n, br in KELVIN_ZERO_BRACKETS.items() for a, b in br]
+KELVIN_X += [p for t in _KELVIN_ZEROS for p in _f64_beside(t)]
+# Odd subnormal mantissas (x/2 rounds), xsf's overflow of e^(x/sqrt 2) (the largest x with a finite
+# exp(x / sqrt(2)) and the next), the double-double split of ln(x/2) at 2^-900, and double-double
+# inputs whose low word is subnormal (x below about 2^-969).
+with np.errstate(over="ignore"):
+    _XD_MAX = max(t for t in _f64_around(float(mp.mpf(709.782712893384) * mp.sqrt(2))) if np.isfinite(np.exp(t / math.sqrt(2.0))))
+KELVIN_X += [1.5e-323, 2.5e-323, 1.1e-322, _XD_MAX, math.nextafter(_XD_MAX, math.inf)]
+KELVIN_X += around(mp.mpf(2) ** -900) + _f64_around(2.0**-900) + [rndk(1e-301, 1e-292, dd_word=True) for _ in range(6)]
+
+KELVIN_FAMILY = {n: (1, KELVIN_X, mp_kelvin(i), getattr(sc, n)) for i, n in enumerate(KELVIN)}
+FUNCS.update(KELVIN_FAMILY)
+
+# SciPy's exact results: non-finite, +-0, 1 and kei(0) = -pi/4.
+KELVIN_SPECIAL = [
+    (n, getattr(sc, n), [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (1e30,), (-1e30,), (1e300,), (-1e300,), (1e16,)])
+    for n in ("ber", "bei", "berp", "beip")
+] + [
+    (n, getattr(sc, n), [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (-1.0,), (-1e-300,), (-5e-324,), (1e30,), (1e300,)])
+    for n in ("ker", "kei", "kerp", "keip")
+] + [("kerp", sc.kerp, [(5e-324,), (1e-310,)])]
+KELVIN_EXACT = (0.0, 1.0, float(-mp.pi / 4))
+
+
+def xsf_kelvin_rules(name, args):
+    """The crate's value where it deliberately differs from xsf and SciPy, or None:
+    ker, kei, ker', kei' at +inf are their limit +0 (xsf computes 0 * inf = NaN), and
+    ker'(5e-324) is -inf (ker' x ~ -1/x overflows; xsf takes log(x/2) = log(0))."""
+    if name in ("ker", "kei", "kerp", "keip") and args[0] == INF:
+        return 0.0
+    if name == "kerp" and args[0] == 5e-324:
+        return -INF
+    return None
+
+
+def write_kelvin_special_values():
+    lines = [
+        HEADER,
+        "# columns: function,a0,a1,a2,expected,scipy  (exact results: non-finite, signed zero, 1 or kei(0) = -pi/4)\n",
+        "# expected = SciPy's value, except ker, kei, kerp, keip at +inf (the limit 0; SciPy NaN) and kerp(5e-324)\n",
+        "# (-inf by overflow; SciPy NaN): see xsf_kelvin_rules.\n",
+    ]
+    for name, f, cases in KELVIN_SPECIAL:
+        for args in cases:
+            with np.errstate(all="ignore"):
+                v = float(f(*args))
+            if math.isfinite(v) and v not in KELVIN_EXACT:
+                raise SystemExit(f"{name}{args} = {v} is not a special value")
+            rule = xsf_kelvin_rules(name, args)
+            expected = v if rule is None else rule
+            a = list(args) + [""] * (3 - len(args))
+            lines.append(",".join([name] + [fmt(x) if x != "" else "" for x in a] + [fmt(expected), fmt(v)]) + "\n")
+    (DATA / "kelvin_special_values.csv").write_text("".join(lines))
+
+
+# --------------------------------------------------------------------------
 # Constant tables for the precision-adaptive (generic) algorithms.
 # --------------------------------------------------------------------------
 
@@ -2343,14 +2619,22 @@ if __name__ == "__main__":
         write_reference(list(ERF_FAMILY))
         write_erf_special_values()
         raise SystemExit(0)
+    if only == ["kelvin_special"]:
+        write_kelvin_special_values()
+        raise SystemExit(0)
+    if only == ["kelvin"]:
+        write_reference(KELVIN)
+        write_kelvin_special_values()
+        raise SystemExit(0)
     if only == ["tables"]:
         write_tables()
         raise SystemExit(0)
     write_reference(only)
-    write_special_values([n for n in only if n not in ELEMENTARY and n not in ORTHO and n not in ERF_FAMILY] if only else None)
+    write_special_values([n for n in only if n not in ELEMENTARY and n not in ORTHO and n not in ERF_FAMILY and n not in KELVIN_FAMILY] if only else None)
     if not only:
         write_elementary_special_values()
         write_ortho_special_values()
         write_erf_special_values()
+        write_kelvin_special_values()
         write_tables()
     print("wrote", DATA, "" if only else "and " + str(CRATE / "src" / "generic" / "tables.rs"))

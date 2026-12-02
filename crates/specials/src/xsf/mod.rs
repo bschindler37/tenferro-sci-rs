@@ -33,6 +33,7 @@ pub(crate) mod fresnl;
 pub(crate) mod gamma;
 pub(crate) mod gen_harmonic;
 pub(crate) mod hyp2f1;
+pub(crate) mod kelvin;
 pub(crate) mod lambertw;
 pub(crate) mod lanczos;
 pub(crate) mod legendre;

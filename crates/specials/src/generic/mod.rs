@@ -20,6 +20,7 @@ pub(crate) mod ellip;
 pub(crate) mod erf;
 pub(crate) mod gamma;
 pub(crate) mod gen_harmonic;
+pub(crate) mod kelvin;
 pub(crate) mod legendre;
 pub(crate) mod lgam1p;
 pub(crate) mod orthogonal;
