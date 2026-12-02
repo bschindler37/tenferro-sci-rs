@@ -21,6 +21,15 @@
 //!   `Li₂(1 - x) = π²/6 + ln x · v - S(v)`;
 //! * `x > 4`, `s = 1/x`: the inversion (DLMF 25.12.6) `Li₂(1 - x) = -Li₂(1 - 1/x) - ½ ln² x`
 //!   and the reflection of `Li₂(1 - 1/x)`, `-π²/6 + ln x · v + S(v) - ½ ln² x`.
+//!
+//! Next to the zero at `x = 1`, `|1 - x| <= 1/8`, the logarithm is not needed: with `w = 1 - x`
+//! (exact), `Li₂(w) = w + w² Q(w)` (DLMF 25.12.1), `Q` the degree-12 Chebyshev interpolant of
+//! `(Li₂(w) - w)/w²` (`spence/near_one.rs`, `scripts/gen_lambertw_kernel_f64.py`; within 0.46 ulp
+//! in the generator's check). The rest is within 1.92 ulp (Arb, 47,647 points).
+
+mod near_one;
+
+use near_one::{NEAR_ONE, NEAR_ONE_END};
 
 /// `B_{2k}/(2k + 1)!`, `k = 1..=12` (mpmath, rounded to `f64`).
 const B: [f64; 12] = [
@@ -66,6 +75,18 @@ fn series_short(v: f64) -> f64 {
     v - 0.25 * x + v * x * q
 }
 
+/// `p[0] + p[1] w + ... + p[12] w^12` by Estrin's scheme.
+#[inline(always)]
+fn estrin13(p: &[f64; 13], w: f64) -> f64 {
+    let w2 = w * w;
+    let w4 = w2 * w2;
+    let w8 = w4 * w4;
+    let q0 = (p[0] + p[1] * w) + (p[2] + p[3] * w) * w2;
+    let q1 = (p[4] + p[5] * w) + (p[6] + p[7] * w) * w2;
+    let q2 = (p[8] + p[9] * w) + (p[10] + p[11] * w) * w2;
+    (q0 + q1 * w4) + (q2 + p[12] * w4) * w8
+}
+
 /// `spence(x) = Li2(1 - x)`: NaN for `x < 0`, NaN and `+∞` (xsf).
 pub(crate) fn spence(x: f64) -> f64 {
     if x.is_nan() || x < 0.0 || x == f64::INFINITY {
@@ -76,6 +97,11 @@ pub(crate) fn spence(x: f64) -> f64 {
     }
     if x == 0.0 {
         return PI2_6;
+    }
+    let w = 1.0 - x;
+    if w.abs() <= NEAR_ONE_END {
+        // `w` is exact (Sterbenz); `Li2(w) = w + w^2 Q(w)`.
+        return w + w * (w * estrin13(&NEAR_ONE, w));
     }
     if x < 0.25 {
         let v = -(-x).ln_1p();

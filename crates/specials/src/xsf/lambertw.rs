@@ -3,11 +3,12 @@
 //! Two parts, both from xsf `include/xsf/lambertw.h` at commit
 //! `31177fd9a458539cf05c04d215341245d0245e53`:
 //!
-//! * [`lambertw_real`] starts from xsf's real-argument `lambertw(double z, long k, double tol)`,
-//!   Fukushima's piecewise minimax rational approximation ("Precise and fast
-//!   computation of Lambert W function by piecewise minimax rational function
-//!   approximation with variable transformation", 2020), with xsf's series around
-//!   zero for `|z| < 0.055`. `tol` is unused there and is not a parameter here.
+//! * [`lambertw_real`] keeps the structure of xsf's real-argument
+//!   `lambertw(double z, long k, double tol)` and, for `W₀` outside its tables, Fukushima's
+//!   piecewise minimax rational approximation ("Precise and fast computation of Lambert W
+//!   function by piecewise minimax rational function approximation with variable
+//!   transformation", 2020) as the start of a Newton step. `tol` is unused there and is not a
+//!   parameter here.
 //! * [`lambertw0_neg`] is the part `stirling2` needs, taken from the
 //!   complex-argument path (`lambertw_branchpt`, `lambertw_pade0` as the starting
 //!   guess, then Halley's method; see 5.9 in Corless et al., "On the Lambert W
@@ -20,28 +21,45 @@
 //! Deviations of [`lambertw_real`] from upstream (#10):
 //!
 //! * xsf's value is up to 24 ulp off (Arb: 9.5 on `[-0.3, 100]`, 24 next to `|z| = 0.055`, 6.7
-//!   for `W₋₁`); the variable `sqrt(z + 1/e)` alone carries the rounding of `z` into `W` with a
-//!   factor of up to 15 near `z = 0`. Here xsf's value is the start of one Newton step on
-//!   `f(w) = w - z e^-w` (DLMF 4.13.1), written independently from DLMF 4.13 in three forms that
-//!   keep `f` relatively accurate: `(w - z) - z expm1(-w)` for `W₀` with `-0.33 <= z < 1.38`
-//!   (`w - z` is exact while `|w| < ln 2`), `((v + m) - u) - u m` with `v = w + 1`,
-//!   `m = expm1(-v)` and `u = e (z + 1/e)` (`z + 1/e` from the two-word `-1/e`) next to the
-//!   branch point (`z < -0.33` for `W₀`, `z < -0.3` for `W₋₁`), and `w - z e^-w` elsewhere
-//!   (`w - ln(z/w)` with `ln(-z) - ln(-w)` for `W₋₁` and `z > -1e-300`, where `e^-w`
-//!   overflows). The step is quadratic, so xsf's error (at most 24 ulp, 2e-15 relative) leaves
-//!   about 1e-29; what remains is the rounding of the step, within 2 ulp everywhere
-//!   (`tests/lambertw_spence_f64.rs`).
-//! * The rationals are evaluated by Estrin's scheme in the variable itself (xsf: Horner's rule in
-//!   `1/x` for `|x| > 1`), and the `W₋₁` rationals in `-z/(sqrt(z - z0) + x0)` as the
-//!   homogeneous form `P(n, d)/Q(n, d)` (one division instead of two); this changes the start
-//!   value in the last bits only, which the Newton step removes.
-//! * Next to the branch point the variable `sqrt(z + 1/e)` of `P1/Q1` and `PM05/QM05` takes
-//!   `-1/e` in two words; xsf's single word is 1.24e-17 off, which made `W₀(next_up(Z0))` wrong
-//!   by 1.9e7 ulp (`docs/upstream-issues.md`).
+//!   for `W₋₁`): its rationals are within about 1.3 ulp of `W` in exact arithmetic but lose 2 to
+//!   3.5 ulp to their evaluation (a quotient of two degree-7 polynomials), and the variable
+//!   `sqrt(z + 1/e)` carries the rounding of `z + 1/e` into `W` with a factor of up to 15 near
+//!   `z = 0`. In their place, written independently from DLMF 4.13, most of both ranges is
+//!   covered by tables (`lambertw/tables.rs`, `scripts/gen_lambertw_kernel_f64.py`), one row per
+//!   quarter binade of a variable `v`: with the centre `c` of the quarter (`v - c` is exact),
+//!   `W = hi + (lo + s P(s))`, `s = v - c`, `W(c) = hi + lo` in two words and `P` of degree 12.
+//!   The tail `s P(s)` is a few percent of `W`, so the value carries about one rounding. The
+//!   variable is `z` itself for `W₀` with `-1/4 < z < 2^20` and `W₋₁` with `-1/4 < z <= -2^-10`,
+//!   `s = sqrt(z + 1/e)` for `z <= -1/4` and `ln(-z)` for `W₋₁` with `-2^-10 < z < 0`. For `W₋₁`
+//!   (`<= -2.15` there) the rounding of `s` is damped; for `W₀` it is not (up to 3 ulp at
+//!   `z = -1/4`), so there `s` comes with the correction of its rounding (`z + 1/e` in two words
+//!   by Fast2Sum, the residual `z + 1/e - s²` from a 26/27-bit split of `s`, one division).
+//!   Single polynomials cover `W₀` for `|z| < 2^-10` (`z + z² Q(z)`) and both branches for
+//!   `s < 2^-6` (`-1 ± s P(±s)`). The generator's check bounds each path by 0.5 to 1 ulp.
+//! * For `z >= 2^20`, where the tables do not reach, xsf's value is the start of one Newton step
+//!   on `f(w) = w - z e^-w` (DLMF 4.13.1). The step is quadratic, so xsf's error leaves about
+//!   1e-29; what remains is the rounding of the step.
+//! * Both together are within 2 ulp of the correctly rounded value everywhere
+//!   (`tests/lambertw_spence_f64.rs`). xsf's `W₋₁` rationals and its `W₀` rationals and series
+//!   below `z = 2^20` are not used.
+//! * The remaining rationals are evaluated by Estrin's scheme in the variable itself (xsf:
+//!   Horner's rule in `1/x` for `|x| > 1`); this changes the start value in the last bits
+//!   only, which the Newton step removes.
+//! * Next to the branch point the variable `sqrt(z + 1/e)` takes `-1/e` in two words (xsf's
+//!   single word is 1.24e-17 off, which made `W₀(next_up(Z0))` wrong by 1.9e7 ulp;
+//!   `docs/upstream-issues.md`).
 //! * At `z = Z0` both branches return the documented `-1` (xsf: `-0.9999999999999999`
 //!   for `W₀`).
 
-use super::polevl::polevl;
+mod tables;
+
+use tables::{
+    BRANCH_END, SMALL_END, W0_BRANCH, W0_NEG, W0_NEG_FIRST, W0_POS, W0_POS_FIRST, W0_S, W0_SMALL,
+    W0_S_FIRST, WM1_BRANCH, WM1_L, WM1_L_FIRST, WM1_S, WM1_S_FIRST, WM1_Z, WM1_Z_FIRST,
+};
+
+/// `W₀` takes the tables up to here (`2^20`) and xsf's approximation with a Newton step above.
+const TABLE_END: f64 = 1048576.0;
 
 /// exp(-1)
 const EXPN1: f64 = 0.36787944117144232159553;
@@ -51,13 +69,6 @@ const Z0: f64 = -0.36787944117144232160;
 
 /// `-1/e - Z0` (mpmath, 300 bits): `Z0` is the `f64` nearest `-1/e`, 1.24e-17 below it.
 const Z0_LO: f64 = 1.2428753672788363e-17;
-
-/// `e` in two words is not needed: `u = e (z + 1/e)` enters the Newton step multiplied by
-/// `m = expm1(-v)`, `|m| ~ |v|`, and `u ~ v^2/2`, so its relative rounding is `O(v^3)`.
-const E: f64 = core::f64::consts::E;
-
-/// `x0 = exp(-1/2)` of the `W₋₁` variable `-z/(sqrt(z - Z0) + x0)`.
-const X0: f64 = 0.60653065971263342360;
 
 /// `W₀(z)` for `-1/e < z <= 0` (NaN for NaN).
 pub(crate) fn lambertw0_neg(z: f64, tol: f64) -> f64 {
@@ -95,62 +106,6 @@ pub(crate) fn lambertw0_neg(z: f64, tol: f64) -> f64 {
     }
     f64::NAN
 }
-
-const P1: [f64; 9] = [
-    7.7365760093772431000E-5,
-    2.3753035787333611915E-2,
-    4.8819596813789865043E-1,
-    2.9800826783006852573,
-    7.1013286517854026680,
-    6.3709168078949009170,
-    2.6164207726990399347E-2,
-    -2.7399668668203659304,
-    -9.9999999999999988900E-1,
-];
-
-const P2: [f64; 8] = [
-    2.5106760479132851033E-5,
-    3.3062485753746403559E-3,
-    8.9686698993644741433E-2,
-    7.7765311805029175244E-1,
-    2.3896760702935718341,
-    2.1232260832802529071,
-    -7.0415751590483602272E-1,
-    -9.9997801800578916749E-1,
-];
-
-const P3: [f64; 8] = [
-    3.3723373020306510843E-8,
-    1.6072263556502220023E-5,
-    1.5218794835419578554E-3,
-    4.4504943332390033511E-2,
-    4.4882889168323809798E-1,
-    1.4225083018151943148,
-    5.9587680606394382748E-1,
-    -9.8967420337273506393E-1,
-];
-
-const P4: [f64; 8] = [
-    1.4348813778416631453E-11,
-    2.5623503144117723217E-8,
-    8.9723854598675864757E-6,
-    9.6441640580559092740E-4,
-    3.5773078319037507449E-2,
-    4.3116117255217074492E-1,
-    1.1391333504296703783,
-    -7.7316491997206225517E-1,
-];
-
-const P5: [f64; 8] = [
-    2.8447049039139409652E-15,
-    1.9384214479606474749E-11,
-    2.5715892987071038527E-8,
-    1.0478757366110155290E-5,
-    1.4846357985475124849E-3,
-    7.0142775916948337582E-2,
-    8.3352640829912822896E-1,
-    1.2007101671553688430E-1,
-];
 
 const P6: [f64; 8] = [
     3.7052997281721724439E-19,
@@ -304,61 +259,6 @@ const P19: [f64; 8] = [
     8.9685353704585808963E-2,
     6.7979310133630936580E-1,
     -6.1514412812729761526E-1,
-];
-
-const Q1: [f64; 8] = [
-    3.4326525132402226488E-3,
-    1.1849462500733755233E-1,
-    1.1629703477704522300,
-    4.7943728991336119052,
-    9.6607551922078869080,
-    9.9868388183545283370,
-    5.0716108484174280050,
-    1.0,
-];
-
-const Q2: [f64; 8] = [
-    2.3165116841073152717E-6,
-    4.8775933244530123101E-4,
-    1.9551162251819044265E-2,
-    2.5844697415744211142E-1,
-    1.3723156566592447275,
-    3.1434530151286777057,
-    3.0356026828085410884,
-    1.0,
-];
-
-const Q3: [f64; 8] = [
-    2.5750667337015924224E-9,
-    1.8060170751502988645E-6,
-    2.3251487593389773464E-4,
-    9.3571878493790164480E-3,
-    1.4002034999817021955E-1,
-    8.0968573415500900896E-1,
-    1.6959402394626198052,
-    1.0,
-];
-
-const Q4: [f64; 8] = [
-    9.2794231013264501664E-13,
-    2.2902687190119230940E-9,
-    1.0257432883152943078E-6,
-    1.4089339244355354892E-4,
-    6.9741512959563184881E-3,
-    1.2629777033419350576E-1,
-    7.4657287456514418083E-1,
-    1.0,
-];
-
-const Q5: [f64; 8] = [
-    1.5884836942394796961E-16,
-    1.4271994165742563419E-12,
-    2.3188370605674263647E-9,
-    1.1482956073449141384E-6,
-    2.0275375632510997371E-4,
-    1.2839238907330317393E-2,
-    2.5396738845619126630E-1,
-    1.0,
 ];
 
 const Q6: [f64; 8] = [
@@ -515,274 +415,6 @@ const Q19: [f64; 8] = [
     1.0,
 ];
 
-const PM1: [f64; 8] = [
-    1.0554369146366736811E+4,
-    7.4953525397605484884E+4,
-    4.2284755505061257427E+4,
-    -1.0366754215808376511E+5,
-    -7.9971585089674149237E+4,
-    -1.5270113237678509000E+4,
-    -8.1320706732001487178E+2,
-    -8.2253155264446844854,
-];
-
-const PM2: [f64; 8] = [
-    3.9728139054879320452E+7,
-    3.0421690377446134451E+7,
-    -6.1484319486226966213E+7,
-    -3.6638257417536896798E+7,
-    -5.3923893630670639391E+6,
-    -2.5401559311284381043E+5,
-    -3.5578569043018004121E+3,
-    -9.6184127443354024295,
-];
-
-const PM3: [f64; 8] = [
-    1.5989546434420660462E+11,
-    -1.3286335574027616000E+11,
-    -8.6195372303305003908E+10,
-    -9.8659163036611364640E+9,
-    -3.5170245938803423768E+8,
-    -4.2492947304897773433E+6,
-    -1.5575812882656619195E+4,
-    -1.1038489462297466388E+1,
-];
-
-const PM4: [f64; 8] = [
-    1.4041941853339961439E+14,
-    -8.6073250986210321766E+14,
-    -9.5182748161386314616E+13,
-    -2.5801378337945295130E+12,
-    -2.3142688221759181151E+10,
-    -7.1846599845620093278E+7,
-    -6.8180335575543773385E+4,
-    -1.2474405916395746052E+1,
-];
-
-const PM5: [f64; 8] = [
-    -1.4423309998006368397E+19,
-    -4.1404683701619648471E+18,
-    -1.0290616275933266835E+17,
-    -6.8685341106772708734E+14,
-    -1.5556149081899508970E+12,
-    -1.2313019937322092334E+9,
-    -2.9878956482388065526E+5,
-    -1.3921651376890072595E+1,
-];
-
-const PM6: [f64; 8] = [
-    -3.9978452086676901296E+23,
-    -1.9261555088729141590E+22,
-    -1.1394858607309311995E+20,
-    -1.8849353524027734456E+17,
-    -1.0718287431557811808E+14,
-    -2.1408157022111737888E+10,
-    -1.3122312005096979952E+6,
-    -1.5377894224591557534E+1,
-];
-
-const PM7: [f64; 8] = [
-    -8.9602768119263629340E+27,
-    -9.1462777004521427440E+25,
-    -1.3082711732297865476E+23,
-    -5.3479338916011465685E+19,
-    -7.5712133742589860941E+15,
-    -3.7757230791256404116E+11,
-    -5.7790823257577138416E+6,
-    -1.6841701411264981596E+1,
-];
-
-const PM8: [f64; 8] = [
-    -1.7948156922516825458E-6,
-    4.0538904170253404780E-4,
-    -2.3553839118456381330E-2,
-    4.6107829155370137880E-1,
-    -3.0886331128317160105,
-    5.4464264959637207619,
-    1.6122436242271495710,
-    -2.0836260384016439265,
-];
-
-const PM9: [f64; 8] = [
-    1.2247438279861785291E-10,
-    -1.2486672336889893018E-7,
-    3.2707247990255961149E-5,
-    -2.9069760533171663224E-3,
-    9.1921523818747869300E-2,
-    -9.4119662492050892971E-1,
-    2.2214182524461514029,
-    1.6045383766570541409E-1,
-];
-
-const PM10: [f64; 8] = [
-    4.6423885014099583351E-15,
-    -2.5025242885340438533E-11,
-    3.4316085386913786410E-8,
-    -1.5748033750499977208E-5,
-    2.5155722460763844737E-3,
-    -1.2519345387558783223E-1,
-    1.3696658805421383765,
-    -1.2742179703075440564,
-];
-
-const QM1: [f64; 8] = [
-    1.6416808960330370987E+3,
-    2.9531165406571745340E+4,
-    9.4918733120470346165E+4,
-    9.2441293717108619527E+4,
-    3.1912693749754847460E+4,
-    3.9124761372539240712E+3,
-    1.4636315161669567659E+2,
-    1.0,
-];
-
-const QM2: [f64; 8] = [
-    9.1959100987983855122E+6,
-    4.8982268956208830876E+7,
-    4.6142116445258015195E+7,
-    1.3111690693712415242E+7,
-    1.3168304640091436297E+6,
-    4.6852747159777876192E+4,
-    5.0740525628523300801E+2,
-    1.0,
-];
-
-const QM3: [f64; 8] = [
-    7.1964698876049131992E+10,
-    1.0770866639543156165E+11,
-    2.8254232485273698021E+10,
-    2.2304011314443083969E+9,
-    6.2149181398465483037E+7,
-    6.1284097585595092761E+5,
-    1.8370770693017166818E+3,
-    1.0,
-];
-
-const QM4: [f64; 8] = [
-    7.1210136651525477096E+14,
-    2.8699933268233923842E+14,
-    2.0234381161638084359E+13,
-    4.2929807417453196113E+11,
-    3.2146028239685694655E+9,
-    8.5153001025466544379E+6,
-    6.8525813734431100971E+3,
-    1.0,
-];
-
-const QM5: [f64; 8] = [
-    8.4166620643385013384E+18,
-    8.8371323861233504533E+17,
-    1.6314734740054252741E+16,
-    9.0772608163810850446E+13,
-    1.7832922702470761113E+11,
-    1.2393087277442041494E+8,
-    2.6154955236499142433E+4,
-    1.0,
-];
-
-const QM6: [f64; 8] = [
-    1.1397589139790739717E+23,
-    3.0510432205608900949E+21,
-    1.4464907902386074496E+19,
-    2.0704349060120443049E+16,
-    1.0469617416664402757E+13,
-    1.8728545945050381188E+9,
-    1.0171286771760620046E+5,
-    1.0,
-];
-
-const QM7: [f64; 8] = [
-    1.7199220185947756654E+27,
-    1.1575146167513516225E+25,
-    1.3879041239716289478E+22,
-    5.0311809576499530281E+18,
-    6.4456135373410289079E+14,
-    2.9211518136900492046E+10,
-    4.0182046666230725328E+5,
-    1.0,
-];
-
-const QM8: [f64; 8] = [
-    3.1153673308133671452E-12,
-    -1.7909312066865957905E-6,
-    3.9405862890608636876E-4,
-    -2.1720009380176605969E-2,
-    3.8480980098588483913E-1,
-    -2.1249449707404812847,
-    2.3699648912703015610,
-    1.0,
-];
-
-const QM9: [f64; 8] = [
-    -1.0275718020546765400E-17,
-    1.2241636115168201999E-10,
-    -1.2390620687321666439E-7,
-    3.1943362385183657062E-5,
-    -2.7469850029563153939E-3,
-    8.0974347786703195026E-2,
-    -7.0254996087870332289E-1,
-    1.0,
-];
-
-const QM10: [f64; 8] = [
-    -1.3608713936942602985E-23,
-    4.6419768093059706079E-15,
-    -2.4981056186450274587E-11,
-    3.4120534760396002260E-8,
-    -1.5520907512751723152E-5,
-    2.4285233832122595942E-3,
-    -1.1420006474152465694E-1,
-    1.0,
-];
-
-const PM05: [f64; 8] = [
-    -3.4636746512247457319E-1,
-    3.9303608629539851049,
-    -1.3015133123886661124E+1,
-    1.7084773793345271001E+1,
-    -6.8442842200833309724,
-    -4.0991407924007457612,
-    4.2963016178777127009,
-    -1.0000000000000001110,
-];
-
-const QM05: [f64; 8] = [
-    -5.3875778140352599789E-2,
-    1.1978786762794003545,
-    -7.0580758756624790550,
-    1.8249006287190617068E+1,
-    -2.4446872319343475890E+1,
-    1.7740962374121397994E+1,
-    -6.6279455994747624059,
-    1.0,
-];
-
-/// The principal branch from the series expansion around zero, see section 1.3
-/// of Corless and Jeffrey, "The Lambert W Function". Empirically, no benefit
-/// is seen beyond order 16; the highest accuracy is in the domain `[-0.0525, 0.0525]`.
-fn lambertw_series(z: f64) -> f64 {
-    const COEFF: [f64; 17] = [
-        -55103.621972903835,
-        22324.3085127066,
-        -9104.500241158019,
-        3741.4497029592385,
-        -1551.1605194805195,
-        649.7871723434745,
-        -275.5731922398589,
-        118.62522321428571,
-        -52.01269841269841,
-        23.343055555555555,
-        -10.8,
-        5.208333333333333,
-        -2.6666666666666665,
-        1.5,
-        -1.0,
-        1.0,
-        0.0,
-    ];
-    polevl(z, &COEFF)
-}
-
 /// `c[0] t^7 + ... + c[7]` by Estrin's scheme, with `t2 = t^2` and `t4 = t^4`.
 #[inline(always)]
 fn estrin8(c: &[f64; 8], t: f64, t2: f64, t4: f64) -> f64 {
@@ -801,51 +433,19 @@ fn rational(p: &[f64; 8], q: &[f64; 8], t: f64) -> f64 {
     estrin8(p, t, t2, t4) / estrin8(q, t, t2, t4)
 }
 
-/// `d^7 P(n/d)` for `P = c[0] s^7 + ... + c[7]`, with `a = n^2` and `b = d^2`.
-#[inline(always)]
-fn homogeneous8(c: &[f64; 8], n: f64, d: f64, a: f64, b: f64) -> f64 {
-    let e0 = c[7] * d + c[6] * n;
-    let e1 = c[5] * d + c[4] * n;
-    let e2 = c[3] * d + c[2] * n;
-    let e3 = c[1] * d + c[0] * n;
-    (b * b) * (b * e0 + a * e1) + (a * a) * (b * e2 + a * e3)
-}
-
-/// `P(n/d)/Q(n/d)` without forming `n/d`.
-#[inline(always)]
-fn rational_nd(p: &[f64; 8], q: &[f64; 8], n: f64, d: f64) -> f64 {
-    let a = n * n;
-    let b = d * d;
-    homogeneous8(p, n, d, a, b) / homogeneous8(q, n, d, a, b)
-}
-
 /// `sqrt(z + 1/e)` for `z > Z0`: `z - Z0` is exact (Sterbenz, `z <= Z0/2`), less the low word.
 #[inline(always)]
 fn branch_sqrt(z: f64) -> f64 {
     ((z - Z0) - Z0_LO).sqrt()
 }
 
-/// xsf's approximation of `W₀(z)`, finite `z > Z0`, `|z| >= 0.055`.
+/// xsf's approximation of `W₀(z)` for `2^20 <= z < ∞` (from `P6/Q6` on), where the tables
+/// do not reach.
 #[inline(always)]
 fn start0(z: f64) -> f64 {
-    if z < 2.1820144653320312500 {
-        let t = branch_sqrt(z);
-        let t2 = t * t;
-        let t4 = t2 * t2;
-        let [c8, c7 @ ..] = P1;
-        return (estrin8(&c7, t, t2, t4) + c8 * (t4 * t4)) / estrin8(&Q1, t, t2, t4);
-    }
     if z < 3.9685392198344016155E+19 {
         let t = (z - Z0).sqrt();
-        let (p, q) = if z < 4.3246045021497925573E+1 {
-            (&P2, &Q2)
-        } else if z < 5.9808565427761132714E+2 {
-            (&P3, &Q3)
-        } else if z < 8.0491241056345904686E+3 {
-            (&P4, &Q4)
-        } else if z < 1.1112458624177664276E+5 {
-            (&P5, &Q5)
-        } else if z < 1.5870426133287885398E+6 {
+        let (p, q) = if z < 1.5870426133287885398E+6 {
             (&P6, &Q6)
         } else if z < 2.3414708033996018338E+7 {
             (&P7, &Q7)
@@ -880,43 +480,6 @@ fn start0(z: f64) -> f64 {
     }
 }
 
-/// xsf's approximation of `W₋₁(z)`, `Z0 < z < 0`.
-#[inline(always)]
-fn start_m1(z: f64) -> f64 {
-    if z < -0.3542913309442164 {
-        return rational(&PM05, &QM05, branch_sqrt(z));
-    }
-    if z < -7.7447159838062184354E-5 {
-        // The variable -z/(sqrt(z - Z0) + X0), as n/d.
-        let n = -z;
-        let d = (z - Z0).sqrt() + X0;
-        let (p, q) = if z < -1.8872688282289434049E-1 {
-            (&PM1, &QM1)
-        } else if z < -6.0497597226958343647E-2 {
-            (&PM2, &QM2)
-        } else if z < -1.7105334740676008194E-2 {
-            (&PM3, &QM3)
-        } else if z < -4.5954962127943706433E-3 {
-            (&PM4, &QM4)
-        } else if z < -1.2001610672197724173E-3 {
-            (&PM5, &QM5)
-        } else if z < -3.0728805932191499844E-4 {
-            (&PM6, &QM6)
-        } else {
-            (&PM7, &QM7)
-        };
-        return rational_nd(p, q, n, d);
-    }
-    let l = (-z).ln();
-    if z < -4.5808119698158173174E-17 {
-        rational(&PM8, &QM8, l)
-    } else if z < -6.1073672236594792982E-79 {
-        rational(&PM9, &QM9, l)
-    } else {
-        rational(&PM10, &QM10, l)
-    }
-}
-
 /// One Newton step on `f(w) = w - z e^-w` (`f'(w) = 1 + w` at the root): the plain form.
 /// `f` has an absolute error of about `|w|` ulp from `e^-w`, divided by `1 + w`.
 #[inline(always)]
@@ -925,32 +488,51 @@ fn newton(z: f64, w: f64) -> f64 {
     w - (w - z * (-w).exp()) * r
 }
 
-/// The Newton step for `|w| < ln 2`: `f = (w - z) - z expm1(-w)`, where `w - z` is exact
-/// (`z/w = e^w` lies in `[1/2, 2]`), so `f` carries only the rounding of `z expm1(-w)`.
+/// `p[0] + p[1] s + ... + p[12] s^12` by Estrin's scheme.
 #[inline(always)]
-fn newton_small(z: f64, w: f64) -> f64 {
-    let r = 1.0 / (1.0 + w);
-    w - ((w - z) - z * (-w).exp_m1()) * r
+fn estrin13(p: &[f64; 13], s: f64) -> f64 {
+    let s2 = s * s;
+    let s4 = s2 * s2;
+    let s8 = s4 * s4;
+    let q0 = (p[0] + p[1] * s) + (p[2] + p[3] * s) * s2;
+    let q1 = (p[4] + p[5] * s) + (p[6] + p[7] * s) * s2;
+    let q2 = (p[8] + p[9] * s) + (p[10] + p[11] * s) * s2;
+    (q0 + q1 * s4) + (q2 + p[12] * s4) * s8
 }
 
-/// The Newton step next to the branch point. With `v = w + 1` (exact), `u = e (z + 1/e)` and
-/// `m = expm1(-v)`, `f = w - z e^-w = (v + m) - u (1 + m)`: `v + m` is exact (Sterbenz) and of
-/// the size of `u`, so `f` keeps its accuracy as `v -> 0`, and `f' = v`. Valid for
-/// `2 Z0 <= z <= Z0/2`, where `z - Z0` is exact.
+/// `W` from the row of `table` for the quarter binade of `|v|` (rows from `|v| = 2^first`):
+/// with the centre `c` of the quarter, `s = v - c` (exact) plus `dv`, `hi + (lo + s P(s))`.
 #[inline(always)]
-fn newton_branch(z: f64, w: f64) -> f64 {
-    let u = E * ((z - Z0) - Z0_LO);
-    let v = w + 1.0;
-    if v == 0.0 {
-        return w;
+fn quarter_row(table: &[[f64; 15]], first: i32, v: f64, dv: Option<f64>) -> f64 {
+    const SIGN: u64 = 1 << 63;
+    const LOW: u64 = (1 << 50) - 1;
+    let b = v.to_bits();
+    let row = &table[((b & !SIGN) >> 50) as usize - ((1023 + first) * 4) as usize];
+    let mut s = v - f64::from_bits((b & !LOW) | (1 << 49));
+    if let Some(dv) = dv {
+        s += dv;
     }
-    let m = (-v).exp_m1();
-    w - (((v + m) - u) - u * m) / v
+    let (hi, lo, p) = (row[0], row[1], row[2..].try_into().unwrap());
+    hi + (lo + s * estrin13(p, s))
 }
 
-/// `W_k(z)` for real `z` and `k = 0` or `-1` (xsf's real `lambertw` and one Newton step): NaN
-/// for `z` below `-1/e` (the `f64` `Z0`), NaN, other `k`, `k = -1` and `z > 0`.
-/// `W₀(+∞) = +∞`, `W₀(±0) = +0`.
+/// `s = sqrt(z + 1/e)` and the correction `ds` of its rounding, for `Z0 < z <= Z0/2`.
+/// `u + e1 = z + 1/e` exactly (`z - Z0` is exact, then Fast2Sum with `-Z0_LO`); with `s` split
+/// into 26 and 27 bits, `rho = u + e1 - s^2` is formed without loss, and `ds = rho/(2s)`.
+#[inline(always)]
+fn branch_sqrt_corrected(z: f64) -> (f64, f64) {
+    let d = z - Z0;
+    let u = d - Z0_LO;
+    let e1 = (d - u) - Z0_LO;
+    let s = u.sqrt();
+    let sh = f64::from_bits(s.to_bits() & !((1 << 27) - 1));
+    let sl = s - sh;
+    let rho = (((u - sh * sh) - 2.0 * sh * sl) - sl * sl) + e1;
+    (s, rho / (2.0 * s))
+}
+
+/// `W_k(z)` for real `z` and `k = 0` or `-1`: NaN for `z` below `-1/e` (the `f64` `Z0`), NaN,
+/// other `k`, `k = -1` and `z > 0`. `W₀(+∞) = +∞`, `W₀(±0) = +0`.
 pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
     if z.is_nan() || z < Z0 {
         return f64::NAN;
@@ -963,40 +545,47 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
     }
 
     if k == 0 {
-        if z.abs() < 0.055 {
+        if z.abs() < SMALL_END {
             if z == 0.0 {
                 return 0.0;
             }
-            // Empirically determined region around zero where the series expansion is more
-            // accurate than the minimax approximation (xsf).
-            return newton_small(z, lambertw_series(z));
+            return z + z * (z * estrin13(&W0_SMALL, z));
         }
-        if z == f64::INFINITY {
-            return z;
+        if z > 0.0 {
+            if z < TABLE_END {
+                return quarter_row(&W0_POS, W0_POS_FIRST, z, None);
+            }
+            if z == f64::INFINITY {
+                return z;
+            }
+            return newton(z, start0(z));
         }
-        let w = start0(z);
-        if z < -0.33 {
-            newton_branch(z, w)
-        } else if z < 1.38 {
-            newton_small(z, w)
-        } else {
-            newton(z, w)
+        if z > -0.25 {
+            return quarter_row(&W0_NEG, W0_NEG_FIRST, z, None);
         }
+        let s = branch_sqrt(z);
+        if s < BRANCH_END {
+            return -1.0 + s * estrin13(&W0_BRANCH, s);
+        }
+        // Here `W₀ > -0.77` takes the rounding of `s` with a factor of up to 1.5 (3 ulp at
+        // `z = -1/4`): the table takes `s` corrected by `ds`.
+        let (s, ds) = branch_sqrt_corrected(z);
+        quarter_row(&W0_S, W0_S_FIRST, s, Some(ds))
     } else if k == -1 {
         if z >= 0.0 {
             return f64::NAN; // z > 0; z = 0 is the limit -inf of `lambertw`
         }
-        let w = start_m1(z);
-        if z < -0.3 {
-            newton_branch(z, w)
-        } else if z < -1e-300 {
-            newton(z, w)
-        } else {
-            // e^-w overflows: Newton on w - ln(z/w), with ln(z/w) = ln(-z) - ln(-w) (z/w
-            // underflows), f' = (1 + w)/w.
-            let f = w - ((-z).ln() - (-w).ln());
-            w - f * (w / (1.0 + w))
+        if z <= -0.25 {
+            let s = branch_sqrt(z);
+            if s < BRANCH_END {
+                return -1.0 - s * estrin13(&WM1_BRANCH, -s);
+            }
+            return quarter_row(&WM1_S, WM1_S_FIRST, s, None);
         }
+        if z <= -SMALL_END {
+            return quarter_row(&WM1_Z, WM1_Z_FIRST, z, None);
+        }
+        quarter_row(&WM1_L, WM1_L_FIRST, (-z).ln(), None)
     } else {
         f64::NAN
     }
