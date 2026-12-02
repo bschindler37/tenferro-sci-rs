@@ -16,11 +16,13 @@ quarter, so the kernel evaluates `W = hi + (lo + s P(s))`. The tail `s P(s)` is 
 percent of `W`, so the result carries about one rounding. The variables are
 
 * `z` itself (exact) for `W0` and `W-1` away from the branch point and from zero,
+* `d = z - Z0` (exact) for `W0` with `2^-12 <= d` and `z <= -1/4`,
 * `s = sqrt(z + 1/e)` (the kernel's `branch_sqrt`) for `W-1` with `z <= -1/4`, and
 * `l = ln(-z)` for `W-1` with `-2^-10 < z < 0`.
 
 Single polynomials cover `W0` for `|z| < 2^-10` (`W = z + z^2 Q(z)`) and both branches for
-`s < 2^-6` next to the branch point (`W = -1 + s P(s)`, `s` negated for `W-1`).
+`s < 2^-6` next to the branch point (`W = -1 + s P(s)`, `s` negated for `W-1`; `W0` switches at
+`d = 2^-12`).
 
 Spence (`crates/specials/src/xsf/spence/near_one.rs`): `Li2(w) = w + w^2 Q(w)` for
 `|w| <= 1/8`, `w = 1 - x` (DLMF 25.12.1, mpmath's `polylog`), the Chebyshev interpolant of
@@ -55,7 +57,7 @@ TABLES = [
     ("W0_POS", 0, "z", 1, -10, 20),
     ("W0_NEG", 0, "z", -1, -10, -2),
     ("WM1_Z", -1, "z", -1, -10, -2),
-    ("W0_S", 0, "s", 1, -6, -1),
+    ("W0_D", 0, "d", 1, -12, -3),
     ("WM1_S", -1, "s", 1, -6, -1),
     ("WM1_L", -1, "l", -1, 2, 10),
 ]
@@ -63,7 +65,7 @@ BRANCH_END = 2.0**-6
 SMALL_END = 2.0**-10
 SPENCE_END = 0.125
 # Largest error allowed by the check, in ulp of the result (not counting the reference).
-BOUND = {"z": 0.75, "s": 1.25, "l": 1.25, "branch": 0.75, "small": 0.75, "spence": 0.75}
+BOUND = {"z": 0.75, "d": 0.75, "s": 1.25, "l": 1.25, "branch": 0.75, "small": 0.75, "spence": 0.75}
 
 
 def w_exact(z, k):
@@ -74,6 +76,8 @@ def z_of(var, v):
     """The z of the kernel variable v, exactly."""
     if var == "z":
         return v
+    if var == "d":
+        return mp.mpf(Z0) + v
     if var == "s":
         return v * v - mp.exp(-1)
     return -mp.exp(v)
@@ -101,7 +105,7 @@ def row(branch, var, a, b):
     zc = z_of(var, c)
     wc = w_exact(zc, branch)
     # dW/dv at the centre: dW/dz = W/(z(1 + W)), dz/ds = 2s, dz/dl = z.
-    dw = wc / (zc * (1 + wc)) * {"z": 1, "s": 2 * c, "l": zc}[var]
+    dw = wc / (zc * (1 + wc)) * {"z": 1, "d": 1, "s": 2 * c, "l": zc}[var]
 
     def g(s):
         return dw if s == 0 else (w_exact(z_of(var, c + s), branch) - wc) / s
@@ -223,28 +227,13 @@ def from_bits(b):
     return struct.unpack("<d", struct.pack("<Q", b))[0]
 
 
-def quarter(v, table, first, dv=None):
+def quarter(v, table, first):
     b = bits(v)
     idx = ((b & ~(1 << 63)) >> 50) - (1023 + first) * QUARTER
     c = from_bits((b & ~((1 << 50) - 1)) | (1 << 49))
     r = table[idx]
     s = v - c
-    if dv is not None:
-        s = s + dv
     return r[0] + (r[1] + s * estrin13(r[2:], s))
-
-
-def branch_sqrt_corrected(z):
-    """s = sqrt(z + 1/e) and the correction ds of its rounding, as the kernel's
-    `branch_sqrt_corrected`: u + e1 = z + 1/e exactly, rho = u + e1 - s^2 with s^2 split."""
-    d = z - Z0
-    u = d - Z0_LO
-    e1 = (d - u) - Z0_LO
-    s = math.sqrt(u)
-    sh = from_bits(bits(s) & ~((1 << 27) - 1))
-    sl = s - sh
-    rho = (((u - sh * sh) - 2.0 * sh * sl) - sl * sl) + e1
-    return s, rho / (2.0 * s)
 
 
 def branch_sqrt(z):
@@ -257,9 +246,8 @@ def emulate(name, z, tables, polys):
         return quarter(z, tables[name], tables[name + "_FIRST"])
     if name == "WM1_S":
         return quarter(branch_sqrt(z), tables[name], tables[name + "_FIRST"])
-    if name == "W0_S":
-        v, dv = branch_sqrt_corrected(z)
-        return quarter(v, tables[name], tables[name + "_FIRST"], dv)
+    if name == "W0_D":
+        return quarter(z - Z0, tables[name], tables[name + "_FIRST"])
     if name == "WM1_L":
         return quarter(math.log(-z), tables[name], tables[name + "_FIRST"])
     if name == "W0_BRANCH":
@@ -308,12 +296,16 @@ def check_accuracy(tables, polys, samples, rng):
                     zs = inside(sign * a, sign * b)
                     if sign < 0:  # rows hold (-b, -a]
                         zs = [z for z in zs if z != -b] + [-a]
+                elif var == "d":
+                    # z = Z0 + d (z - Z0 is exact); the kernel takes d for 2^-12 <= z - Z0 < 1/8.
+                    zs = [z for z in inside(Z0 + a, Z0 + b) if a <= z - Z0 < b and z - Z0 <= Z0 / 2 - Z0]
+                    zs = [z for z in zs if z <= -0.25]
+                    if not zs:
+                        continue
                 elif var == "s":
                     # Points of the row in s, mapped to z (the kernel takes s for z <= -1/4).
                     zs = [v * v + Z0 for v in [rng.uniform(a, b) for _ in range(samples)] + [a, b]]
                     zs = [z for z in zs if Z0 < z <= -0.25 and a <= branch_sqrt(z) < b]
-                    if name == "W0_S":
-                        zs += [z for z in inside(-0.33, -0.25) if a <= branch_sqrt(z) < b]
                     if not zs:
                         continue
                 else:

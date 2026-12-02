@@ -1222,7 +1222,7 @@ pub fn spence<T: Real>(x: T) -> T {
 /// `-1/e` in two words, where xsf's one word made `W₀(-0.3678794411714423)` wrong by 1.9e7 ulp
 /// (`docs/upstream-issues.md`). The `f64` kernel replaces most of xsf's approximation (up to
 /// 24 ulp off) by tables generated from DLMF 4.13 and is within 2 ulp of the correctly rounded
-/// value on both branches (Arb: 1.44 ulp for `W₀`, 1.15 for `W₋₁`).
+/// value on both branches (Arb: 0.73 ulp for `W₀`, 1.15 for `W₋₁`).
 ///
 /// # Examples
 ///

@@ -30,10 +30,10 @@
 //!   `W = hi + (lo + s P(s))`, `s = v - c`, `W(c) = hi + lo` in two words and `P` of degree 12.
 //!   The tail `s P(s)` is a few percent of `W`, so the value carries about one rounding. The
 //!   variable is `z` itself for `W₀` with `-1/4 < z < 2^20` and `W₋₁` with `-1/4 < z <= -2^-10`,
-//!   `s = sqrt(z + 1/e)` for `z <= -1/4` and `ln(-z)` for `W₋₁` with `-2^-10 < z < 0`. For `W₋₁`
-//!   (`<= -2.15` there) the rounding of `s` is damped; for `W₀` it is not (up to 3 ulp at
-//!   `z = -1/4`), so there `s` comes with the correction of its rounding (`z + 1/e` in two words
-//!   by Fast2Sum, the residual `z + 1/e - s²` from a 26/27-bit split of `s`, one division).
+//!   `z - Z0` (exact; `W₀` is analytic in it away from the branch point) for `W₀` with
+//!   `2^-12 <= z - Z0` and `z <= -1/4`, `sqrt(z + 1/e)` for `W₋₁` with `z <= -1/4` (where
+//!   `W₋₁ <= -2.15` damps the rounding of the variable) and `ln(-z)` for `W₋₁` with
+//!   `-2^-10 < z < 0`.
 //!   Single polynomials cover `W₀` for `|z| < 2^-10` (`z + z² Q(z)`) and both branches for
 //!   `s < 2^-6` (`-1 ± s P(±s)`). The generator's check bounds each path by 0.5 to 1 ulp.
 //! * For `z >= 2^20`, where the tables do not reach, xsf's value is the start of one Newton step
@@ -54,8 +54,8 @@
 mod tables;
 
 use tables::{
-    BRANCH_END, SMALL_END, W0_BRANCH, W0_NEG, W0_NEG_FIRST, W0_POS, W0_POS_FIRST, W0_S, W0_SMALL,
-    W0_S_FIRST, WM1_BRANCH, WM1_L, WM1_L_FIRST, WM1_S, WM1_S_FIRST, WM1_Z, WM1_Z_FIRST,
+    BRANCH_END, SMALL_END, W0_BRANCH, W0_D, W0_D_FIRST, W0_NEG, W0_NEG_FIRST, W0_POS, W0_POS_FIRST,
+    W0_SMALL, WM1_BRANCH, WM1_L, WM1_L_FIRST, WM1_S, WM1_S_FIRST, WM1_Z, WM1_Z_FIRST,
 };
 
 /// `W₀` takes the tables up to here (`2^20`) and xsf's approximation with a Newton step above.
@@ -501,34 +501,16 @@ fn estrin13(p: &[f64; 13], s: f64) -> f64 {
 }
 
 /// `W` from the row of `table` for the quarter binade of `|v|` (rows from `|v| = 2^first`):
-/// with the centre `c` of the quarter, `s = v - c` (exact) plus `dv`, `hi + (lo + s P(s))`.
+/// with the centre `c` of the quarter, `s = v - c` (exact), `hi + (lo + s P(s))`.
 #[inline(always)]
-fn quarter_row(table: &[[f64; 15]], first: i32, v: f64, dv: Option<f64>) -> f64 {
+fn quarter_row(table: &[[f64; 15]], first: i32, v: f64) -> f64 {
     const SIGN: u64 = 1 << 63;
     const LOW: u64 = (1 << 50) - 1;
     let b = v.to_bits();
     let row = &table[((b & !SIGN) >> 50) as usize - ((1023 + first) * 4) as usize];
-    let mut s = v - f64::from_bits((b & !LOW) | (1 << 49));
-    if let Some(dv) = dv {
-        s += dv;
-    }
+    let s = v - f64::from_bits((b & !LOW) | (1 << 49));
     let (hi, lo, p) = (row[0], row[1], row[2..].try_into().unwrap());
     hi + (lo + s * estrin13(p, s))
-}
-
-/// `s = sqrt(z + 1/e)` and the correction `ds` of its rounding, for `Z0 < z <= Z0/2`.
-/// `u + e1 = z + 1/e` exactly (`z - Z0` is exact, then Fast2Sum with `-Z0_LO`); with `s` split
-/// into 26 and 27 bits, `rho = u + e1 - s^2` is formed without loss, and `ds = rho/(2s)`.
-#[inline(always)]
-fn branch_sqrt_corrected(z: f64) -> (f64, f64) {
-    let d = z - Z0;
-    let u = d - Z0_LO;
-    let e1 = (d - u) - Z0_LO;
-    let s = u.sqrt();
-    let sh = f64::from_bits(s.to_bits() & !((1 << 27) - 1));
-    let sl = s - sh;
-    let rho = (((u - sh * sh) - 2.0 * sh * sl) - sl * sl) + e1;
-    (s, rho / (2.0 * s))
 }
 
 /// `W_k(z)` for real `z` and `k = 0` or `-1`: NaN for `z` below `-1/e` (the `f64` `Z0`), NaN,
@@ -553,7 +535,7 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
         }
         if z > 0.0 {
             if z < TABLE_END {
-                return quarter_row(&W0_POS, W0_POS_FIRST, z, None);
+                return quarter_row(&W0_POS, W0_POS_FIRST, z);
             }
             if z == f64::INFINITY {
                 return z;
@@ -561,16 +543,15 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
             return newton(z, start0(z));
         }
         if z > -0.25 {
-            return quarter_row(&W0_NEG, W0_NEG_FIRST, z, None);
+            return quarter_row(&W0_NEG, W0_NEG_FIRST, z);
         }
-        let s = branch_sqrt(z);
-        if s < BRANCH_END {
+        // `d = z - Z0` is exact; `W₀` is analytic in it away from the branch point.
+        let d = z - Z0;
+        if d < BRANCH_END * BRANCH_END {
+            let s = (d - Z0_LO).sqrt();
             return -1.0 + s * estrin13(&W0_BRANCH, s);
         }
-        // Here `W₀ > -0.77` takes the rounding of `s` with a factor of up to 1.5 (3 ulp at
-        // `z = -1/4`): the table takes `s` corrected by `ds`.
-        let (s, ds) = branch_sqrt_corrected(z);
-        quarter_row(&W0_S, W0_S_FIRST, s, Some(ds))
+        quarter_row(&W0_D, W0_D_FIRST, d)
     } else if k == -1 {
         if z >= 0.0 {
             return f64::NAN; // z > 0; z = 0 is the limit -inf of `lambertw`
@@ -580,12 +561,12 @@ pub(crate) fn lambertw_real(z: f64, k: i64) -> f64 {
             if s < BRANCH_END {
                 return -1.0 - s * estrin13(&WM1_BRANCH, -s);
             }
-            return quarter_row(&WM1_S, WM1_S_FIRST, s, None);
+            return quarter_row(&WM1_S, WM1_S_FIRST, s);
         }
         if z <= -SMALL_END {
-            return quarter_row(&WM1_Z, WM1_Z_FIRST, z, None);
+            return quarter_row(&WM1_Z, WM1_Z_FIRST, z);
         }
-        quarter_row(&WM1_L, WM1_L_FIRST, (-z).ln(), None)
+        quarter_row(&WM1_L, WM1_L_FIRST, (-z).ln())
     } else {
         f64::NAN
     }

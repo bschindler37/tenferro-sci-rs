@@ -1187,6 +1187,6 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   `W_0` with a factor of up to 15 next to `z = 0`.
 - **Upstream:** not reported.
 - **Here:** `xsf/lambertw.rs` takes generated tables (`scripts/gen_lambertw_kernel_f64.py`) below
-  `z = 2^20` and a Newton step from xsf's value above, within 2 ulp (Arb: 1.44
+  `z = 2^20` and a Newton step from xsf's value above, within 2 ulp (Arb: 0.73
   for `W_0`, 1.15 for `W_-1`); `xsf/spence.rs` is written from DLMF 25.12 and is within 1.92
   ulp (`tests/lambertw_spence_f64.rs`).
