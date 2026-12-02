@@ -55,13 +55,13 @@ fn df64_exp1_and_expi_within_1e_29() {
         let x = Df64::new_full(hi, lo);
         if hi < 670.0 {
             let error = relative(specials::exp1(x), e1);
-            if !(error <= 1e-29) {
+            if error.is_nan() || error > 1e-29 {
                 failures.push(format!("exp1({hi:?} + {lo:?}): {error:e}"));
             }
         }
         if let Some(ei) = ei {
             let error = relative(specials::expi(x), ei);
-            if !(error <= 1e-29) {
+            if error.is_nan() || error > 1e-29 {
                 failures.push(format!("expi({hi:?} + {lo:?}): {error:e}"));
             }
         }

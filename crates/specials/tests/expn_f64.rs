@@ -53,7 +53,7 @@ fn power_series_matches_quadrature() {
 }
 
 #[test]
-fn small_order_continued_fraction_accuracy_regression() {
+fn small_order_accuracy_regression() {
     let mut failures = Vec::new();
     for row in include_str!("data/expn_fast_f64.csv").lines() {
         if row.starts_with('#') {

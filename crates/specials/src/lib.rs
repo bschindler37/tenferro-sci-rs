@@ -1093,7 +1093,9 @@ pub fn scaled_exp1<T: Real>(x: T) -> T {
 /// (xsf's kernel takes an `int`).
 /// At `n = 1` this evaluates the same function as [`exp1`]. For `2 <= n <= 50` and
 /// `x <= 1` the `f64` kernel evaluates xsf's power series with its leading terms in two
-/// words, within 2 ULP; xsf's binary64 sum loses up to 20 there.
+/// words, within 2 ULP; xsf's binary64 sum loses up to 20 there. For `2 <= n <= 10` and
+/// `1 < x < 32`, it evaluates generated fixed-degree polynomials for `e^x E_n(x)` to avoid the
+/// deep continued fraction in this range.
 ///
 /// # Examples
 ///
