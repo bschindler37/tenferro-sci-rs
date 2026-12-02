@@ -1,0 +1,74 @@
+//! f64 `Y_n` near its zeros and at the large-order algorithm boundaries.
+
+fn ulp(x: f64) -> f64 {
+    let x = x.abs();
+    f64::from_bits(x.to_bits() + 1) - x
+}
+
+fn read_f64(bits: &str) -> f64 {
+    f64::from_bits(u64::from_str_radix(bits, 16).unwrap())
+}
+
+#[test]
+fn yn_matches_arb_near_zeros_and_switches() {
+    let mut failures = Vec::new();
+    let mut rows = 0;
+    let mut worst = (0.0_f64, 0_i64, 0.0_f64);
+    let mut worst_zero = 0.0_f64;
+    for row in include_str!("data/yn_f64.csv")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+    {
+        let mut fields = row.split(',');
+        let n: i64 = fields.next().unwrap().parse().unwrap();
+        let x = read_f64(fields.next().unwrap());
+        let reference = read_f64(fields.next().unwrap());
+        let amplitude = read_f64(fields.next().unwrap());
+        let near_zero = fields.next().unwrap() == "1";
+        let got = specials::yn(n, x);
+        let scaled_error = (got - reference).abs() / ulp(amplitude);
+        // The local Taylor correction is bounded by the stored binary64 slope; the fixture
+        // sweep measures at most 11.9 amplitude-ULP, so allow 16 to leave rounding headroom.
+        let allowed = if near_zero { 16.0 } else { 64.0 };
+        let sign_ok = reference == 0.0 || got.is_sign_negative() == reference.is_sign_negative();
+        let nonzero_ok = reference == 0.0 || got != 0.0;
+        if scaled_error > worst.0 {
+            worst = (scaled_error, n, x);
+        }
+        if near_zero {
+            worst_zero = worst_zero.max(scaled_error);
+        }
+        if !(got.is_finite() && scaled_error <= allowed && sign_ok && nonzero_ok) {
+            failures.push(format!(
+                "yn({n}, {x:?}) = {got:?}, want {reference:?}, amplitude {amplitude:?}, {scaled_error:.3} amplitude-ULP (allowed {allowed:.1})"
+            ));
+        }
+        if n > 0 && n & 1 == 1 {
+            let negative = specials::yn(-n, x);
+            if negative.to_bits() != (-got).to_bits() {
+                failures.push(format!(
+                    "yn({}, {x:?}) = {negative:?}, want exact odd-order sign flip of {got:?}",
+                    -n
+                ));
+            }
+        }
+        rows += 1;
+    }
+    assert!(rows > 4_000, "only {rows} rows");
+    assert!(
+        failures.is_empty(),
+        "{} of {rows} rows failed; worst overall was {:.3} amplitude-ULP at yn({}, {:?}); worst near a zero was {:.3}:\n{}",
+        failures.len(),
+        worst.0,
+        worst.1,
+        worst.2,
+        worst_zero,
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn yn_large_order_is_bounded_and_classified() {
+    assert_eq!(specials::yn(i64::MAX, 1.0), f64::NEG_INFINITY);
+    assert_eq!(specials::yn(i64::MIN, 1.0), f64::NEG_INFINITY);
+}
