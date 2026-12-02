@@ -1172,3 +1172,16 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** the SciPy parity check skips `abs(x) >= 10` for `j0`, `j1`, `y0`, `y1`,
   `abs(x) >= 709` for `i0`, `i1` and `x > 300` for `yn` (`scipy_comparable`); the rows are checked
   against mpmath.
+
+## scipy/xsf: `expi` loses up to 17 ULP on its power series, `0 < x <= 40`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `include/xsf/expint.h`
+  (real `expi`), and SciPy 1.16.3 (the same bits).
+- **Evidence:** for `0 < x <= 40` the kernel sums DLMF 6.6.1 forward in binary64, up to 100
+  terms, and adds `γ + ln x`. Against Arb (tenferro-sci-benchmark, 2026-12-02, 60,000 uniform
+  inputs of `[1/2, 40]`) the error reaches 17 ULP (at `x = 25.17`; 5 ULP at `x = 8 ± 1 ulp`).
+  Next to the zero at 0.3725 the cancellation against `γ + ln x` costs far more (15,929 ULP at
+  `x = 0x1.7d7437d7653c7p-2`; see also the entry on the spurious zero above).
+- **Here:** the `f64` kernel evaluates fixed-degree polynomials on `(0, 40)`
+  (`xsf/expint.rs`), within 2 ULP; `tests/expi_f64.rs` (`positive_ei_below_40_within_2_ulp`).
+- **Upstream:** not reported.

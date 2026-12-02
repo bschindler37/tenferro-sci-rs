@@ -3,20 +3,27 @@
 //! The polynomial approximations shared by `exp1` and `scaled_exp1` were
 //! generated independently from DLMF 6.2.2 and 6.6.2 by `scripts/gen_exp1_f64.py`.
 //! The Ei polynomial approximations were generated independently from DLMF
-//! 6.2.5, 6.12.2 and 6.13.1 by `scripts/gen_expi_f64.py`.
+//! 6.2.5, 6.6.1, 6.12.2 and 6.13.1 by `scripts/gen_expi_f64.py`.
 //!
-//! Ported from xsf `include/xsf/expint.h` (the real `expi` power series and the unscaled calculation
-//! for small arguments and asymptotic expansion for large arguments in `scaled_exp1`)
-//! at commit `31177fd9a458539cf05c04d215341245d0245e53`. `expi` is xsf's
+//! Ported from xsf `include/xsf/expint.h` (the special values of `expi`, and the unscaled
+//! calculation for small arguments and asymptotic expansion for large arguments in `scaled_exp1`)
+//! at commit `31177fd9a458539cf05c04d215341245d0245e53`. xsf's `expi` is a
 //! translation of the Fortran routine `EIXZ` of Zhang and Jin,
 //! "Computation of Special Functions" (Wiley, 1996); see
 //! `LICENSE-NOTICE-zhang-jin-specfun`. `scaled_exp1` was written for SciPy
 //! (xsf, BSD-3-Clause, `LICENSE-BSD-3-Clause-xsf`).
 //!
+//! Deviation (accuracy and speed): for `0 < x <= 40` xsf sums the power series of DLMF 6.6.1
+//! (up to 100 terms), up to 17 ULP from Arb (`docs/upstream-issues.md`). Here `expi` evaluates
+//! fixed-degree polynomials instead: `ln(x / r) + (x - r) R(x)` below 1/2 (`r` the zero of Ei, `R`
+//! entire), the polynomial of `Ei(x) / (x - r)` on `[5/16, 7/16]`, and `e^x` times a polynomial of
+//! `e^-x Ei(x)` per quarter binade of `[1/2, 40)`; within 2 ULP on `(0, 40]`.
+//!
 //! The Cephes constants `MAXLOG` and `SCIPY_EULER` come from `xsf::consts`.
 
 use super::consts::{MAXLOG, SCIPY_EULER};
 use super::polevl::polevl;
+use super::two_word::two_prod;
 
 mod exp1_coefficients;
 mod expi_coefficients;
@@ -65,13 +72,11 @@ fn exp1_small(x: f64) -> f64 {
 
 /// Ei(x) for real `x`: `-∞` at 0, `-E₁(-x)` for `x < 0`.
 pub(crate) fn expi(x: f64) -> f64 {
-    const GA: f64 = SCIPY_EULER;
-
     if x == 0.0 {
         f64::NEG_INFINITY
     } else if x < 0.0 {
         -exp1(-x)
-    } else if x <= 40.0 {
+    } else if x < 0.5 {
         // Centered interval test for [5/16, 7/16].
         if (x - 0.375).abs() <= 0.0625 {
             use expi_coefficients::{NEAR_ZERO, ZERO_HI, ZERO_LO};
@@ -81,19 +86,9 @@ pub(crate) fn expi(x: f64) -> f64 {
             let d = (x - ZERO_HI) - ZERO_LO;
             return d * polevl(d, &NEAR_ZERO);
         }
-
-        // Power series around x=0
-        let mut ei = 1.0;
-        let mut r = 1.0;
-        for k in 1..=100 {
-            let k = f64::from(k);
-            r = r * k * x / ((k + 1.0) * (k + 1.0));
-            ei += r;
-            if (r / ei).abs() <= 1.0e-15 {
-                break;
-            }
-        }
-        GA + x.ln() + x * ei
+        expi_small(x)
+    } else if x < 40.0 {
+        expi_mid(x)
     } else if x.is_infinite() {
         // Special use-case needed because exp(inf) / inf is undefined/NaN
         f64::INFINITY
@@ -110,6 +105,41 @@ pub(crate) fn expi(x: f64) -> f64 {
             x.exp() * scaled
         }
     }
+}
+
+/// Ei(x) for `0 < x < 1/2` as `ln(x / r) + (x - r) R(x)` (DLMF 6.6.1: `R` is entire), with `r`
+/// the zero of Ei. Both terms have the sign of `x - r`.
+fn expi_small(x: f64) -> f64 {
+    use expi_coefficients::{RECIP_ZERO, SMALL, ZERO_HI, ZERO_LO};
+
+    // Ei(x) = γ + ln x + x + ..., and x / r can be subnormal below 1e-300.
+    if x < 1e-300 {
+        return SCIPY_EULER + x.ln();
+    }
+    // ln(x / r) = ln q + ln(x / (q r)) for q = x / r rounded: rounding x / r once would cost
+    // up to 4 ulp of the result next to 5/16. x - q r_hi is exact in two words (Sterbenz).
+    let q = x * RECIP_ZERO;
+    let (p, p_err) = two_prod(q, ZERO_HI);
+    let rest = (((x - p) - p_err) - q * ZERO_LO) / x;
+    let d = (x - ZERO_HI) - ZERO_LO;
+    q.ln() + (rest + d * polevl(4.0 * x - 1.0, &SMALL))
+}
+
+/// Ei(x) for `1/2 <= x < 40` as `e^x` times a polynomial of `e^-x Ei(x)` per quarter binade.
+fn expi_mid(x: f64) -> f64 {
+    use expi_coefficients::{MID, MID_BITS};
+
+    const SHIFT: u32 = 52 - MID_BITS;
+    let bits = x.to_bits();
+    // The row: the binade (biased exponent 1022 is [1/2, 1)) and the top bits of the significand.
+    let row = &MID[((bits >> SHIFT) - (1022 << MID_BITS)) as usize];
+    // The centre c of the row and 2 / h for its width h, so that t = (x - c) 2 / h is exact.
+    let centre = f64::from_bits(((bits >> SHIFT) << SHIFT) | (1 << (SHIFT - 1)));
+    let scale = f64::from_bits((2047 + u64::from(MID_BITS) - (bits >> 52)) << 52);
+    let t = (x - centre) * scale;
+    let (terms, constant) = row.split_at(row.len() - 2);
+    let scaled = constant[0] + (constant[1] + t * polevl(t, terms));
+    x.exp() * scaled
 }
 
 /// Approximate `x exp(x) E₁(x)` for `x > 1`, mapping each interval in `1/x` to `[-1, 1]`.

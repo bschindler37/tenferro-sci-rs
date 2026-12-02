@@ -1040,8 +1040,9 @@ pub fn exp1<T: Real>(x: T) -> T {
 ///
 /// `-∞` at `x = 0` (and `-0`), `+∞` at `+∞` and on overflow near 716.36,
 /// `-0` at `-∞`, NaN for NaN. Ei has one real zero, at 0.3725…
-/// The `f64` kernel factors out the distance from the zero near 0.3725 and
-/// approximates the scaled factor `x e⁻ˣ Ei(x)` for `x > 40`.
+/// The `f64` kernel is within 2 ULP for `0 < x < 40` (fixed-degree polynomials: it factors out
+/// the distance from the zero near 0.3725, and `eˣ` above 1/2) and approximates the scaled
+/// factor `x e⁻ˣ Ei(x)` for `x >= 40`.
 ///
 /// # Examples
 ///

@@ -44,8 +44,7 @@ fn positive_ei_matches_mpmath_at_switch_and_overflow() {
         }
         assert!(got.is_finite(), "x={x:?}, got {got:?}, want {reference:?}");
         let error = got.to_bits().abs_diff(reference.to_bits());
-        // The power series accumulates more rounding than the scaled polynomial.
-        let limit = if x <= 40.0 { 16 } else { 4 };
+        let limit = if x < 40.0 { 2 } else { 4 };
         assert!(
             error <= limit,
             "x={x:?}, got {got:?}, want {reference:?} ({error} ULP)"
