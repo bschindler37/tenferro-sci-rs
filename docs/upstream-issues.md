@@ -784,6 +784,32 @@ cases:
   `tests/reference.rs` allows SciPy its absolute error on the intervals.
 - **Upstream:** not reported.
 
+## scipy/xsf: `Ci` above 4 is accurate only in absolute terms next to its zeros
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/sici.h`, SciPy 1.16.3,
+  and the binary64 Rust port before the fix. For `x > 4` Cephes returns
+  `Ci = f sin x - g cos x` (DLMF 6.2.20) from rational approximations of the auxiliary
+  functions `f` and `g`. Next to each zero the two products, both about `g ~ 1/x^2`, cancel,
+  and their roundings and the 2 to 5 ULP error of `f` and `g` remain in absolute terms.
+- **Evidence:** at `x = 0x1.f8a6b44f8838bp+3` (15.7703, next to the zero near `5 pi`) xsf, SciPy
+  and the port returned `-6.938893903907228e-18`, whereas Arb rounds to `-9.45370516821899e-18`;
+  at `x = 0x1.9eb32aff3a960p+7` (207.35) `0x1.a8p-59` against `0x1.a752effee17b2p-59`. On the
+  floats next to the zeros the error reaches 1.6e15 ULP below 128 and 1.2e13 above, falls
+  with `x` (11,456 for zeros from `2^20` to `2^36`, 3 on those sampled above `2^37`); on uniform inputs of `(4, 128)` it reaches
+  296,355 ULP, on the campaign grids 75 (R) and 1013 (W). SciPy 1.16.3 returns the same bits on
+  41,997 inputs (tenferro-sci-benchmark, 2026-12-02). No sign was wrong.
+- **Here:** `xsf/sici.rs` evaluates Si and Ci on `(4, 128)` from polynomials of 14 terms on the
+  half-pieces `[h pi/2, (h + 1) pi/2]`, Ci as `(x - r) q(x)` with the zero `r` next to `k pi`
+  held as two words. From 128 to `2^53`, where `|Ci| < 4 g`, it evaluates
+  `Ci = (-1)^n R sin u`, `u = (x - n pi) - theta(x)`, with `x - n pi` in two words and
+  `theta = arg(f + i g)` from the series of DLMF 6.12.3 and 6.12.4: a binary64 estimate within
+  `2^-62 theta`, and 20 terms in two words where `|u| < 2^-6 theta`; the tables come from
+  `scripts/gen_ci_f64.py`. Against Arb on 2,782,578 inputs (every zero up to `2^20` with its
+  neighbours, sampled zeros up to `2^62`, every binade to `2^1001`) Ci is within 3 ULP below 128
+  and 4 above, Si within 1, every sign right; `tests/ci_f64.rs` checks the zeros, the edges of
+  the half-pieces and sampled zeros up to `2^53` on `ci_large_f64.csv`.
+- **Upstream:** not reported.
+
 ## scipy/xsf: `sici` and `shichi` return `Si(-0) = Shi(-0) = +0`, though both are odd
 
 - **Affects:** xsf `31177fd9` (`include/xsf/cephes/sici.h`, `shichi.h`) and SciPy 1.16.3:

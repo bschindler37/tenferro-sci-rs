@@ -1121,7 +1121,11 @@ pub fn expn<T: Real>(n: i64, x: T) -> T {
 /// `Ci(-∞)` is NaN. `Ci(0) = -∞`, `Ci(+∞) = 0`. Both are NaN for NaN.
 /// For `|x|` in `[0.5, 0.75]` and `[2, 4]`, the `f64` kernel factors out the distance from the
 /// first and the second positive zero of Ci, 0.6165 and 3.3842, so Ci is relatively accurate
-/// there; Cephes' `γ + ln x + c` is accurate in absolute terms only.
+/// there; Cephes' `γ + ln x + c` is accurate in absolute terms only. Above 4 the same holds next
+/// to every zero: on `(4, 128)` Si and Ci come from polynomials on the half-pieces
+/// `[hπ/2, (h+1)π/2]` (Ci with the zero factored out), and from 128 to `2^53` Ci is evaluated
+/// next to a zero as `±R sin u` with the phase `u` in two words, where Cephes'
+/// `f sin x − g cos x` cancels. Ci is within 3 ULP below 128 and 4 above, Si within 1.
 ///
 /// # Examples
 ///

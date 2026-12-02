@@ -52,6 +52,7 @@ pub(crate) mod spence;
 pub(crate) mod stirling2;
 pub(crate) mod tandg;
 pub(crate) mod trigamma;
+pub(crate) mod two_word;
 pub(crate) mod unity;
 pub(crate) mod yn;
 pub(crate) mod zeta;

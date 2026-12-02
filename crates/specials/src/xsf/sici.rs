@@ -12,7 +12,13 @@
 //! distance to the zero times a polynomial on each of four and eight pieces,
 //! generated independently from DLMF 6.2.13 and 6.13 by `scripts/gen_ci_f64.py`.
 //! xsf's `gamma + ln(x) + c` is accurate there in absolute terms only
-//! (`docs/upstream-issues.md`). Si is xsf's everywhere.
+//! (`docs/upstream-issues.md`).
+//!
+//! Deviation from upstream: for `|x|` in `(4, 128)` Si and Ci come from polynomials on the
+//! half-pieces `[h pi/2, (h + 1) pi/2]`, Ci again with the distance to the zero next to `k pi`
+//! factored out; for `|x|` in `[128, 2^53)` Ci is recomputed next to its zeros in phase form.
+//! xsf's `f sin x - g cos x` is accurate there in absolute terms only. Both from
+//! `scripts/gen_ci_f64.py` (DLMF 6.2, 6.12 and 6.13). Si is xsf's everywhere else.
 //!
 //! xsf's `x > 1e9` branch computes `si = pi/2 - cos(x)/x`, `ci = sin(x)/x` and
 //! then continues into the `x > 4` branch, which overwrites both; this port
@@ -21,8 +27,10 @@
 
 use super::consts::SCIPY_EULER;
 use super::polevl::{p1evl, polevl};
+use super::two_word::{fast_two_sum, tw_add, tw_mul, two_prod, TwoWord};
 
 mod ci_coefficients;
+mod large_coefficients;
 
 const SICI_SN: [f64; 6] = [
     -8.39167827910303881427E-11,
@@ -60,26 +68,6 @@ const SICI_CD: [f64; 6] = [
     4.00000000000000000080E0,
 ];
 
-const SICI_FN4: [f64; 7] = [
-    4.23612862892216586994E0,
-    5.45937717161812843388E0,
-    1.62083287701538329132E0,
-    1.67006611831323023771E-1,
-    6.81020132472518137426E-3,
-    1.08936580650328664411E-4,
-    5.48900223421373614008E-7,
-];
-
-const SICI_FD4: [f64; 7] = [
-    8.16496634205391016773E0,
-    7.30828822505564552187E0,
-    1.86792257950184183883E0,
-    1.78792052963149907262E-1,
-    7.01710668322789753610E-3,
-    1.10034357153915731354E-4,
-    5.48900252756255700982E-7,
-];
-
 const SICI_FN8: [f64; 9] = [
     4.55880873470465315206E-1,
     7.13715274100146711374E-1,
@@ -101,27 +89,6 @@ const SICI_FD8: [f64; 8] = [
     3.21956939101046018377E-8,
     9.43720590350276732376E-11,
     9.70507110881952025725E-14,
-];
-
-const SICI_GN4: [f64; 8] = [
-    8.71001698973114191777E-2,
-    6.11379109952219284151E-1,
-    3.97180296392337498885E-1,
-    7.48527737628469092119E-2,
-    5.38868681462177273157E-3,
-    1.61999794598934024525E-4,
-    1.97963874140963632189E-6,
-    7.82579040744090311069E-9,
-];
-
-const SICI_GD4: [f64; 7] = [
-    1.64402202413355338886E0,
-    6.66296701268987968381E-1,
-    9.88771761277688796203E-2,
-    6.22396345441768420760E-3,
-    1.73221081474177119497E-4,
-    2.02659182086343991969E-6,
-    7.82579218933534490868E-9,
 ];
 
 const SICI_GN8: [f64; 9] = [
@@ -167,31 +134,10 @@ pub(crate) fn sici(x: f64) -> (f64, f64) {
     }
 
     if x > 4.0 {
-        // The auxiliary functions are:
-        //
-        // *si = *si - M_PI_2;
-        // c = cos(x);
-        // s = sin(x);
-        //
-        // t = *ci * s - *si * c;
-        // a = *ci * c + *si * s;
-        //
-        // *si = t;
-        // *ci = -a;
-        let s = x.sin();
-        let c = x.cos();
-        let z = 1.0 / (x * x);
-        let (f, g);
-        if x < 8.0 {
-            f = polevl(z, &SICI_FN4) / (x * p1evl(z, &SICI_FD4));
-            g = z * polevl(z, &SICI_GN4) / p1evl(z, &SICI_GD4);
-        } else {
-            f = polevl(z, &SICI_FN8) / (x * p1evl(z, &SICI_FD8));
-            g = z * polevl(z, &SICI_GN8) / p1evl(z, &SICI_GD8);
+        if x < 128.0 {
+            return sici_half_pieces(x, sign);
         }
-        let si = FRAC_PI_2 - f * c - g * s;
-        let si = if sign { -si } else { si };
-        return (si, f * s - g * c);
+        return sici_cephes_large(x, sign);
     }
 
     let z = x * x;
@@ -274,4 +220,145 @@ fn even_odd<const N: usize>(u: f64, coef: &[f64; N]) -> f64 {
         [c] => (a * v + c) + u * b,
         _ => b + u * a,
     }
+}
+
+/// `sici` for `|x| >= 128`: xsf's auxiliary functions, with the phase form next to a zero of Ci.
+#[inline(never)]
+fn sici_cephes_large(x: f64, sign: bool) -> (f64, f64) {
+    use core::f64::consts::FRAC_PI_2;
+    // The auxiliary functions are:
+    //
+    // *si = *si - M_PI_2;
+    // c = cos(x);
+    // s = sin(x);
+    //
+    // t = *ci * s - *si * c;
+    // a = *ci * c + *si * s;
+    //
+    // *si = t;
+    // *ci = -a;
+    let z = 1.0 / (x * x);
+    // xsf's rational functions for 4 < x < 8 (FN4, GN4) are not reached any more.
+    let f = polevl(z, &SICI_FN8) / (x * p1evl(z, &SICI_FD8));
+    let g = z * polevl(z, &SICI_GN8) / p1evl(z, &SICI_GD8);
+    let s = x.sin();
+    let c = x.cos();
+    let si = FRAC_PI_2 - f * c - g * s;
+    let si = if sign { -si } else { si };
+    let ci = f * s - g * c;
+    // Next to a zero f sin x and g cos x are both about g and cancel: their
+    // roundings and those of f and g cost a few g / |ci| ULP of ci. Below 2^53 the
+    // phase form takes over there; above, g < 2^-106 (see `ci_near_zero`).
+    if x < 9_007_199_254_740_992.0 && ci.abs() < 4.0 * g {
+        return (si, ci_near_zero(x, f, g));
+    }
+    (si, ci)
+}
+
+/// `sici` for `|x|` in `(4, 128)`: on the half-piece `[h pi/2, (h + 1) pi/2]` with midpoint
+/// `m`, `Si = P(x - m)` and `Ci = (x - r) Q(x - m)`, `r` the zero of Ci next to `k pi`,
+/// `k = (h + 1) / 2`, held as two words. Each half-piece holds one zero or none, so `Q`
+/// does not vanish on it.
+#[inline(never)]
+fn sici_half_pieces(x: f64, sign: bool) -> (f64, f64) {
+    use core::f64::consts::FRAC_2_PI;
+    use large_coefficients::{CI_PIECES, MIDDLES, SI_PIECES, ZEROS};
+    // h is 2..=81. An input within a rounding of an edge may land in the neighbouring
+    // half-piece; the interpolants extend 2^-30 beyond their edges.
+    let h = (x * FRAC_2_PI) as usize;
+    let i = h - 2;
+    // Both subtractions are exact (Sterbenz): x lies within a factor 2 of m and of r.
+    let t = x - MIDDLES[i];
+    let (hi, lo) = ZEROS[h.div_ceil(2) - 1];
+    let d = (x - hi) - lo;
+    let si = even_odd(t, &SI_PIECES[i]);
+    let ci = d * even_odd(t, &CI_PIECES[i]);
+    (if sign { -si } else { si }, ci)
+}
+
+/// Ci for `x` in `[128, 2^53)` next to a zero, `|ci| < 4 g`, given xsf's `f` and `g`.
+///
+/// `f + i g = R e^(i theta)` gives `Ci = f sin x - g cos x = R sin(x - theta)`
+/// (DLMF 6.2.20) `= (-1)^n R sin(u)` with `u = (x - n pi) - theta` and `n` the nearest
+/// integer to `x / pi`. `x - n pi` is carried in two words and `theta` accurately enough for
+/// `u`, so the cancellation that `f sin x - g cos x` suffers happens exactly; `sin u` and `R`
+/// are then relatively accurate.
+///
+/// `theta` is the series of `arg(f + i g)` in `t = 1/x` from DLMF 6.12.3 and 6.12.4,
+/// `t (1 + a_1 t^2 + a_2 t^4 + ...)`. The first estimate keeps `t` in two words and the rest,
+/// through `a_10`, in binary64: within `2^-62 theta`, enough unless `|u| < 2^-6 theta`. There
+/// [`theta_two_words`] takes over (about one call in 250 here).
+#[inline(never)]
+fn ci_near_zero(x: f64, f: f64, g: f64) -> f64 {
+    use core::f64::consts::{FRAC_1_PI, PI};
+    use large_coefficients::{PI_LO, PI_MID, THETA_HEAD, THETA_TAIL};
+    let n = (x * FRAC_1_PI).round();
+    // x - n pi: n PI exactly as a product of two words; x - its high word is exact
+    // (Sterbenz, n >= 41).
+    let (p, e) = two_prod(n, PI);
+    let v = tw_add((x - p, 0.0), (-e, 0.0));
+    let (p, e) = two_prod(n, PI_MID);
+    let v = tw_add(v, (-p, -e));
+    let v = tw_add(v, (-n * PI_LO, 0.0));
+    // t = 1/x in two words: x t_hi = 1 - r exactly, t_lo = r / x.
+    let t_hi = 1.0 / x;
+    let (p, e) = two_prod(x, t_hi);
+    let t = (t_hi, ((1.0 - p) - e) / x);
+    // a_1 + a_2 w + ... + a_10 w^9, w = t^2, by Estrin's scheme; the terms fall by 2^-7 or
+    // more each at x = 128, so there is no cancellation.
+    let a = |m: usize| {
+        if m < 7 {
+            THETA_HEAD[m].0
+        } else {
+            THETA_TAIL[m - 7]
+        }
+    };
+    let w = t_hi * t_hi;
+    let w2 = w * w;
+    let w4 = w2 * w2;
+    let q0 = (a(1) + a(2) * w) + (a(3) + a(4) * w) * w2;
+    let q1 = (a(5) + a(6) * w) + (a(7) + a(8) * w) * w2;
+    let q2 = a(9) + a(10) * w;
+    let series = q0 + w4 * (q1 + w4 * q2);
+    let theta = fast_two_sum(t.0, t.1 + t_hi * w * series);
+    let mut u = tw_add(v, (-theta.0, -theta.1));
+    if u.0.abs() < t_hi * 0.015_625 {
+        let theta = theta_two_words(t);
+        u = tw_add(v, (-theta.0, -theta.1));
+    }
+    // |u| < 0.04 here (|sin u| < 4 g / R < 4 / x); the series of sin u through u^9 is then
+    // within 2^-60 of it, and sin(u_hi + u_lo) = sin(u_hi) + u_lo to the same order.
+    const S3: f64 = -1.0 / 6.0;
+    const S5: f64 = 1.0 / 120.0;
+    const S7: f64 = -1.0 / 5040.0;
+    const S9: f64 = 1.0 / 362_880.0;
+    let u2 = u.0 * u.0;
+    let sin_u = u.0 + (u.1 + u.0 * u2 * (S3 + u2 * (S5 + u2 * (S7 + u2 * S9))));
+    let y = (f * f + g * g).sqrt() * sin_u;
+    // n < 2^52, so its parity is that of the integer conversion.
+    if (n as u64) & 1 == 1 {
+        -y
+    } else {
+        y
+    }
+}
+
+/// `theta` of [`ci_near_zero`] from `t = 1/x` (two words) to `2^-105` of itself: 20 terms,
+/// the first seven in two words. At `x = 128` the next term is `2^-112 theta`; against Arb
+/// the result is within `2^-105 theta` (tenferro-sci-benchmark, 2026-12-02). Next to a zero
+/// `r`, `|u| >= |x - r| / 2`, so this error adds at most `2 / (x^2 d)` ULP when `x` is `d`
+/// ULP of `x` from `r`.
+#[cold]
+fn theta_two_words(t: TwoWord) -> TwoWord {
+    use large_coefficients::{THETA_HEAD, THETA_TAIL};
+    let t2 = tw_mul(t, t);
+    let mut tail = 0.0;
+    for &a in THETA_TAIL.iter().rev() {
+        tail = tail * t2.0 + a;
+    }
+    let mut sum = (tail, 0.0);
+    for &a in THETA_HEAD.iter().rev() {
+        sum = tw_add(tw_mul(sum, t2), a);
+    }
+    tw_mul(sum, t)
 }
