@@ -35,6 +35,12 @@ fn yn_matches_arb_near_zeros_and_switches() {
             (31, 0x40120d386ace5b08) => Some(9.0),
             (150, 0x405fc0872e6da71b) => Some(7.0),
             (500, 0x407cbfaa3a410ca2) => Some(14.0),
+            // xsf's worst points below the transition (49 to 83 amplitude-ULP); the
+            // recurrence with compensated steps keeps them within 10.
+            (500, 0x407aeff3e06ab53b)
+            | (500, 0x407ce1ae73d556c8)
+            | (999, 0x408d5e97a381e274)
+            | (999, 0x408e63e7a9ccef57) => Some(10.0),
             _ => None,
         };
         let sign_ok = reference == 0.0 || got.is_sign_negative() == reference.is_sign_negative();

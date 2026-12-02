@@ -628,6 +628,16 @@ def fixture():
     ):
         add_arb(n, x)
 
+    # The worst points of xsf's recurrence below the transition (x < n) in the dense Arb sweep
+    # (49 to 83 amplitude-ULP), which the compensated recurrence must keep within 10.
+    for n, x in (
+        (500, float.fromhex("0x1.aeff3e06ab53bp+8")),
+        (500, float.fromhex("0x1.ce1ae73d556c8p+8")),
+        (999, float.fromhex("0x1.d5e97a381e274p+9")),
+        (999, float.fromhex("0x1.e63e7a9ccef57p+9")),
+    ):
+        add_arb(n, x)
+
     # Sample both sides of the Debye boundaries and the recurrence/Airy
     # switch. Selected orders include the first transition zeros and later
     # oscillatory zeros, so this covers the paths that cannot use ZERO tables.
