@@ -49,12 +49,12 @@ fn yn_matches_arb_near_zeros_and_switches() {
                 "yn({n}, {x:?}) = {got:?}, want {reference:?}, amplitude {amplitude:?}, {scaled_error:.3} amplitude-ULP (allowed {allowed:.1})"
             ));
         }
-        if let Some(limit) = recurrence_regression_limit {
-            if scaled_error > limit {
-                failures.push(format!(
-                    "yn({n}, {x:?}) regressed to {scaled_error:.3} amplitude-ULP (baseline limit {limit:.1})"
-                ));
-            }
+        if let Some(limit) = recurrence_regression_limit
+            && scaled_error > limit
+        {
+            failures.push(format!(
+                "yn({n}, {x:?}) regressed to {scaled_error:.3} amplitude-ULP (baseline limit {limit:.1})"
+            ));
         }
         if n > 0 && n & 1 == 1 {
             let negative = specials::yn(-n, x);

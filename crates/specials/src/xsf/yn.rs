@@ -14,10 +14,12 @@
 //!   `Y_200 = -7.4e307` (`docs/upstream-issues.md`). Where the step is infinite, this port
 //!   repeats it on the values scaled by `2^-64`, which is exact (they are far above the
 //!   subnormal range), and scales back: `-inf` only where `Y_n(x)` itself overflows.
-//! * The step is `(2j/x) Y_j - Y_(j-1)` with `2j/x` rounded once in each step (as glibc's `yn`):
-//!   the division does not depend on the previous step, so it leaves the critical path (xsf
-//!   divides the product by `x`, a division in every step of the chain). No rounding is
-//!   repeated from step to step (a rounded `2/x` multiplied by `j` would be).
+//! * In the oscillatory region for orders above 20, the step uses `(2j/x) Y_j - Y_(j-1)` with
+//!   `2j/x` rounded once in each step (as glibc's `yn`), followed by a fused multiply-subtract.
+//!   For orders 3 through 20 it uses the same rounded quotient followed by separate multiply and
+//!   subtract; order 2 keeps the one-step xsf expression. In the non-oscillatory region for
+//!   orders above 20, xsf's `((2j) Y_j)/x - Y_(j-1)` rounding sequence is retained: dense Arb
+//!   checks show it avoids accumulated error there. No rounded `2/x` is reused across steps.
 //! * xsf's recurrence costs time linear in `n` (without bound: `n = 2^63` did not finish) and
 //!   is accurate only in absolute terms next to the zeros of `Y_n` (`yn(3, 8.0975...)` was
 //!   `0.0` for `-2.0e-17`). This port, written independently from DLMF, keeps the
@@ -95,6 +97,19 @@ pub(crate) fn yn(n: i64, x: f64) -> f64 {
         return f64::NAN;
     }
 
+    if n == 2 {
+        // Keep the one-step xsf expression and avoid the general recurrence's loop and branch
+        // overhead on the most common order.
+        let anm2 = y0(x);
+        let anm1 = y1(x);
+        let v = 2.0 * anm1 / x - anm2;
+        return if v.abs() < anm1.abs() * NEAR_ZERO {
+            sign * refine(n, x, v)
+        } else {
+            sign * v
+        };
+    }
+
     if n <= DIRECT_RECURRENCE_MAX {
         let (v, prev) = recurrence(n, x);
         if v.abs() < prev.abs() * NEAR_ZERO {
@@ -111,11 +126,28 @@ fn recurrence(n: u64, x: f64) -> (f64, f64) {
     let mut anm1 = y1(x);
     let mut r = 2.0;
     for _ in 1..n {
-        let q = r / x;
-        let mut an = q * anm1 - anm2;
-        if an.is_infinite() {
-            an = (q * (anm1 * TWO_M64) - anm2 * TWO_M64) * TWO_P64;
-        }
+        let high_order_nonoscillatory = n > 20 && x < n as f64;
+        let an = if high_order_nonoscillatory {
+            let step = r * anm1 / x - anm2;
+            if step.is_infinite() {
+                let q = r / x;
+                q.mul_add(anm1 * TWO_M64, -anm2 * TWO_M64) * TWO_P64
+            } else {
+                step
+            }
+        } else {
+            let q = r / x;
+            let step = if n > 20 {
+                q.mul_add(anm1, -anm2)
+            } else {
+                q * anm1 - anm2
+            };
+            if step.is_infinite() {
+                q.mul_add(anm1 * TWO_M64, -anm2 * TWO_M64) * TWO_P64
+            } else {
+                step
+            }
+        };
         anm2 = anm1;
         anm1 = an;
         r += 2.0;
