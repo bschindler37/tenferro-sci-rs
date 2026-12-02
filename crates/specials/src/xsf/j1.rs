@@ -19,30 +19,25 @@
 //!   Cephes' rational approximation for `x <= 5` is designed for an absolute error of about
 //!   `1e-15`, and neither it nor the asymptotic form above 5 is relatively accurate next to
 //!   the second zero; see `docs/upstream-issues.md`.
+//! * Accuracy and speed: below `2^19`, outside `[2.5, 5.5]` for `y1`, kernels written
+//!   independently from DLMF 10.2, 10.18 and 10.21 (`super::j0::kernels`, coefficients generated
+//!   by `scripts/gen_jy_f64.py`) replace Cephes': `j1` below `pi/2` is `x (1/2 + z P(z))`,
+//!   `z = x^2`; from `pi/2` (`j1`) and 5.5 (`y1`) to `11 pi`, polynomials about the zeros and
+//!   midpoints of `pi/2`-wide pieces, relatively accurate next to the zeros; `y1` on
+//!   `[1.85, 2.5)` likewise about its first zero (where Cephes' value had the wrong sign);
+//!   above `11 pi`, the modulus and phase of DLMF 10.18.4 with the phase reduced against a
+//!   two-word `pi/4`, without calls of `sin` and `cos`. Cephes remains for `y1` below 1.85 and
+//!   both from `2^19` (where `sin` and `cos` of `x` reduce the argument exactly), at infinity
+//!   and NaN.
 
-use super::consts::{SQRT1OPI, SQRT2OPI, THPIO4};
+use super::consts::{SQRT1OPI, SQRT2OPI};
+use super::j0::kernels::{hankel, piece, PIECES, X_MED};
 use super::polevl::{p1evl, polevl};
 use core::f64::consts::{FRAC_1_SQRT_2, FRAC_2_PI};
+use kernel_coefficients::{J1_PIECES, J1_SMALL, MODULUS1, PHASE1, Y1_FIRST_ZERO, Y1_PIECES};
 
+mod kernel_coefficients;
 mod y1_coefficients;
-
-const J1_RP: [f64; 4] = [
-    -8.99971225705559398224E8,
-    4.52228297998194034323E11,
-    -7.27494245221818276015E13,
-    3.68295732863852883286E15,
-];
-
-const J1_RQ: [f64; 8] = [
-    6.20836478118054335476E2,
-    2.56987256757748830383E5,
-    8.35146791431949253037E7,
-    2.21511595479792499675E10,
-    4.74914122079991414898E12,
-    7.84369607876235854894E14,
-    8.95222336184627338078E16,
-    5.32278620332680085395E18,
-];
 
 const J1_PP: [f64; 7] = [
     7.62125616208173112003E-4,
@@ -105,9 +100,6 @@ const J1_YQ: [f64; 8] = [
     3.97270608116560655612E18,
 ];
 
-const J1_Z1: f64 = 1.46819706421238932572E1;
-const J1_Z2: f64 = 4.92184563216946036703E1;
-
 // sqrt(epsilon)
 const SQRT_EPS: f64 = 1.490116119384765625e-8;
 
@@ -119,21 +111,28 @@ pub(crate) fn j1(x: f64) -> f64 {
     if x < SQRT_EPS {
         return 0.5 * x;
     }
-    if x <= 5.0 {
+    let t = x * FRAC_2_PI;
+    if t < PIECES {
+        if t >= 1.0 {
+            return piece(x, &J1_PIECES[t as usize - 1]);
+        }
+        // x (1/2 + z P(z)), z = x^2.
         let z = x * x;
-        let w = polevl(z, &J1_RP) / p1evl(z, &J1_RQ);
-        return w * x * (z - J1_Z1) * (z - J1_Z2);
+        return x * (0.5 + z * polevl(z, &J1_SMALL));
     }
+    if x < X_MED {
+        return hankel(x, 1, &MODULUS1, &PHASE1);
+    }
+    j1_cephes_large(x)
+}
 
+/// Cephes' asymptotic J1 for `x >= 10`: from `2^19`, at infinity and NaN.
+#[inline(never)]
+fn j1_cephes_large(x: f64) -> f64 {
     let w = 5.0 / x;
     let z = w * w;
     let p = polevl(z, &J1_PP) / polevl(z, &J1_PQ);
     let q = polevl(z, &J1_QP) / p1evl(z, &J1_QQ);
-    if x < 10.0 {
-        let xn = x - THPIO4;
-        let p = p * xn.cos() - w * q * xn.sin();
-        return p * SQRT2OPI / x.sqrt();
-    }
     let a = FRAC_1_SQRT_2 * (w * q - p);
     let b = FRAC_1_SQRT_2 * (p + w * q);
     (a * x.cos() + b * x.sin()) * SQRT2OPI / x.sqrt()
@@ -141,12 +140,32 @@ pub(crate) fn j1(x: f64) -> f64 {
 
 /// Y1(x): `-inf` at 0, NaN for `x < 0`.
 pub(crate) fn y1(x: f64) -> f64 {
+    // Keep the large-x path ahead of the small zero windows; for x > 5.5 none of those tests
+    // apply, and the common large-input path can go directly to the generated kernel.
+    if x > 5.5 {
+        let t = x * FRAC_2_PI;
+        if t < PIECES {
+            // x > 5.5: the pieces from n = 3.
+            return piece(x, &Y1_PIECES[t as usize - 3]);
+        }
+        if x < X_MED {
+            return hankel(x, 2, &MODULUS1, &PHASE1);
+        }
+        return y1_cephes_large(x);
+    }
+
     // Nonnegative binary64 values are ordered by their bits, so one unsigned
     // comparison tests x in [2.5, 5.5]; negative x and NaN fall outside.
     const START: u64 = 2.5_f64.to_bits();
     const WIDTH: u64 = 5.5_f64.to_bits() - START;
     if x.to_bits().wrapping_sub(START) <= WIDTH {
         return y1_near_zeros(x);
+    }
+    // The first zero, 2.1971, on [1.85, 2.5] (2.5 itself belongs to the interval above).
+    const FIRST: u64 = 1.85_f64.to_bits();
+    const FIRST_WIDTH: u64 = 2.5_f64.to_bits() - FIRST;
+    if x.to_bits().wrapping_sub(FIRST) <= FIRST_WIDTH {
+        return piece(x, &Y1_FIRST_ZERO);
     }
     if x <= 5.0 {
         if x == 0.0 {
@@ -163,15 +182,16 @@ pub(crate) fn y1(x: f64) -> f64 {
         return w + FRAC_2_PI * (j1(x) * x.ln() - 1.0 / x);
     }
 
+    y1_cephes_large(x)
+}
+
+/// Cephes' asymptotic Y1 for `x >= 10`: from `2^19`, at infinity and NaN.
+#[inline(never)]
+fn y1_cephes_large(x: f64) -> f64 {
     let w = 5.0 / x;
     let z = w * w;
     let p = polevl(z, &J1_PP) / polevl(z, &J1_PQ);
     let q = polevl(z, &J1_QP) / p1evl(z, &J1_QQ);
-    if x < 10.0 {
-        let xn = x - THPIO4;
-        let p = p * xn.sin() + w * q * xn.cos();
-        return p * SQRT2OPI / x.sqrt();
-    }
     let p = (w * q - p) * x.sin() - (p + w * q) * x.cos();
     p * SQRT1OPI / x.sqrt()
 }
