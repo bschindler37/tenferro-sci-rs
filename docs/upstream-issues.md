@@ -996,3 +996,14 @@ is large: `gammaincc(5812,8137)` from the original f64 form is about
 the port evaluates the independent Stirling form of the prefactor instead.
 The full xsref sweep checks mathematical accuracy separately from parity at
 this input and every other requested input; this is not a tolerance exception.
+
+At large shape just outside xsf's narrow asymptotic band, the 2,000-term
+series limit also truncates a representable tail. Examples are
+`gammainc(1e6,995000)` = `2.749580359270071e-7` and
+`gammainc(1e8,99900000)` = `7.369931066896994e-24`.
+The first version of this port returned NaN on that limit, a regression from
+upstream's finite partial sum. The port now retries the independent adaptive
+algorithm in f64 arithmetic on exhausted series/fraction iterations; its
+uniform branch covers these large-shape cases. Both P and Q at both inputs
+have mathematical assertions for f64 and Df64. Their SciPy 1.16.3 parity
+checks are separately qualified because of the upstream truncated sums.

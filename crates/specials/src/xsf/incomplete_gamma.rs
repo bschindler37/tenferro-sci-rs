@@ -2,7 +2,8 @@
 //! commit 31177fd9a458539cf05c04d215341245d0245e53.
 //! Copyright 1985, 1987 Stephen L. Moshier; SciPy developers 2016, 2024.
 //! BSD-3-Clause (LICENSE-BSD-3-Clause-cephes, LICENSE-BSD-3-Clause-xsf).
-//! No process-global sf_error; nonconvergence returns NaN.
+//! No process-global sf_error; an exhausted xsf iteration cap retries the
+//! independent adaptive algorithm in f64 arithmetic before reporting NaN.
 use super::incomplete_gamma_coefficients::COEFFICIENTS;
 use super::{gamma, lanczos, ndtr, unity};
 const EPS: f64 = 1.1102230246251565e-16;
@@ -50,7 +51,7 @@ fn lower_series(a: f64, x: f64) -> f64 {
             return sum * ax / a;
         }
     }
-    f64::NAN
+    crate::generic::incomplete_gamma::ratio(a, x, false)
 }
 fn upper_fraction(a: f64, x: f64) -> f64 {
     let ax = factor(a, x);
@@ -91,7 +92,7 @@ fn upper_fraction(a: f64, x: f64) -> f64 {
             return ans * ax;
         }
     }
-    f64::NAN
+    crate::generic::incomplete_gamma::ratio(a, x, true)
 }
 fn upper_series(a: f64, x: f64) -> f64 {
     let mut fac = 1.;
@@ -107,7 +108,7 @@ fn upper_series(a: f64, x: f64) -> f64 {
         }
     }
     if !converged {
-        return f64::NAN;
+        return crate::generic::incomplete_gamma::ratio(a, x, true);
     }
     let logx = x.ln();
     let term = -unity::expm1(a * logx - unity::lgam1p(a));

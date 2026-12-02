@@ -107,6 +107,18 @@ fn f64_mpmath_and_scipy() {
             worst = worst.max(checked(name, r.args[0].0, r.args[1].0, r.reference, 2e-13));
             count += 1;
             if let Some(s) = r.scipy {
+                // scipy/xsf 31177fd and SciPy 1.16.3 truncate the series
+                // at these inputs. The mathematical assertion above is mandatory.
+                if matches!(name, "gammainc" | "gammaincc")
+                    && [(1e6_f64, 9.95e5_f64), (1e8_f64, 9.99e7_f64)]
+                        .iter()
+                        .any(|&(a, x)| {
+                            a.to_bits() == r.args[0].0.to_bits()
+                                && x.to_bits() == r.args[1].0.to_bits()
+                        })
+                {
+                    continue;
+                }
                 // SciPy 1.16.3 predates xsf gh-456 (subnormal shape P=0).
                 if matches!(name, "gammainc" | "gammaincc")
                     && r.args[0].0 < f64::MIN_POSITIVE
@@ -133,7 +145,7 @@ fn f64_mpmath_and_scipy() {
                 );
             }
         }
-        assert_eq!(count, if name.ends_with("inv") { 52 } else { 132 });
+        assert_eq!(count, if name.ends_with("inv") { 52 } else { 134 });
         println!("{name}: {count} f64 oracle rows, worst relative error {worst:e}");
     }
 }
@@ -319,8 +331,8 @@ fn special_values() {
 fn inverse_boundaries() {
     for name in ["gammaincinv", "gammainccinv"] {
         let upper = name.ends_with("ccinv");
-        for a in [-1., 0., 1., f64::INFINITY, f64::NAN] {
-            for p in [-1., 0., 0.5, 1., 2., f64::NAN] {
+        for a in [-1., -0., 0., 1., f64::INFINITY, f64::NAN] {
+            for p in [-1., 0., 1e-10, 0.5, 1. - 1e-16, 1., 2., f64::NAN] {
                 let want = if a.is_nan() || p.is_nan() || a < 0. || !(0. ..=1.).contains(&p) {
                     Some(f64::NAN)
                 } else if p == 0. {

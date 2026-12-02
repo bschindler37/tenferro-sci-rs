@@ -46,3 +46,13 @@ input-derived special-value assertion at every xsref input for each type.
 Parity qualifications cannot bypass those assertions. Comparator mutations
 verify rejection of zero for a representable tail, non-finite/wrong-sign
 answers and loss of a Df64 low word.
+
+Review follow-up: exhausted f64 series/fraction iterations retry the bounded
+adaptive algorithm at f64 precision. The large-shape uniform branch recovers
+representable tails beyond xsf's narrow asymptotic band without increasing the
+original iteration cap. The two reported inputs are included in the generated
+mathematical fixtures and case fingerprints; positive Poisson tail sums check
+their oracle values at 256 and 640 bits. Zero and non-finite inverse shapes
+reject every interior probability before complementary-tail recursion, while
+the endpoint conventions remain explicit. The Boost applicability notice also
+covers the igami-derived inverse file.

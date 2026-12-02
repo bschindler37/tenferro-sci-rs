@@ -2936,9 +2936,10 @@ mod tests;
 /// with the same subnormal allowance. SciPy/xsf parity is tested separately.
 ///
 /// Series and continued fractions stop at the scalar precision, with a 20,000
-/// iteration cap for the adaptive path (2,000 for f64). Failure to converge
-/// returns NaN. Huge off-center parameters short-circuit when the tail rounds
-/// to zero. Representable subnormal tails are retained, unlike xsf's factor
+/// iteration cap for the adaptive path. After 2,000 iterations without
+/// convergence, the f64 path retries the adaptive algorithm in f64 arithmetic;
+/// NaN is returned only if that path also fails to converge. Huge off-center
+/// parameters short-circuit when the tail rounds to zero. Representable subnormal tails are retained, unlike xsf's factor
 /// cutoff; see `docs/upstream-issues.md`.
 ///
 /// # Examples

@@ -209,6 +209,9 @@ pub(crate) fn kernel_inverse(a: f64, p: f64, upper: bool) -> f64 {
     if p == 1. {
         return if upper { 0. } else { f64::INFINITY };
     }
+    if a == 0. || !a.is_finite() {
+        return f64::NAN;
+    }
     if p > 0.9 {
         return kernel_inverse(a, 1. - p, !upper);
     }
