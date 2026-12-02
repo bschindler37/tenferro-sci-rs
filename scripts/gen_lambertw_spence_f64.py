@@ -10,8 +10,8 @@ binary64 at 90 digits and confirmed at 160. The points are:
 
 * the switches of the f64 kernels (Fukushima's intervals in xsf's lambertw, the forms of the
   Newton step, the series range of spence) and their neighbours;
-* the edges of the rows of the f64 Lambert W tables (quarter binades of z, of sqrt(z + 1/e)
-  and of ln(-z); scripts/gen_lambertw_kernel_f64.py), the ends of the tables and of the
+* the edges of the rows of the f64 Lambert W tables (quarter binades of z, of z - Z0, of
+  sqrt(z + 1/e) and of ln(-z); scripts/gen_lambertw_kernel_f64.py), the ends of the tables and of the
   polynomial of spence near 1, and their neighbours;
 * the branch point -1/e of W: its f64 neighbours and -1/e + 2^-k;
 * x = 1 +- 2^-k for spence, where Li2(1 - x) has its zero;
@@ -52,8 +52,10 @@ WM1_SWITCHES = [
 ]
 SPENCE_SWITCHES = [0.25, 0.5, 1.5, 2.0, 4.0, 0.875, 1.125]
 # The ends of the table kernels: |z| = 2^-10 (W0 polynomial, W-1 ln(-z) table), z = -1/4,
-# z = 2^20 (W0 tables), sqrt(z + 1/e) = 2^-6 (branch-point polynomials).
-TABLE_SWITCHES = [2.0**-10, -(2.0**-10), -0.25, 2.0**20, Z0 + 1.2428753672788363e-17 + 2.0**-12]
+# z = 2^20 (W0 tables), sqrt(z + 1/e) = 2^-6 (W-1 branch-point polynomial), z - Z0 = 2^-12
+# (W0 branch-point polynomial).
+TABLE_SWITCHES = [2.0**-10, -(2.0**-10), -0.25, 2.0**20, Z0 + 1.2428753672788363e-17 + 2.0**-12,
+                  Z0 + 2.0**-12]
 
 
 def table_edges():
@@ -66,6 +68,11 @@ def table_edges():
             if v < 0.25:
                 w0 |= around(-v, 1)
                 wm1 |= around(-v, 1)
+    for e in range(-12, -3):  # W0 in d = z - Z0 for z <= -1/4
+        for j in range(4):
+            z = Z0 + 2.0**e * (1 + j / 4)
+            if z <= -0.25:
+                w0 |= around(z, 1)
     for e in range(-6, -1):
         for j in range(4):
             s = 2.0**e * (1 + j / 4)
