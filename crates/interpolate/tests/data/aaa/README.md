@@ -45,15 +45,16 @@ its `.after` row. The AAA weights come from an SVD and these fits are ill-condit
 tolerance for each on every run, so a drift shows in the log before it trips; a listed item that moves past its bound, or an entry
 that matches nothing compared, fails the check. Every other number keeps `1e-6` / `1e-9`.
 
-| Item | Observed (AMD Zen 3, OpenBLAS Zen / Haswell kernels) | Bound |
+| Item | Observed (AMD EPYC 7763 CI runner; AMD Zen 3 host, OpenBLAS Zen / Haswell kernels: the same) | Bound |
 |---|---|---|
 | `pole_on_interval`: residues, `val_re` | 1.5e-6, 1.5e-6 | 5e-6 |
 | `tan_spiral`: poles, residues, roots | 2.3e-3, 4.5e-3, 2.9e-4 | 1e-2, 2e-2, 1e-3 |
 | `tan_spiral`: `val_re`, `val_im` | 2.5e-2, 4.3e-4 | 1e-1, 2e-3 |
 | `froissart_30_none_found` and `.after`: poles, residues, roots | 2.8e-6, 1.8e-5, 3.2e-6 | 1e-5, 1e-4, 1e-5 |
 
-"Observed" is the smallest relative tolerance that passes, against the committed data, which the other runner reproduces within
-`1e-6`; each bound is about three times that, rounded up to 1, 2 or 5 times a power of ten. One and four threads give identical
+"Observed" is the smallest relative tolerance that passes, against the committed data. The other GitHub `ubuntu-24.04` runner type,
+Intel Xeon 6975P-C, reproduces the data exactly (0 on every item, in 5 runs of CI run 46944669016; the AMD EPYC 7763 values are
+job 143694732939 of the same run). Each bound is about three times that, rounded up to 1, 2 or 5 times a power of ten. One and four threads give identical
 values. OpenBLAS's pre-AVX2 kernels (`OPENBLAS_CORETYPE=Sandybridge`, `Nehalem`, `Prescott`) move these items up to 200 times further
 and push `exp_real` and `abs_x_rtol1e-8` past `1e-6`; no CI runner uses them, and `--check` does not claim them.
 

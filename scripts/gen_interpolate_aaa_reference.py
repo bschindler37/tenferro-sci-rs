@@ -83,10 +83,10 @@ class CheckException(NamedTuple):
 # listed item still fails beyond its bound, and --check prints its observed tolerance on every run, so a drift shows in the log
 # before it trips; an entry that matches no compared quantity fails as stale.
 #
-# Measured (the `needed rel` that --check prints) against the committed data, which the CI runner of run 46365950798
-# reproduces within CHECK_REL: the CI runner of run 46418786162 failed on exactly these 13 items, and a local AMD Zen 3 host
-# (OpenBLAS kernels Zen and Haswell, 1 and 4 threads: identical) fails on the same 13 with the values in the comments. Each bound
-# is about 3x that, rounded up to 1, 2 or 5 times a power of ten. OpenBLAS's pre-AVX2 kernels (Sandybridge, Nehalem, Prescott)
+# Measured (the `needed rel` that --check prints) against the committed data on the two GitHub ubuntu-24.04 runner types (#58):
+# Intel Xeon 6975P-C reproduces the data exactly (0 on every item, 5 runs of PR #69's CI run 46944669016); AMD EPYC 7763 (job
+# 143694732939 of the same run) gives the values in the comments, as does a local AMD Zen 3 host (OpenBLAS kernels Zen and
+# Haswell, 1 and 4 threads: identical). Each bound is about 3x that, rounded up to 1, 2 or 5 times a power of ten. OpenBLAS's pre-AVX2 kernels (Sandybridge, Nehalem, Prescott)
 # move these items up to 200x further and two more rows past CHECK_REL; no CI runner uses them, and --check does not claim them.
 _SVD = "AAA weights come from an SVD; the pole set is not reproducible at CHECK_REL across LAPACK/BLAS builds"
 CHECK_EXCEPTIONS: dict[tuple[str, str], CheckException] = {
