@@ -29,7 +29,7 @@ fn yn_matches_arb_near_zeros_and_switches() {
         let scaled_error = (got - reference).abs() / ulp(amplitude);
         // Next to zeros the result comes from the local Taylor series about a tabulated zero
         // (x < 40), Debye's expansion, or the double-word recurrence; the fixture measures at
-        // most 7.9 amplitude-ULP, so allow 16 to leave rounding headroom.
+        // most 9.0 amplitude-ULP, so allow 16 to leave rounding headroom.
         let allowed = if near_zero { 16.0 } else { 64.0 };
         let recurrence_regression_limit = match (n, x.to_bits()) {
             (31, 0x40120d386ace5b08) => Some(9.0),

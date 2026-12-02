@@ -14,12 +14,12 @@
 //!   `Y_200 = -7.4e307` (`docs/upstream-issues.md`). Where the step is infinite, this port
 //!   repeats it on the values scaled by `2^-64`, which is exact (they are far above the
 //!   subnormal range), and scales back: `-inf` only where `Y_n(x)` itself overflows.
-//! * In the oscillatory region for orders above 20, the step uses `(2j/x) Y_j - Y_(j-1)` with
-//!   `2j/x` rounded once in each step (as glibc's `yn`), followed by a fused multiply-subtract.
-//!   For orders 3 through 20 it uses the same rounded quotient followed by separate multiply and
-//!   subtract; order 2 keeps the one-step xsf expression. In the non-oscillatory region for
-//!   orders above 20, xsf's `((2j) Y_j)/x - Y_(j-1)` rounding sequence is retained: dense Arb
-//!   checks show it avoids accumulated error there. No rounded `2/x` is reused across steps.
+//! * The step is `(2j/x) Y_j - Y_(j-1)` with `2j/x` rounded once (as glibc's `yn`); order 2
+//!   keeps the one-step xsf expression. For `x < n` and orders above 20, the steps from
+//!   `j = x/2` on carry their rounding errors in a second word (error-free products and sums,
+//!   `2j/x` in two words): xsf's `((2j) Y_j)/x - Y_(j-1)` lost up to 83 amplitude-ULP there
+//!   (order 999), this order at most 10 in the dense Arb sweep, at the same cost as xsf's
+//!   division in the dependency chain. No rounded `2/x` is reused across steps.
 //! * xsf's recurrence costs time linear in `n` (without bound: `n = 2^63` did not finish) and
 //!   is accurate only in absolute terms next to the zeros of `Y_n` (`yn(3, 8.0975...)` was
 //!   `0.0` for `-2.0e-17`). This port, written independently from DLMF, keeps the
@@ -28,8 +28,9 @@
 //!   - Debye's expansions (DLMF 10.19.3 for `x < n`, 10.19.6 for `x > n`, sixteen terms, used
 //!     where the first omitted term is below `2^-57`), with the phase
 //!     `s - n atan(s/n)`, `s = sqrt(x^2 - n^2)`, and the exponent `n (atanh(s/n) - s/n)` in
-//!     two words (tables of `c - atan c`, `atanh c - c` and `ln`, a Payne-Hanek reduction
-//!     modulo `2π`), so that the result keeps its relative accuracy next to the zeros;
+//!     two words (tables of `c - atan c`, `atanh c - c` and `ln`, a reduction modulo `2π` by
+//!     Cody and Waite below `2^28` and by Payne and Hanek above), so that the result keeps its
+//!     relative accuracy next to the zeros;
 //!   - the Airy-type expansion (DLMF 10.20.4, `A_0..A_2`, `B_0..B_2` as power series in
 //!     `1 - (x/n)^2`, `Bi` and `Bi'` from a Taylor table) for `n >= 1000` in the transition
 //!     region, with `ν^(2/3) ζ` in two words.
@@ -95,14 +96,10 @@ pub(crate) fn yn(n: i64, x: f64) -> f64 {
     } else if x < 0.0 {
         return f64::NAN;
     }
-    if x.is_nan() || x == f64::INFINITY {
-        // xsf: y0 and y1 are NaN at +inf.
-        return f64::NAN;
-    }
 
     if n == 2 {
         // Keep the one-step xsf expression and avoid the general recurrence's loop and branch
-        // overhead on the most common order.
+        // overhead on the most common order (y0 and y1 are NaN at NaN and +inf, as is `v`).
         let anm2 = y0(x);
         let anm1 = y1(x);
         let v = 2.0 * anm1 / x - anm2;
@@ -111,6 +108,11 @@ pub(crate) fn yn(n: i64, x: f64) -> f64 {
         } else {
             sign * v
         };
+    }
+
+    if x.is_nan() || x == f64::INFINITY {
+        // xsf: y0 and y1 are NaN at +inf.
+        return f64::NAN;
     }
 
     if n <= DIRECT_RECURRENCE_MAX {
@@ -125,31 +127,102 @@ pub(crate) fn yn(n: i64, x: f64) -> f64 {
 
 /// `(Y_n(x), Y_(n-1)(x))` by the forward recurrence from `Y_0` and `Y_1`.
 fn recurrence(n: u64, x: f64) -> (f64, f64) {
-    let mut anm2 = y0(x);
-    let mut anm1 = y1(x);
+    let y0x = y0(x);
+    let y1x = y1(x);
+    let (v, prev) = if n > 20 && x < n as f64 {
+        compensated(n, x, y0x, y1x)
+    } else {
+        // `(2j/x) Y_j - Y_(j-1)` with `2j/x` rounded once.
+        let (mut anm2, mut anm1, mut r) = (y0x, y1x, 2.0);
+        for _ in 1..n {
+            let an = r / x * anm1 - anm2;
+            anm2 = anm1;
+            anm1 = an;
+            r += 2.0;
+        }
+        (anm1, anm2)
+    };
+    if v.is_finite() {
+        (v, prev)
+    } else {
+        recurrence_scaled(n, x, y0x, y1x)
+    }
+}
+
+/// The recurrence for `x < n` with the rounding errors of the steps `j >= x/2` carried in a
+/// second word (`compensated_steps`). The steps below `x/2` are plain: they cost a third as
+/// much, and the dense Arb sweep keeps every order within 10 amplitude-ULP (xsf: up to 83 at
+/// order 999). Overflow in a Veltkamp split (`|Y_j| > 2^996`) gives NaN, and the caller then
+/// repeats the plain recurrence.
+fn compensated(n: u64, x: f64, y0x: f64, y1x: f64) -> (f64, f64) {
+    let (mut b, mut a, mut r) = (y0x, y1x, 2.0);
+    let half = ((0.5 * x) as u64).clamp(1, n);
+    for _ in 1..half {
+        let an = r / x * a - b;
+        b = a;
+        a = an;
+        r += 2.0;
+    }
+    let ((v, ev), (p, ep)) = compensated_steps(half, n, x, (b, 0.0), (a, 0.0));
+    (v + ev, p + ep)
+}
+
+/// `(Y_n, Y_(n-1))` from `(Y_(j-1), Y_j)`, each value with its error carried in a second word,
+/// by the steps `j..n` of the recurrence: `2j/x` as `q + qlo` (`q x` exact by Dekker's
+/// product), `q Y_j` and the difference with `Y_(j-1)` error-free (Dekker, Knuth), the errors
+/// propagated by the same recurrence (their own rounding is of second order).
+#[inline(always)]
+fn compensated_steps(
+    j: u64,
+    n: u64,
+    x: f64,
+    prev: (f64, f64),
+    cur: (f64, f64),
+) -> ((f64, f64), (f64, f64)) {
+    let inv = 1.0 / x;
+    let (xh, xl) = split(x);
+    let ((mut b, mut eb), (mut a, mut ea)) = (prev, cur);
+    let mut r = (2 * j) as f64;
+    for _ in j..n {
+        let q = r * inv;
+        let (qh, ql) = split(q);
+        let p = q * x;
+        let pe = ((qh * xh - p) + qh * xl + ql * xh) + ql * xl;
+        let qlo = ((r - p) - pe) * inv;
+        let m = q * a;
+        let (ah, al) = split(a);
+        let me = ((qh * ah - m) + qh * al + ql * ah) + ql * al;
+        let s = m - b;
+        let bb = s - m;
+        let se = (m - (s - bb)) - (b + bb);
+        let e = (se + me) + (qlo * a + (q * ea - eb));
+        b = a;
+        eb = ea;
+        a = s;
+        ea = e;
+        r += 2.0;
+    }
+    ((a, ea), (b, eb))
+}
+
+/// The recurrence where a step of `recurrence` overflowed: each step as there, and an infinite
+/// step repeated on the values scaled by `2^-64`.
+#[cold]
+#[inline(never)]
+fn recurrence_scaled(n: u64, x: f64, y0x: f64, y1x: f64) -> (f64, f64) {
+    let mut anm2 = y0x;
+    let mut anm1 = y1x;
     let mut r = 2.0;
     for _ in 1..n {
-        let high_order_nonoscillatory = n > 20 && x < n as f64;
-        let an = if high_order_nonoscillatory {
-            let step = r * anm1 / x - anm2;
-            if step.is_infinite() {
-                let q = r / x;
-                q.mul_add(anm1 * TWO_M64, -anm2 * TWO_M64) * TWO_P64
-            } else {
-                step
-            }
+        let step = if n > 20 && x < n as f64 {
+            r * anm1 / x - anm2
         } else {
-            let q = r / x;
-            let step = if n > 20 {
-                q.mul_add(anm1, -anm2)
-            } else {
-                q * anm1 - anm2
-            };
-            if step.is_infinite() {
-                q.mul_add(anm1 * TWO_M64, -anm2 * TWO_M64) * TWO_P64
-            } else {
-                step
-            }
+            r / x * anm1 - anm2
+        };
+        let an = if step.is_infinite() {
+            (r / x).mul_add(anm1 * TWO_M64, -anm2 * TWO_M64) * TWO_P64
+        } else {
+            step
         };
         anm2 = anm1;
         anm1 = an;
@@ -168,6 +241,7 @@ const TWO_M64: f64 = 5.421010862427522e-20;
 const TWO_P64: f64 = 18446744073709551616.0;
 
 /// `Y_n(x)` next to a zero of `Y_n`, `n <= RECURRENCE_MAX`; `v` is the recurrence result.
+#[cold]
 #[inline(never)]
 fn refine(n: u64, x: f64, v: f64) -> f64 {
     if !v.is_finite() {
@@ -193,9 +267,10 @@ fn debye_osc_applies(n: u64, x: f64) -> bool {
 /// `Y_n(x)` for `x >= X_HANKEL`, `n <= RECURRENCE_MAX`, to about `2^-100` of the amplitude, so
 /// that it keeps its relative accuracy next to the zeros of `Y_n`: `Y_0` and `Y_1` by Hankel's
 /// expansion (DLMF 10.17.4, the remainder bounded by the first omitted term, DLMF 10.17(iii);
-/// below `2^-108` from `x = 40` within fifty terms) and the forward recurrence (DLMF 10.6.1), in
-/// two words, with the common factor `sqrt(2/(π x))` applied at the end. Used only where the
-/// binary64 recurrence result is small, so its cost (`O(n)` double-word steps) is rare.
+/// below `2^-108` from `x = 40` within fifty terms) in two words and the forward recurrence
+/// (DLMF 10.6.1) with its errors carried in a second word (`compensated_steps`), with the
+/// common factor `sqrt(2/(π x))` applied at the end. Used only where the binary64 recurrence
+/// result is small, so its cost (up to about 6 μs at `n = 999`) is rare.
 #[inline(never)]
 fn hankel_recurrence(n: u64, x: f64) -> f64 {
     // Y_ν(x) = sqrt(2/(π x)) (P_ν sin ω_ν + Q_ν cos ω_ν), ω_ν = x - (ν/2 + 1/4) π; the term `k`
@@ -227,17 +302,10 @@ fn hankel_recurrence(n: u64, x: f64) -> f64 {
     let w = dw_add(reduce_word(x), (-QUARTER_PI[0], -QUARTER_PI[1]));
     let (s, c) = sin_cos_dw(w);
     // ω_1 = ω_0 - π/2: sin ω_1 = -cos ω_0, cos ω_1 = sin ω_0.
-    let mut prev = dw_add(dw_mul(p0, s), dw_mul(q0, c));
-    let mut cur = dw_add(dw_mul(q1, s), neg(dw_mul(p1, c)));
-    for j in 1..n {
-        let next = dw_add(
-            dw_div(dw_mul_f(cur, (2 * j) as f64), (x, 0.0)),
-            neg(prev),
-        );
-        prev = cur;
-        cur = next;
-    }
-    SQRT_2_OVER_PI / x.sqrt() * (cur.0 + cur.1)
+    let prev = dw_add(dw_mul(p0, s), dw_mul(q0, c));
+    let cur = dw_add(dw_mul(q1, s), neg(dw_mul(p1, c)));
+    let ((v, ev), _) = compensated_steps(1, n, x, prev, cur);
+    SQRT_2_OVER_PI / x.sqrt() * (v + ev)
 }
 
 /// `2^-110`.
@@ -255,8 +323,14 @@ fn sin_cos_dw(t: (f64, f64)) -> ((f64, f64), (f64, f64)) {
     let mut cs = (1.0, 0.0);
     for m in (1..=15_u32).rev() {
         let m = f64::from(m);
-        sn = dw_add((1.0, 0.0), neg(dw_div(dw_mul(d2, sn), ((2.0 * m) * (2.0 * m + 1.0), 0.0))));
-        cs = dw_add((1.0, 0.0), neg(dw_div(dw_mul(d2, cs), ((2.0 * m - 1.0) * (2.0 * m), 0.0))));
+        sn = dw_add(
+            (1.0, 0.0),
+            neg(dw_div(dw_mul(d2, sn), ((2.0 * m) * (2.0 * m + 1.0), 0.0))),
+        );
+        cs = dw_add(
+            (1.0, 0.0),
+            neg(dw_div(dw_mul(d2, cs), ((2.0 * m - 1.0) * (2.0 * m), 0.0))),
+        );
     }
     let sn = dw_mul(d, sn);
     match (k as i64) & 3 {
@@ -311,6 +385,9 @@ fn near_tabulated_zero(n: u64, x: f64) -> Option<f64> {
 #[inline]
 fn n_words(n: u64) -> (f64, f64) {
     let hi = n as f64;
+    if n < 1 << 53 {
+        return (hi, 0.0);
+    }
     (hi, (n as i128 - hi as i128) as f64)
 }
 
@@ -568,12 +645,22 @@ fn reduce(a: (f64, f64)) -> (f64, f64) {
     dw_add(reduce_word(a.0), reduce_word(a.1))
 }
 
-/// `v` modulo `2π` in two words, in `[-π, π]`, for a finite `v` (unchanged for `|v| < 8`):
-/// the fraction of `v/(2π)` from the bits of `1/(2π)` (Payne-Hanek, 192-bit window: about
-/// `2^-128` turns), times `2π` in two words.
+/// `v` modulo `2π` in two words, in `[-π, π]` (to rounding), for a finite `v` (unchanged for
+/// `|v| < 8`): below `2^28` by Cody and Waite's subtraction of `k 2π` (to about `2^-104`);
+/// above, the fraction of `v/(2π)` from the bits of `1/(2π)` (Payne-Hanek, 192-bit window:
+/// about `2^-128` turns), times `2π` in two words.
 fn reduce_word(v: f64) -> (f64, f64) {
     if v.abs() < 8.0 {
         return (v, 0.0);
+    }
+    if v.abs() < TWO_P28 {
+        // Cody and Waite: `v - k 2π` with `2π` in three words and the products `k 2π_0`,
+        // `k 2π_1` exact (`k < 2^26`); `v - k 2π_0` is exact (Sterbenz).
+        let k = (v * INV_TWO_PI).round();
+        let (p0, e0) = two_prod(k, TWO_PI[0]);
+        let (p1, e1) = two_prod(k, TWO_PI[1]);
+        let t = dw_add((v - p0, 0.0), (-e0, -p1));
+        return dw_add(t, (-e1 - k * TWO_PI[2], 0.0));
     }
     let bits = v.abs().to_bits();
     let ef = ((bits >> 52) & 0x7ff) as i64;
@@ -596,6 +683,10 @@ fn reduce_word(v: f64) -> (f64, f64) {
     let frac = fast_two_sum(hi * SCALE, lo * SCALE);
     dw_mul(frac, (TWO_PI[0], TWO_PI[1]))
 }
+
+/// `2^28` and `1/(2π)`.
+const TWO_P28: f64 = 268_435_456.0;
+const INV_TWO_PI: f64 = 0.15915494309189535;
 
 /// The 64 bits `b_start ... b_(start+63)` of `1/(2π)`; bits with an index below 1 or beyond the
 /// table are zero.
