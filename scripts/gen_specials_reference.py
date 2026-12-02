@@ -39,6 +39,7 @@ import platform
 from pathlib import Path
 
 import mpmath as mp
+from incomplete_gamma_reference import gamma_ratio, gamma_inverse
 import numpy as np
 import scipy
 import scipy.special as sc
@@ -955,7 +956,9 @@ def write_reference(only=None):
             continue
         cols = [f"a{i}_hi,a{i}_lo" for i in range(nargs)]
         lines = [HEADER, "# columns: " + ",".join(cols) + ",ref_hi,ref_lo,scipy\n"]
-        for p in points:
+        for point_index, p in enumerate(points):
+            if name.startswith("gammainc") and point_index % 50 == 0:
+                print(name, point_index, "/", len(points), flush=True)
             args = [arg(a) for a in (p if nargs > 1 else (p,))]
             v = stable(mpf, *[mpv(a) for a in args])
             if v is None:
@@ -2595,12 +2598,85 @@ def write_tables():
     (CRATE / "src" / "generic" / "tables.rs").write_text("".join(out))
 
 
+# Incomplete gamma foundation of #14; an independent seed preserves older tables.
+
+RNGI = random.Random(20261202)
+IG_AX = [
+    (a, x)
+    for a in (0.01, 0.1, 0.5, 1.0, 2.0, 10.0, 20.0, 100.0, 200.0, 1000.0, 1e4)
+    for x in (0.01, 0.5, 1.0, 1.1, a * 0.7, a, a * 1.3, a * 2)
+]
+IG_AX += [
+    (a, x) for a in (1e-30, 1e-100, 1e-300, 1e-310) for x in (0.01, 0.5, 1.0, 5.0, 30.0)
+]
+IG_AX += [
+    (a, x) for a in (0.5, 1.0, 2.0, 10.0) for x in (1e-310, 700.0, 720.0, 740.0, 750.0)
+]
+IG_AX += [(200.0, p) for t in (140.0, 200.0, 260.0) for p in around(t)]
+IG_AX += [(p, 200.0) for p in around(200.0)]
+IG_AX += [(a, p) for a in (0.01, 0.5, 20.0, 200.0, 1e4) for p in around(a)]
+IG_AX += [
+    (("dd", mp.exp(RNGI.uniform(-5, 9))), ("dd", mp.exp(RNGI.uniform(-7, 10))))
+    for _ in range(60)
+]
+IG_AX += [(1e6, 1e6), (1e8, 1e8), (1e30, 1e30), (1e300, 1e300)]
+IG_AP = [
+    (a, p)
+    for a in (0.01, 0.1, 0.5, 1.0, 2.0, 20.0, 200.0, 1000.0)
+    for p in (1e-100, 1e-10, 0.1, 0.5, 0.9, 1 - 2**-52)
+]
+IG_AP += [(a, p) for a in (0.5, 2.0, 200.0) for p in near(0.5, mp.mpf("1e-25"))]
+IG_AP += [(("dd", mp.mpf("2.3") + mp.mpf("1e-25")), p) for p in (0.1, 0.9)]
+IG_AP += [(2.0, 1e-310), (1e-310, 1e-310), (1e-310, 2e-311), (1e-100, 1e-100)]
+INCOMPLETE_GAMMA = {
+    "gammainc": (2, IG_AX, gamma_ratio, sc.gammainc),
+    "gammaincc": (2, IG_AX, lambda a, x: gamma_ratio(a, x, True), sc.gammaincc),
+    "gammaincinv": (2, IG_AP, gamma_inverse, sc.gammaincinv),
+    "gammainccinv": (2, IG_AP, lambda a, p: gamma_inverse(a, p, True), sc.gammainccinv),
+}
+FUNCS.update(INCOMPLETE_GAMMA)
+
+
+def write_incomplete_gamma_special_values():
+    lines = [
+        HEADER,
+        "# columns: function,a,x,expected,scipy (invalid inverse probabilities return NaN)\n",
+    ]
+    for name in INCOMPLETE_GAMMA:
+        f = getattr(sc, name)
+        for a in (-1.0, -0.0, 0.0, 1.0, math.inf, math.nan):
+            args = (
+                (-1.0, -0.0, 0.0, 0.5, 1.0, 2.0, math.inf, math.nan)
+                if name.endswith("inv")
+                else (-1.0, -0.0, 0.0, 1.0, math.inf, math.nan)
+            )
+            for x in args:
+                with np.errstate(all="ignore"):
+                    value = float(f(a, x))
+                if math.isfinite(value) and value not in (0.0, 1.0):
+                    continue
+                expected = (
+                    math.nan if name.endswith("inv") and (x < 0 or x > 1) else value
+                )
+                lines.append(
+                    ",".join((name, fmt(a), fmt(x), fmt(expected), fmt(value))) + "\n"
+                )
+    (DATA / "incomplete_gamma_special_values.csv").write_text("".join(lines))
+
+
 if __name__ == "__main__":
     import sys
 
     # With function names: write only those functions' data (reference rows and
     # special values), leaving the other files untouched.
     only = sys.argv[1:] or None
+    if only == ["incomplete_gamma"]:
+        write_reference(list(INCOMPLETE_GAMMA))
+        write_incomplete_gamma_special_values()
+        raise SystemExit(0)
+    if only == ["incomplete_gamma_special"]:
+        write_incomplete_gamma_special_values()
+        raise SystemExit(0)
     if only == ["special"]:
         write_special_values()
         raise SystemExit(0)
@@ -2630,11 +2706,29 @@ if __name__ == "__main__":
         write_tables()
         raise SystemExit(0)
     write_reference(only)
-    write_special_values([n for n in only if n not in ELEMENTARY and n not in ORTHO and n not in ERF_FAMILY and n not in KELVIN_FAMILY] if only else None)
+    if not only or any(n not in INCOMPLETE_GAMMA for n in only):
+        write_special_values(
+            [
+                n
+                for n in only
+                if n not in ELEMENTARY
+                and n not in ORTHO
+                and n not in ERF_FAMILY
+                and n not in KELVIN_FAMILY
+                and n not in INCOMPLETE_GAMMA
+            ]
+            if only
+            else None
+        )
     if not only:
         write_elementary_special_values()
         write_ortho_special_values()
         write_erf_special_values()
         write_kelvin_special_values()
+        write_incomplete_gamma_special_values()
         write_tables()
-    print("wrote", DATA, "" if only else "and " + str(CRATE / "src" / "generic" / "tables.rs"))
+    print(
+        "wrote",
+        DATA,
+        "" if only else "and " + str(CRATE / "src" / "generic" / "tables.rs"),
+    )
