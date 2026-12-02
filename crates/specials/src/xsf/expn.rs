@@ -28,7 +28,9 @@ use super::expint::exp1;
 use super::polevl::polevl;
 use super::two_word::{tw_add, tw_mul, tw_mul_f64, TwoWord};
 
+mod fraction_depth;
 mod series_tables;
+use fraction_depth::DEPTH;
 use series_tables::{INV_FACT, PSI, RECIP, TERMS};
 
 const EXPN_NA: usize = 13;
@@ -180,47 +182,28 @@ fn expn_large_n(n: i64, x: f64) -> f64 {
     expfac * res
 }
 
-/// Denominator of the contracted continued fraction for `e^x E_n(x)`.
-fn expn_denominator(n: f64, x: f64) -> f64 {
-    let depth = if x <= 4.0 {
-        // The slowest convergence is near x = 1 at low orders.
-        let by_x: i32 = if x <= 1.5 {
-            96
-        } else if x <= 2.0 {
-            72
-        } else if x <= 3.0 {
-            60
-        } else {
-            44
-        };
-        let by_order = if n <= 5.0 {
-            96
-        } else if n <= 12.0 {
-            84
-        } else if n <= 24.0 {
-            52
-        } else {
-            34
-        };
-        by_x.min(by_order)
-    } else if x <= 16.0 {
-        32
-    } else if x <= 64.0 {
-        16
-    } else if x <= 400.0 {
-        8
-    } else {
-        5
-    };
+/// The contracted continued fraction for `e^x E_n(x)` as `(p_0, p_1)`, `e^x E_n(x) = p_1 / p_0`,
+/// for `2 <= n <= 50` and `1 < x <= -MINLOG`.
+fn expn_fraction(n: i64, x: f64) -> (f64, f64) {
+    // The depth by the quarter binade of x and the order: within 2^-58 of the limit
+    // (`expn/fraction_depth.rs`).
+    let bin = ((x.to_bits() >> 50) - (1023 << 2)) as usize;
+    let depth = DEPTH[bin][(n - 2) as usize];
+    let n = n as f64;
+    // f_(j-1) = b_(j-1) - a_j / f_j, started at f_depth = b_depth, is evaluated as the ratio
+    // f_j = p_j / p_(j+1) of p_(j-1) = b_(j-1) p_j - a_j p_(j+1): no division per term.
     let b0 = x + n;
     let mut j = f64::from(depth);
-    let mut f = b0 + 2.0 * j;
+    let mut next = 1.0;
+    let mut p = b0 + 2.0 * j;
     for _ in 0..depth {
         let a = j * (n + j - 1.0);
         j -= 1.0;
-        f = (b0 + 2.0 * j) - a / f;
+        let previous = (b0 + 2.0 * j) * p - a * next;
+        next = p;
+        p = previous;
     }
-    f
+    (p, next)
 }
 
 /// Eₙ(x): `+∞` at `x = 0` for `n < 2`, `0` where the result underflows, NaN for
@@ -262,12 +245,11 @@ pub(crate) fn expn(n: i64, x: f64) -> f64 {
 
     // Continued fraction, DLMF 8.19.17
     if x > 1.0 {
-        let denominator = expn_denominator(n as f64, x);
+        let (p0, p1) = expn_fraction(n, x);
         if x > MAXLOG {
-            return expn_mul_exp(1.0 / denominator, -x);
+            return expn_mul_exp(p1 / p0, -x);
         }
-        // One division instead of a reciprocal and a product saves a rounding.
-        return (-x).exp() / denominator;
+        return (-x).exp() * p1 / p0;
     }
 
     // Power series for 2 <= n <= 50, DLMF 8.19.8.

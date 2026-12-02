@@ -11,10 +11,17 @@
 //!
 //! Switches (the tests of `scripts/gen_specials_reference.py` bracket each):
 //!
-//! * `E₁`, `Eₙ`: power series for `x <= 1`, continued fraction above; zero for
-//!   `x > 746` (the result is below the smallest subnormal).
-//! * `Ei`: `-E₁(-x)` for `x < 0`; power series (positive terms) to `x = 80`,
-//!   the asymptotic series (terms down to `e^-80`) above; overflow at 716.35.
+//! * `E₁`: power series for `x <= 1`, `e^-x` times an interpolant of `e^x E₁(x)` per half
+//!   binade of `[1, 128)`, continued fraction above; zero for `x > 746` (the result is below the
+//!   smallest subnormal). `Eₙ`: power series for `x <= 1`, continued fraction above.
+//! * `Ei`: `-E₁(-x)` for `x < 0`; power series (positive terms) to `x = 1`, `e^x` times an
+//!   interpolant of `e^-x Ei(x)` per half binade to `x = 80`, the asymptotic series (terms down
+//!   to `e^-80`) above; overflow at 716.35.
+//!
+//! The interpolants and the coefficients `1 / (j j!)` of the power series of `E₁` and `Ei` are
+//! double-double tables generated from DLMF 6.2.1, 6.2.5, 6.6.1 and 6.6.2 by
+//! `scripts/gen_expint_df64.py` (`expint/tables.rs`): within 2^-106 of the function, so these
+//! paths are accurate to double-double, not to an arbitrary `Float::epsilon()`.
 //! * `Si`, `Ci`: power series to `x = 4` (cancellation below a factor 5), the
 //!   continued fraction of `e^(ix) E₁(ix)` to `x = 80` and its asymptotic series
 //!   above. Beyond `2^50` the phase `x mod 2π` is reduced exactly (Payne–Hanek,
@@ -26,31 +33,60 @@
 //! `Ei`, `Ci` and `Chi` have real zeros; the series have an absolute error of a
 //! few `ε` there (stated in the mapping table of `lib.rs`).
 
+mod tables;
+
 use super::reduce::reduce_2pi;
 use super::tables::{EULER_GAMMA, TWO_PI_PIECES};
 use super::{div, div_tiny, ln, mul};
 use crate::real::{c, k, Real};
+use tables::{E1_ROWS, EI_ROWS, INV_K_FACT};
 
 fn euler<T: Real>() -> T {
     c(EULER_GAMMA)
 }
 
-/// `Σ_{j>=1} (s x)^j / (j j!)` with `s = ±1`; terms stop at `eps` of the sum.
+/// `Σ_{j>=1} (s x)^j / (j j!)` with `s = ±1` and `|x| <= 1`, by Horner's rule on the table of
+/// `1 / (j j!)`; the first omitted term is below `ε |x| / 16`.
 fn ein_series<T: Real>(x: T, sign: f64) -> T {
-    let eps = T::epsilon();
-    let sx = x * k::<T>(sign);
-    let mut t = T::one(); // (s x)^j / j!
-    let mut sum = T::zero();
-    for j in 1..2000 {
-        let jf = k::<T>(f64::from(j));
-        t = t * sx / jf;
-        let term = t / jf;
-        sum = sum + term;
-        if term.abs() <= eps * sum.abs() {
-            break;
-        }
+    let ax = x.abs().approx_f64();
+    let bound = T::epsilon().approx_f64() * ax / 16.0;
+    // term = |x|^(j+1) / ((j+1) (j+1)!), the first omitted term after j terms.
+    let mut terms = 1;
+    let mut power = ax * ax / 2.0;
+    while terms < INV_K_FACT.len() && power / (terms + 1) as f64 > bound {
+        terms += 1;
+        power *= ax / (terms + 1) as f64;
     }
-    sum
+    let z = x * k::<T>(sign);
+    let sum = INV_K_FACT[..terms]
+        .iter()
+        .rev()
+        .fold(T::zero(), |acc, &coefficient| acc * z + c::<T>(coefficient));
+    sum * z
+}
+
+/// The row of a table on the half binades of `[1, end)` and `t` in `[-1, 1]` for `x` (exact).
+fn half_binade<T: Real>(x: T) -> (usize, T) {
+    let bits = x.approx_f64().to_bits();
+    let row = ((bits >> 51) - (1023 << 1)) as usize;
+    // The centre c of the half binade [2^e (1 + s/2), 2^e (1 + (s + 1)/2)) and 2 / its width,
+    // 2^(2 - e): t = (x - c) 2^(2 - e) is exact.
+    let centre = f64::from_bits(((bits >> 51) << 51) | (1 << 50));
+    let scale = f64::from_bits((2048 - (bits >> 52)) << 52);
+    (row, (x - k::<T>(centre)) * k::<T>(scale))
+}
+
+/// Horner's rule with double-double coefficients.
+fn horner<T: Real>(t: T, coefficients: &[(f64, f64)]) -> T {
+    coefficients
+        .iter()
+        .fold(T::zero(), |acc, &coefficient| acc * t + c::<T>(coefficient))
+}
+
+/// `e^x E₁(x)` for `1 <= x < 128` (by `x.approx_f64()`), from the table of its interpolants.
+fn scaled_e1_rows<T: Real>(x: T) -> T {
+    let (row, t) = half_binade(x);
+    horner(t, &E1_ROWS[row])
 }
 
 /// `e^x E_n(x)` as `1/f` with `f` from the continued fraction DLMF 8.19.17,
@@ -108,6 +144,9 @@ pub(crate) fn exp1<T: Real>(x: T) -> T {
         // DLMF 6.6.2
         return -euler::<T>() - ln(x) - ein_series(x, -1.0);
     }
+    if x.approx_f64() < 128.0 {
+        return (-x).exp() * scaled_e1_rows(x);
+    }
     exp_neg_over(x, en_cf_denominator(T::one(), x))
 }
 
@@ -126,9 +165,13 @@ pub(crate) fn expi<T: Real>(x: T) -> T {
     if xf.is_infinite() || xf > 717.0 {
         return T::infinity();
     }
-    if xf <= 80.0 {
+    if x <= T::one() {
         // DLMF 6.6.1 (all terms positive)
         return euler::<T>() + ln(x) + ein_series(x, 1.0);
+    }
+    if xf <= 80.0 {
+        let (row, t) = half_binade(x);
+        return x.exp() * horner(t, &EI_ROWS[row]);
     }
     ei_asymptotic(x, T::one())
 }
@@ -176,6 +219,9 @@ pub(crate) fn scaled_exp1<T: Real>(x: T) -> T {
     }
     if xf <= 1.0 {
         return x * x.exp() * exp1(x);
+    }
+    if xf < 128.0 {
+        return x * scaled_e1_rows(x);
     }
     if xf <= 1e4 {
         return x / en_cf_denominator(T::one(), x);
