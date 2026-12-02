@@ -30,6 +30,7 @@ CF_DATA = DATA.with_name("expn_cf_f64.csv")
 SERIES_DATA = DATA.with_name("expn_series_f64.csv")
 TABLES = Path(__file__).resolve().parents[1] / "crates/specials/src/xsf/expn/series_tables.rs"
 DEPTHS = TABLES.with_name("fraction_depth.rs")
+FAST_DATA = DATA.with_name("expn_fast_f64.csv")
 # Quarter binades of x from [1, 1.25) up to the one of 745.13, above which E_n underflows to 0.
 DEPTH_BINS = 38
 DEPTH_TARGET = mp.mpf(2) ** -58
@@ -108,6 +109,27 @@ def series_inputs():
         cases.update((n, rng.uniform(0.5, 1.0)) for _ in range(12))
         cases.update((n, rng.uniform(0.0, 0.5)) for _ in range(6))
     return sorted(cases)
+
+
+def fast_inputs():
+    # Dense-Arb sweep points where the fixed-depth continued fraction is 2–3 ULP.
+    return [(2, float.fromhex("0x1.0000000000003p+0")),
+            (10, float.fromhex("0x1.07940ee1e395bp+3"))]
+
+
+def fast_fixture(cases):
+    lines = [
+        f"# Generated {GENERATED} with mpmath {mp.__version__}, Python {platform.python_version()}.",
+        "# Values are rounded from the generalized exponential integral E_n(x).",
+        "# n,x_bits,reference_bits",
+    ]
+    for n, x in cases:
+        with mp.workdps(90):
+            reference = float(mp.expint(n, mp.mpf(x)))
+        with mp.workdps(160):
+            assert reference == float(mp.expint(n, mp.mpf(x))), (n, x)
+        lines.append(f"{n},{bits(x)},{bits(reference)}")
+    return "\n".join(lines) + "\n"
 
 
 def series_terms():
@@ -243,10 +265,14 @@ def fixture(cases):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--fast-fixture-only", action="store_true")
     args = parser.parse_args()
-    outputs = [(DATA, lambda: fixture(large_order_inputs())), (CF_DATA, lambda: fixture(cf_inputs())),
-               (SERIES_DATA, lambda: fixture(series_inputs())), (TABLES, series_tables),
-               (DEPTHS, depth_tables)]
+    if args.fast_fixture_only:
+        outputs = [(FAST_DATA, lambda: fast_fixture(fast_inputs()))]
+    else:
+        outputs = [(DATA, lambda: fixture(large_order_inputs())), (CF_DATA, lambda: fixture(cf_inputs())),
+                   (SERIES_DATA, lambda: fixture(series_inputs())), (TABLES, series_tables),
+                   (DEPTHS, depth_tables), (FAST_DATA, lambda: fast_fixture(fast_inputs()))]
     for path, make in outputs:
         generated = make()
         if args.check:
