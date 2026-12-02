@@ -30,6 +30,12 @@ fn yn_matches_arb_near_zeros_and_switches() {
         // The local Taylor correction is bounded by the stored binary64 slope; the fixture
         // sweep measures at most 11.9 amplitude-ULP, so allow 16 to leave rounding headroom.
         let allowed = if near_zero { 16.0 } else { 64.0 };
+        let recurrence_regression_limit = match (n, x.to_bits()) {
+            (31, 0x40120d386ace5b08) => Some(9.0),
+            (150, 0x405fc0872e6da71b) => Some(7.0),
+            (500, 0x407cbfaa3a410ca2) => Some(14.0),
+            _ => None,
+        };
         let sign_ok = reference == 0.0 || got.is_sign_negative() == reference.is_sign_negative();
         let nonzero_ok = reference == 0.0 || got != 0.0;
         if scaled_error > worst.0 {
@@ -42,6 +48,13 @@ fn yn_matches_arb_near_zeros_and_switches() {
             failures.push(format!(
                 "yn({n}, {x:?}) = {got:?}, want {reference:?}, amplitude {amplitude:?}, {scaled_error:.3} amplitude-ULP (allowed {allowed:.1})"
             ));
+        }
+        if let Some(limit) = recurrence_regression_limit {
+            if scaled_error > limit {
+                failures.push(format!(
+                    "yn({n}, {x:?}) regressed to {scaled_error:.3} amplitude-ULP (baseline limit {limit:.1})"
+                ));
+            }
         }
         if n > 0 && n & 1 == 1 {
             let negative = specials::yn(-n, x);

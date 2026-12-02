@@ -616,6 +616,16 @@ def fixture():
             for x in (math.nextafter(center, 0.0), center, math.nextafter(center, math.inf)):
                 add_arb(n, x, near_zero=True)
 
+    # Regression points from a dense Arb sweep exposed accumulated recurrence
+    # rounding away from zeros, where the new result must stay close to xsf's
+    # baseline amplitude-scaled error.
+    for n, x in (
+        (31, float.fromhex("0x1.20d386ace5b08p+2")),
+        (150, float.fromhex("0x1.fc0872e6da71bp+6")),
+        (500, float.fromhex("0x1.cbfaa3a410ca2p+8")),
+    ):
+        add_arb(n, x)
+
     # Sample both sides of the Debye boundaries and the recurrence/Airy
     # switch. Selected orders include the first transition zeros and later
     # oscillatory zeros, so this covers the paths that cannot use ZERO tables.
