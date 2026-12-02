@@ -2624,6 +2624,8 @@ IG_AX += [
     for _ in range(60)
 ]
 IG_AX += [(1e6, 1e6), (1e8, 1e8), (1e30, 1e30), (1e300, 1e300)]
+# PR #68 review: finite tails beyond xsf's narrow asymptotic band exhaust its series cap.
+IG_AX += [(1e6, 9.95e5), (1e8, 9.99e7)]
 IG_AP = [
     (a, p)
     for a in (0.01, 0.1, 0.5, 1.0, 2.0, 20.0, 200.0, 1000.0)

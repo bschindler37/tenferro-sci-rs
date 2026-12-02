@@ -178,7 +178,7 @@ def gamma_inverse(a, p, upper=False):
 
 
 def self_test():
-    """Check both large-shape oracles against a finite Poisson sum.
+    """Check both large-shape oracles against positive Poisson sums.
 
     This independent identity has only positive terms and requires neither
     numerical quadrature nor a uniform asymptotic expansion.
@@ -203,8 +203,32 @@ def self_test():
                     actual,
                     expected,
                 )
+    for prec in (256, 640):
+        with mp.workprec(prec):
+            for n, x in ((1000000, 995000), (100000000, 99900000)):
+                x, a = mp.mpf(x), mp.mpf(n)
+                term = total = mp.mpf(1)
+                for j in range(1, 2000000):
+                    ratio = x / (a + j)
+                    term *= ratio
+                    total += term
+                    # The remaining positive tail is bounded by the geometric
+                    # series with this decreasing ratio; no cancellation.
+                    if term * ratio / (1 - ratio) < total * mp.mpf(2) ** -200:
+                        break
+                else:
+                    raise RuntimeError("Poisson lower-tail oracle did not converge")
+                expected = mp.exp(a * mp.log(x) - x - mp.loggamma(a + 1)) * total
+                actual = gamma_ratio(a, x)
+                assert abs(actual / expected - 1) < mp.mpf(2) ** -160, (
+                    prec,
+                    n,
+                    x,
+                    actual,
+                    expected,
+                )
     print(
-        "incomplete-gamma oracle: density expansion and scaled quadrature agree with finite Poisson sums at 256/640 bits"
+        "incomplete-gamma oracle: density expansion and scaled quadrature agree with positive Poisson sums at 256/640 bits"
     )
 
 
