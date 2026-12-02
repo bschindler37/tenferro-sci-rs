@@ -62,7 +62,10 @@ fn eval<T: Real>(name: &str, a: T, x: T) -> T {
     }
 }
 fn checked<T: Real>(name: &str, a: T, x: T, reference: (f64, f64), tol: f64) -> f64 {
-    let got = eval(name, a, x);
+    check_result(name, a, x, eval(name, a, x), reference, tol)
+}
+
+fn check_result<T: Real>(name: &str, a: T, x: T, got: T, reference: (f64, f64), tol: f64) -> f64 {
     let want = T::from_dd(reference.0, reference.1);
     if !want.is_finite() {
         assert!(
@@ -75,10 +78,11 @@ fn checked<T: Real>(name: &str, a: T, x: T, reference: (f64, f64), tol: f64) -> 
         got.is_finite(),
         "{name}({a:?},{x:?})={got:?}, expected {want:?}"
     );
+    assert!(got >= T::zero(), "negative result for {name}: {got:?}");
     let diff = (got - want).abs().approx_f64();
     let condition = if reference.0 != 0. && tol < 1e-20 && !name.ends_with("inv") {
         tol + 32. * 2_f64.powi(-106) * reference.0.abs().ln().abs()
-    } else if reference.0 != 0. && !name.ends_with("inv") {
+    } else if reference.0 != 0. {
         tol + 16. * f64::EPSILON * reference.0.abs().ln().abs()
     } else {
         tol
@@ -101,6 +105,7 @@ fn f64_mpmath_and_scipy() {
         let mut worst = 0_f64;
         for r in refdata::rows(name).into_iter().filter(|r| r.is_f64()) {
             worst = worst.max(checked(name, r.args[0].0, r.args[1].0, r.reference, 2e-13));
+            count += 1;
             if let Some(s) = r.scipy {
                 // SciPy 1.16.3 predates xsf gh-456 (subnormal shape P=0).
                 if matches!(name, "gammainc" | "gammaincc")
@@ -116,7 +121,7 @@ fn f64_mpmath_and_scipy() {
                 if name.ends_with("inv") && r.args[0].0 < f64::MIN_POSITIVE {
                     continue;
                 }
-                if s == 0. && out > 0. && out < f64::MIN_POSITIVE {
+                if s == 0. && r.reference.0 > 0. && r.reference.0 < f64::MIN_POSITIVE {
                     assert!(!name.ends_with("inv"));
                     continue;
                 }
@@ -127,12 +132,64 @@ fn f64_mpmath_and_scipy() {
                     r.line
                 );
             }
-            count += 1;
         }
-        assert!(count >= 40);
+        assert_eq!(count, if name.ends_with("inv") { 52 } else { 132 });
         println!("{name}: {count} f64 oracle rows, worst relative error {worst:e}");
     }
 }
+/// Every xsref input reaches an independent mathematical or boundary assertion.
+/// The importer omits mpmath only for non-finite arguments; the API contract
+/// determines those results without consulting the implementation or parity data.
+fn mathematical_reference(name: &str, a: f64, x: f64, reference: Option<(f64, f64)>) -> (f64, f64) {
+    if let Some(reference) = reference {
+        return reference;
+    }
+    let upper = matches!(name, "gammaincc" | "gammainccinv");
+    let value = if name.ends_with("inv") {
+        if a.is_nan() || x.is_nan() || a < 0. || !(0. ..=1.).contains(&x) {
+            f64::NAN
+        } else if x == 0. {
+            if upper {
+                f64::INFINITY
+            } else {
+                0.
+            }
+        } else if x == 1. {
+            if upper {
+                0.
+            } else {
+                f64::INFINITY
+            }
+        } else if !a.is_finite() || a == 0. {
+            f64::NAN
+        } else {
+            panic!("missing mathematical reference for {name}({a},{x})")
+        }
+    } else {
+        let p = if a.is_nan()
+            || x.is_nan()
+            || a < 0.
+            || x < 0.
+            || (a == 0. && x == 0.)
+            || (a.is_infinite() && x.is_infinite())
+        {
+            f64::NAN
+        } else if a == 0. || x.is_infinite() {
+            1.
+        } else if x == 0. || a.is_infinite() {
+            0.
+        } else {
+            panic!("missing mathematical reference for {name}({a},{x})")
+        };
+        if upper {
+            1. - p
+        } else {
+            p
+        }
+    };
+    (value, 0.)
+}
+
 #[test]
 fn f64_xsref() {
     let mut failures = Vec::new();
@@ -140,10 +197,15 @@ fn f64_xsref() {
         let rows = refdata::xsref_rows(name);
         assert!(rows.len() > 600);
         for r in rows {
+            let reference = mathematical_reference(name, r.args[0], r.args[1], r.dd);
+            checked(name, r.args[0], r.args[1], reference, 2e-13);
             let out = eval(name, r.args[0], r.args[1]);
             let tolerance = if cfg!(all(target_os = "macos", target_arch = "aarch64"))
                 && name == "gammainccinv"
-                && matches!(r.line, 41 | 356)
+                // scipy/xsref c5fde949accb98bcad515b19af1cd64bed8cb19d
+                // fallback inputs, for the pinned xsf 31177fd9 kernel.
+                && r.args[1].to_bits()==0.9688677787780762_f64.to_bits()
+                && [0.02417002245783806_f64.to_bits(),0.06227754056453705_f64.to_bits()].contains(&r.args[0].to_bits())
             {
                 assert!(r.fallback);
                 r.tol.max(r.tol_darwin)
@@ -203,16 +265,15 @@ fn df64_xsref_mpmath() {
     for name in NAMES {
         let mut count = 0;
         for r in refdata::xsref_rows(name) {
-            if let Some(reference) = r.dd {
-                checked(
-                    name,
-                    Df64::new(r.args[0]),
-                    Df64::new(r.args[1]),
-                    reference,
-                    2e-29,
-                );
-                count += 1;
-            }
+            let reference = mathematical_reference(name, r.args[0], r.args[1], r.dd);
+            checked(
+                name,
+                Df64::new(r.args[0]),
+                Df64::new(r.args[1]),
+                reference,
+                2e-29,
+            );
+            count += 1;
         }
         assert!(
             count > 500,
@@ -370,4 +431,106 @@ fn scipy_boundary_fixture() {
         count += 1;
     }
     assert!(count > 100);
+}
+
+#[test]
+fn comparator_rejects_bad_results() {
+    for (got, reference) in [
+        (0., f64::from_bits(0x19e0f)),
+        (f64::INFINITY, 1.),
+        (f64::NAN, 1.),
+        (-f64::from_bits(1), f64::from_bits(1)),
+    ] {
+        assert!(std::panic::catch_unwind(|| check_result(
+            "gammainc",
+            1.,
+            1.,
+            got,
+            (reference, 0.),
+            2e-13
+        ))
+        .is_err());
+    }
+    #[cfg(feature = "xprec")]
+    {
+        use xprec::Df64;
+        assert!(std::panic::catch_unwind(|| check_result(
+            "gammainc",
+            Df64::new(1.),
+            Df64::new(1.),
+            Df64::new(1.),
+            (1., 1e-20),
+            2e-29
+        ))
+        .is_err());
+    }
+}
+
+fn case_hash(rows: &[Vec<(f64, f64)>]) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
+    for row in rows {
+        for &(hi, lo) in row {
+            for word in [hi, lo] {
+                let word = if word.is_nan() { f64::NAN } else { word };
+                for byte in word.to_bits().to_be_bytes() {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+    }
+    hash
+}
+
+#[test]
+fn requested_input_bits_are_all_present() {
+    let mut seen = std::collections::BTreeSet::new();
+    for line in include_str!("data/incomplete_gamma_cases.csv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+    {
+        let fields: Vec<_> = line.split(',').collect();
+        assert_eq!(fields.len(), 6);
+        assert!(NAMES.contains(&fields[1]));
+        assert!(seen.insert((fields[0], fields[1])));
+        let rows: Vec<Vec<(f64, f64)>> = match fields[0] {
+            "reference" => refdata::rows(fields[1])
+                .into_iter()
+                .map(|r| r.args)
+                .collect(),
+            "xsref" => refdata::xsref_rows(fields[1])
+                .into_iter()
+                .map(|r| r.args.into_iter().map(|x| (x, 0.)).collect())
+                .collect(),
+            other => panic!("unknown case source {other}"),
+        };
+        let f64_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| r.iter().all(|&(_, lo)| lo == 0.))
+            .cloned()
+            .collect();
+        assert_eq!(rows.len(), fields[2].parse::<usize>().unwrap(), "{line}");
+        assert_eq!(
+            case_hash(&rows),
+            u64::from_str_radix(fields[3], 16).unwrap(),
+            "{line}"
+        );
+        assert_eq!(
+            f64_rows.len(),
+            fields[4].parse::<usize>().unwrap(),
+            "{line}"
+        );
+        assert_eq!(
+            case_hash(&f64_rows),
+            u64::from_str_radix(fields[5], 16).unwrap(),
+            "{line}"
+        );
+        let mut changed = rows.clone();
+        changed[0][0].1 = f64::from_bits(changed[0][0].1.to_bits() ^ 1);
+        assert_ne!(
+            case_hash(&changed),
+            case_hash(&rows),
+            "low-word changes must change the case fingerprint"
+        );
+    }
+    assert_eq!(seen.len(), 8);
 }

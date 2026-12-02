@@ -38,3 +38,11 @@ All numerical loops are scalar, allocation-free and bounded. The uniform
 expansion has fixed table dimensions; the ordinary series/fraction paths stop
 at convergence. No hardware throughput or cross-platform determinism claim is
 made by this implementation.
+
+Requested cases are fingerprinted from the generators' input lists before
+oracle evaluation, including both words and the applicable f64 subset. Tests
+match those fingerprints against the fixtures and require a mathematical or
+input-derived special-value assertion at every xsref input for each type.
+Parity qualifications cannot bypass those assertions. Comparator mutations
+verify rejection of zero for a representable tail, non-finite/wrong-sign
+answers and loss of a Df64 low word.

@@ -988,3 +988,11 @@ NaN even when the answer is representable (for example the rounded zero
 root's accuracy. Invalid non-finite initial estimates also take this solver.
 The internal xsf seed routine remains separate, so refinement never recurses
 through this recovery path.
+
+The off-center prefactor also loses accuracy through cancellation when shape
+is large: `gammaincc(5812,8137)` from the original f64 form is about
+`5.489165887065257e-163`, versus mpmath's `5.4891658871055795e-163`
+(about `7.35e-12` relative). For `a>=200` outside the Lanczos neighborhood,
+the port evaluates the independent Stirling form of the prefactor instead.
+The full xsref sweep checks mathematical accuracy separately from parity at
+this input and every other requested input; this is not a tolerance exception.

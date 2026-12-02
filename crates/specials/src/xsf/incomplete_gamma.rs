@@ -10,6 +10,11 @@ const MAXITER: usize = 2000;
 
 pub(crate) fn factor(a: f64, x: f64) -> f64 {
     if (a - x).abs() > 0.4 * a.abs() {
+        // Independent Stirling form avoids cancellation of O(a log a) terms
+        // in xsf's a*log(x)-x-lgamma(a), whose rounding can dominate a tiny tail.
+        if a >= 200. {
+            return crate::generic::incomplete_gamma::log_factor(a, x).exp();
+        }
         if a < EPS {
             return (a * x.ln() - x).exp() * gamma::rgamma(a);
         }

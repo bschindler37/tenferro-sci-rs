@@ -23,7 +23,7 @@ fn exp<T: Real>(x: T) -> T {
     x.exp()
 }
 /// log(x^a exp(-x)/Gamma(a)), without subtracting large log-gammas.
-fn log_factor<T: Real>(a: T, x: T) -> T {
+pub(crate) fn log_factor<T: Real>(a: T, x: T) -> T {
     if a >= k(20.) {
         let d = div(x - a, a);
         let lead = if !div(x, a).is_finite() {

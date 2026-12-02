@@ -2983,6 +2983,8 @@ pub fn gammaincc<T: Real>(a: T, x: T) -> T {
 /// of `2^-1074` near underflow. A 256-step refinement cap returns NaN on
 /// nonconvergence. The f64 path uses xsf's three Halley steps; invalid seeds
 /// and subnormal shapes/probabilities use the independent bracketed solver.
+/// Its f64 relative error budget is `2e-13 + 16 f64::EPSILON abs(ln(x))`,
+/// plus 4 minimum-subnormal units; tiny-shape inverses amplify tail rounding.
 ///
 /// # Examples
 /// ```
