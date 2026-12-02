@@ -61,7 +61,9 @@ fn positive_ei_below_40_within_2_ulp() {
         let got = specials::expi(x);
         let error = got.to_bits().abs_diff(reference.to_bits());
         if !got.is_finite() || got.is_sign_negative() != reference.is_sign_negative() || error > 2 {
-            failures.push(format!("x={x:?}, got {got:?}, want {reference:?} ({error} ULP)"));
+            failures.push(format!(
+                "x={x:?}, got {got:?}, want {reference:?} ({error} ULP)"
+            ));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
