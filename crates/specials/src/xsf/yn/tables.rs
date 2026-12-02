@@ -1901,7 +1901,7 @@ pub(super) const X_OSC: [f64; 998] = [
 /// Zeros `z` of `Y_n` below `X_OSC + 1` for `2 <= n <= 999`, as
 /// `(z hi, z lo, Y_(n-1)(z))`; the zeros of `Y_n` are `ZEROS[ZERO_START[n-2]..ZERO_START[n-1]]`.
 #[rustfmt::skip]
-pub(super) const ZEROS: [(f64, f64, f64); 10190] = [
+pub(super) static ZEROS: [(f64, f64, f64); 10190] = [
     (3.3842417671495935, 1.212843884939416e-17, 0.39920601202964684),
     (6.793807513268267, 3.8742790053072866e-16, -0.29991925286595433),
     (10.023477979360038, -1.6961017187995452e-16, 0.24966903130660215),

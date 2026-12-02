@@ -547,7 +547,7 @@ def tables():
         f"/// Zeros `z` of `Y_n` below `X_OSC + 1` for `2 <= n <= {ZERO_ORDERS}`, as",
         "/// `(z hi, z lo, Y_(n-1)(z))`; the zeros of `Y_n` are `ZEROS[ZERO_START[n-2]..ZERO_START[n-1]]`.",
         "#[rustfmt::skip]",
-        f"pub(super) const ZEROS: [(f64, f64, f64); {len(zeros)}] = [",
+        f"pub(super) static ZEROS: [(f64, f64, f64); {len(zeros)}] = [",
         *(f"    ({rust_f64(a)}, {rust_f64(b)}, {rust_f64(cc)})," for a, b, cc in zeros),
         "];",
         "#[rustfmt::skip]",
