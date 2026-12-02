@@ -81,6 +81,14 @@ fn yn_matches_arb_near_zeros_and_switches() {
 }
 
 #[test]
+fn yn_tables_stay_compact() {
+    // The zeros of Y_n are tabulated only below x = 41; above, yn computes the value next to a
+    // zero at run time. Keep the generated source small.
+    let size = include_str!("../src/xsf/yn/tables.rs").len();
+    assert!(size < 100_000, "yn/tables.rs is {size} bytes");
+}
+
+#[test]
 fn yn_large_order_is_bounded_and_classified() {
     assert_eq!(specials::yn(i64::MAX, 1.0), f64::NEG_INFINITY);
     assert_eq!(specials::yn(i64::MIN, 1.0), f64::NEG_INFINITY);
