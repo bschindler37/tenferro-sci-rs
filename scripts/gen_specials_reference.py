@@ -39,7 +39,7 @@ import platform
 from pathlib import Path
 
 import mpmath as mp
-from incomplete_gamma_reference import gamma_ratio, gamma_inverse
+from incomplete_gamma_reference import gamma_ratio, gamma_inverse, record_cases
 import numpy as np
 import scipy
 import scipy.special as sc
@@ -954,6 +954,8 @@ def write_reference(only=None):
     for name, (nargs, points, mpf, scf) in FUNCS.items():
         if only and name not in only:
             continue
+        if name.startswith("gammainc"):
+            record_cases("reference", name, [[arg(a) for a in p] for p in points])
         cols = [f"a{i}_hi,a{i}_lo" for i in range(nargs)]
         lines = [HEADER, "# columns: " + ",".join(cols) + ",ref_hi,ref_lo,scipy\n"]
         for point_index, p in enumerate(points):
@@ -962,6 +964,8 @@ def write_reference(only=None):
             args = [arg(a) for a in (p if nargs > 1 else (p,))]
             v = stable(mpf, *[mpv(a) for a in args])
             if v is None:
+                if name.startswith("gammainc"):
+                    raise RuntimeError(f"missing mathematical reference: {name}{args}")
                 continue  # a zero or pole: covered by special_values.csv
             ref = dd(v)
             if scf is not None and all(lo == 0.0 for _, lo in args):

@@ -35,7 +35,7 @@ import sys
 from pathlib import Path
 
 import mpmath as mp
-from incomplete_gamma_reference import gamma_ratio, gamma_inverse
+from incomplete_gamma_reference import gamma_ratio, gamma_inverse, record_cases
 import pyarrow.parquet as pq
 
 BASE_PREC = 256
@@ -758,6 +758,8 @@ def main(xsref: Path, only: list[str] | None = None):
         out = pq.read_table(d / f"Out_{sig}.parquet").to_pylist()
         tols = [pq.read_table(d / f"Err_{sig}_{p}.parquet").to_pylist() for p in PLATFORMS]
         nargs = len(inp[0])
+        if name.startswith("gammainc"):
+            record_cases("xsref",name,[[(row[f"in{j}"],0.) for j in range(nargs)] for row in inp])
         which = f" (output out{col})" if name.startswith(("ellipj_", "fresnel_")) else ""
         lines = [
             f"# imported from scipy/xsref {commit} tables/scipy_special_tests/{xname}/*_{sig}.parquet{which}\n",
@@ -778,7 +780,9 @@ def main(xsref: Path, only: list[str] | None = None):
             if ref is not None and all(math.isfinite(a) for a in args):
                 try:
                     v = stable(ref, *args)
-                except (ValueError, ZeroDivisionError, mp.libmp.NoConvergence):
+                except (ValueError, ZeroDivisionError, mp.libmp.NoConvergence) as error:
+                    if name.startswith("gammainc"):
+                        raise RuntimeError(f"missing mathematical reference: {name}{args}") from error
                     v = None
                 if v is not None and not isinstance(v, mp.mpc):
                     ddv = tuple(fmt(c) for c in dd(v))

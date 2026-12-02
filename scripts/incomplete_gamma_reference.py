@@ -208,5 +208,51 @@ def self_test():
     )
 
 
+def record_cases(source, name, cases):
+    """Pin the requested input bits before any reference evaluation can skip one.
+
+    FNV-1a is a portable case fingerprint, not a numerical-value checksum.
+    Separate fingerprints cover every Df64 pair and the applicable f64 subset.
+    """
+    import math
+    import struct
+    from pathlib import Path
+
+    def fingerprint(rows):
+        value = 0xCBF29CE484222325
+        for row in rows:
+            for pair in row:
+                for word in pair:
+                    word = float("nan") if math.isnan(word) else word
+                    for byte in struct.pack(">d", word):
+                        value = ((value ^ byte) * 0x100000001B3) & ((1 << 64) - 1)
+        return f"{value:016x}"
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "crates/specials/tests/data/incomplete_gamma_cases.csv"
+    )
+    records = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split(",")
+            records[(fields[0], fields[1])] = fields
+    f64_cases = [row for row in cases if all(lo == 0 for hi, lo in row)]
+    records[(source, name)] = [
+        source,
+        name,
+        str(len(cases)),
+        fingerprint(cases),
+        str(len(f64_cases)),
+        fingerprint(f64_cases),
+    ]
+    text = "# Requested case fingerprints from the generators, before oracle evaluation.\n# source,function,all_count,all_fnv64,f64_count,f64_fnv64 (big-endian input bits, hi then lo)\n"
+    path.write_text(
+        text + "".join(",".join(records[key]) + "\n" for key in sorted(records))
+    )
+
+
 if __name__ == "__main__":
     self_test()
