@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mpmath==1.3.0", "pyarrow==22.0.0"]
+# dependencies = ["mpmath==1.3.0", "pyarrow==22.0.0", "scipy==1.16.3"]
 # ///
 """Import SciPy's xsref reference tables for the `specials` crate.
 
@@ -27,12 +27,15 @@ from __future__ import annotations
 import datetime
 import functools
 import math
+import platform
+import scipy
 from fractions import Fraction
 import subprocess
 import sys
 from pathlib import Path
 
 import mpmath as mp
+from incomplete_gamma_reference import gamma_ratio, gamma_inverse, record_cases
 import pyarrow.parquet as pq
 
 BASE_PREC = 256
@@ -720,9 +723,27 @@ def fmt(x: float) -> str:
     return repr(float(x))
 
 
+
+FUNCS += [
+    ("gammainc", "gammainc", "d_d-d", gamma_ratio, 0),
+    ("gammaincc", "gammaincc", "d_d-d", lambda a, x: gamma_ratio(a, x, True), 0),
+    ("gammaincinv", "gammaincinv", "d_d-d", gamma_inverse, 0),
+    (
+        "gammainccinv",
+        "gammainccinv",
+        "d_d-d",
+        lambda a, p: gamma_inverse(a, p, True),
+        0,
+    ),
+]
+
+
 def main(xsref: Path, only: list[str] | None = None):
     commit = subprocess.run(
-        ["git", "-C", str(xsref), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ["git", "-C", str(xsref), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip()
     tables = xsref / "src" / "xsref" / "tables" / "scipy_special_tests"
     OUT.mkdir(parents=True, exist_ok=True)
@@ -737,22 +758,31 @@ def main(xsref: Path, only: list[str] | None = None):
         out = pq.read_table(d / f"Out_{sig}.parquet").to_pylist()
         tols = [pq.read_table(d / f"Err_{sig}_{p}.parquet").to_pylist() for p in PLATFORMS]
         nargs = len(inp[0])
+        if name.startswith("gammainc"):
+            record_cases("xsref",name,[[(row[f"in{j}"],0.) for j in range(nargs)] for row in inp])
         which = f" (output out{col})" if name.startswith(("ellipj_", "fresnel_")) else ""
         lines = [
             f"# imported from scipy/xsref {commit} tables/scipy_special_tests/{xname}/*_{sig}.parquet{which}\n",
             f"# by scripts/import_xsref.py on {datetime.date.today().isoformat()}; xsref is BSD-3-Clause.\n",
-            f"# dd_hi,dd_lo: mpmath {mp.__version__} at >= {BASE_PREC} bits at the same inputs (empty: pole or outside the domain).\n",
-            "# columns: " + ",".join(f"a{i}" for i in range(nargs))
-            + ",desired,fallback," + ",".join(f"tol_{p}" for p in PLATFORMS) + ",dd_hi,dd_lo\n",
+            f"# dd_hi,dd_lo: mpmath {mp.__version__} at >= {BASE_PREC} bits at the same inputs (empty: pole or outside the domain); python {platform.python_version()}, scipy {scipy.__version__} (inverse seeds only).\n",
+            "# columns: "
+            + ",".join(f"a{i}" for i in range(nargs))
+            + ",desired,fallback,"
+            + ",".join(f"tol_{p}" for p in PLATFORMS)
+            + ",dd_hi,dd_lo\n",
         ]
         for i, row in enumerate(inp):
+            if name.startswith("gammainc") and i % 500 == 0:
+                print(name, i, "/", len(inp), flush=True)
             args = [row[f"in{j}"] for j in range(nargs)]
             o = out[i]
             ddv = ("", "")
             if ref is not None and all(math.isfinite(a) for a in args):
                 try:
                     v = stable(ref, *args)
-                except (ValueError, ZeroDivisionError, mp.libmp.NoConvergence):
+                except (ValueError, ZeroDivisionError, mp.libmp.NoConvergence) as error:
+                    if name.startswith("gammainc"):
+                        raise RuntimeError(f"missing mathematical reference: {name}{args}") from error
                     v = None
                 if v is not None and not isinstance(v, mp.mpc):
                     ddv = tuple(fmt(c) for c in dd(v))

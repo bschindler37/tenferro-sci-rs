@@ -99,3 +99,8 @@ pub(crate) fn cospi(mut x: f64) -> f64 {
         (core::f64::consts::PI * (r - 1.5)).sin()
     }
 }
+
+pub(crate) mod incomplete_gamma;
+#[rustfmt::skip]
+pub(crate) mod incomplete_gamma_coefficients;
+pub(crate) mod incomplete_gamma_inverse;

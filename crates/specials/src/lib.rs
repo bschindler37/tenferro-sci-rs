@@ -30,6 +30,8 @@
 //! | `gammaln(x)` | [`lgamma`] | 1e-29 |
 //! | `gammasgn(x)` | [`gammasgn`] | exact |
 //! | `rgamma(x)` | [`rgamma`] | 1e-29 |
+//! | `gammainc(a,x)`, `gammaincc(a,x)` | [`gammainc`], [`gammaincc`] | `2e-29 + 32 ε abs(ln(result))`, `ε=2^-106`, plus 4 minimum-subnormal units; see [`gammainc`] |
+//! | `gammaincinv(a,p)`, `gammainccinv(a,q)` | [`gammaincinv`], [`gammainccinv`] | `2e-29` relative, plus 4 minimum-subnormal units |
 //! | `digamma(x)`, `psi(x)` | [`digamma`] | 1e-29 |
 //! | `zeta(x, q)` | [`zeta`] | 1e-29 |
 //! | `beta(a, b)` | [`beta`] | 1e-29 (`5e-30 · max(1, abs(ln B))` for huge arguments) |
@@ -2917,3 +2919,105 @@ fn k64<T: Real>(x: f64) -> T {
 mod refdata;
 #[cfg(test)]
 mod tests;
+
+/// Regularized lower incomplete gamma P(a,x) (DLMF 8.2.4).
+///
+/// For a>0, x>=0. P(0,x)=1 for x>0; P(infinity,x)=0 for finite x.
+/// Negative arguments, (0,0), and (infinity,infinity) return NaN.
+///
+/// The f64 path follows xsf's series, continued fraction and uniform expansion.
+/// The adaptive path independently evaluates the DLMF formulas, using generated
+/// double-double coefficients for the large-shape transition. Its tested relative
+/// error budget is `2e-29 + 32 ε abs(ln(result))`, `ε = 2^-106`: logarithmic
+/// prefactors amplify rounding in tiny tails. Add 4 minimum-subnormal units
+/// (`2^-1074`) to the absolute budget: Df64 has f64's exponent range and loses
+/// relative precision when its low word becomes subnormal (below about `1e-292`).
+/// The f64 mathematical budget is `2e-13 + 16 f64::EPSILON abs(ln(result))`,
+/// with the same subnormal allowance. SciPy/xsf parity is tested separately.
+///
+/// Series and continued fractions stop at the scalar precision, with a 20,000
+/// iteration cap for the adaptive path. After 2,000 iterations without
+/// convergence, the f64 path retries the adaptive algorithm in f64 arithmetic;
+/// NaN is returned only if that path also fails to converge. Huge off-center
+/// parameters short-circuit when the tail rounds to zero. Representable subnormal tails are retained, unlike xsf's factor
+/// cutoff; see `docs/upstream-issues.md`.
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammainc(1.0_f64, 2.0) - (1.0 - (-2.0_f64).exp())).abs() < 1e-15);
+/// ```
+pub fn gammainc<T: Real>(a: T, x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma::ratio(
+            a.approx_f64(),
+            x.approx_f64(),
+            false,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::ratio(a, x, false),
+    }
+}
+/// Regularized upper incomplete gamma Q(a,x) (DLMF 8.2.4).
+///
+/// Computes the upper tail directly rather than subtracting a near-one P.
+/// Domain and boundary conventions are those of [`gammainc`].
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammaincc(1.0_f64, 2.0) - (-2.0_f64).exp()).abs() < 1e-15);
+/// ```
+pub fn gammaincc<T: Real>(a: T, x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma::ratio(
+            a.approx_f64(),
+            x.approx_f64(),
+            true,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::ratio(a, x, true),
+    }
+}
+/// Inverse of [`gammainc`] with respect to x, for a>0 and 0<=p<=1.
+///
+/// Returns zero at p=0, infinity at p=1 (also for a=0 or infinity), and
+/// NaN outside the domain. Interior probabilities require finite a>0.
+/// The adaptive path refines an f64 seed with bracketed Newton steps in its
+/// own arithmetic; the tested relative error budget is `2e-29`, plus 4 units
+/// of `2^-1074` near underflow. A 256-step refinement cap returns NaN on
+/// nonconvergence. The f64 path uses xsf's three Halley steps; invalid seeds
+/// and subnormal shapes/probabilities use the independent bracketed solver.
+/// Its f64 relative error budget is `2e-13 + 16 f64::EPSILON abs(ln(x))`,
+/// plus 4 minimum-subnormal units; tiny-shape inverses amplify tail rounding.
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammaincinv(1.0_f64, 0.5) - 2.0_f64.ln()).abs() < 1e-15);
+/// ```
+pub fn gammaincinv<T: Real>(a: T, p: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma_inverse::inverse(
+            a.approx_f64(),
+            p.approx_f64(),
+            false,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::inverse(a, p, false),
+    }
+}
+/// Inverse of [`gammaincc`] with respect to x, for a>0 and 0<=q<=1.
+///
+/// Returns infinity at q=0, zero at q=1 (also for a=0 or infinity), and
+/// NaN outside the domain. Interior probabilities require finite a>0.
+/// Accuracy and convergence conventions are those of [`gammaincinv`].
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammainccinv(1.0_f64, 0.5) - 2.0_f64.ln()).abs() < 1e-15);
+/// ```
+pub fn gammainccinv<T: Real>(a: T, q: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma_inverse::inverse(
+            a.approx_f64(),
+            q.approx_f64(),
+            true,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::inverse(a, q, true),
+    }
+}
