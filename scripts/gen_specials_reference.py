@@ -2626,6 +2626,8 @@ IG_AX += [
 IG_AX += [(1e6, 1e6), (1e8, 1e8), (1e30, 1e30), (1e300, 1e300)]
 # PR #68 review: finite tails beyond xsf's narrow asymptotic band exhaust its series cap.
 IG_AX += [(1e6, 9.95e5), (1e8, 9.99e7)]
+# Cross-provider review: small shapes with tiny lower tails must not form P = 1 - Q.
+IG_AX += [(0.09, 1e-300), (0.05, 1e-100), (0.01, 1e-200)]
 IG_AP = [
     (a, p)
     for a in (0.01, 0.1, 0.5, 1.0, 2.0, 20.0, 200.0, 1000.0)
@@ -2634,6 +2636,7 @@ IG_AP = [
 IG_AP += [(a, p) for a in (0.5, 2.0, 200.0) for p in near(0.5, mp.mpf("1e-25"))]
 IG_AP += [(("dd", mp.mpf("2.3") + mp.mpf("1e-25")), p) for p in (0.1, 0.9)]
 IG_AP += [(2.0, 1e-310), (1e-310, 1e-310), (1e-310, 2e-311), (1e-100, 1e-100)]
+IG_AP += [(0.09, 1e-27), (0.05, 1e-5)]
 INCOMPLETE_GAMMA = {
     "gammainc": (2, IG_AX, gamma_ratio, sc.gammainc),
     "gammaincc": (2, IG_AX, lambda a, x: gamma_ratio(a, x, True), sc.gammaincc),
