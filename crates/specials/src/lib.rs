@@ -1045,8 +1045,9 @@ pub fn exp1<T: Real>(x: T) -> T {
 ///
 /// `-∞` at `x = 0` (and `-0`), `+∞` at `+∞` and on overflow near 716.36,
 /// `-0` at `-∞`, NaN for NaN. Ei has one real zero, at 0.3725…
-/// The `f64` kernel factors out the distance from the zero near 0.3725 and
-/// approximates the scaled factor `x e⁻ˣ Ei(x)` for `x > 40`.
+/// The `f64` kernel is within 2 ULP for `0 < x < 40` (fixed-degree polynomials: it factors out
+/// the distance from the zero near 0.3725, and `eˣ` above 1/2) and approximates the scaled
+/// factor `x e⁻ˣ Ei(x)` for `x >= 40`.
 ///
 /// # Examples
 ///
@@ -1097,7 +1098,9 @@ pub fn scaled_exp1<T: Real>(x: T) -> T {
 /// (xsf's kernel takes an `int`).
 /// At `n = 1` this evaluates the same function as [`exp1`]. For `2 <= n <= 50` and
 /// `x <= 1` the `f64` kernel evaluates xsf's power series with its leading terms in two
-/// words, within 2 ULP; xsf's binary64 sum loses up to 20 there.
+/// words, within 2 ULP; xsf's binary64 sum loses up to 20 there. For `2 <= n <= 10` and
+/// `1 < x < 32`, it evaluates generated fixed-degree polynomials for `e^x E_n(x)` to avoid the
+/// deep continued fraction in this range.
 ///
 /// # Examples
 ///

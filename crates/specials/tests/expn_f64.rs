@@ -51,3 +51,25 @@ fn power_series_matches_quadrature() {
     // logarithmic term; the kernel carries its leading terms in two words.
     check_quadrature(include_str!("data/expn_series_f64.csv"), |_| 2);
 }
+
+#[test]
+fn small_order_accuracy_regression() {
+    let mut failures = Vec::new();
+    for row in include_str!("data/expn_fast_f64.csv").lines() {
+        if row.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<_> = row.split(',').collect();
+        let n = fields[0].parse::<i64>().unwrap();
+        let x = f64::from_bits(u64::from_str_radix(fields[1], 16).unwrap());
+        let reference = f64::from_bits(u64::from_str_radix(fields[2], 16).unwrap());
+        let got = specials::expn(n, x);
+        let ulps = got.to_bits().abs_diff(reference.to_bits());
+        if ulps > 1 {
+            failures.push(format!(
+                "E_{n}({x:?}) = {got:?}, want {reference:?} ({ulps} ULP, at most 1)"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

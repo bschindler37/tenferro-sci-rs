@@ -6,8 +6,10 @@
 //! translation by SciPy developers (2024); the asymptotic expansion for large
 //! `n` (DLMF 8.20(ii)) and the subnormal handling are SciPy changes.
 //!
-//! For `2 <= n <= 50` and `x > 1` the contracted continued fraction from
-//! DLMF 8.19.17 is evaluated backward to limit accumulated roundoff.
+//! For `2 <= n <= 10` and `1 < x < 32`, generated fixed-degree polynomials approximate
+//! `e^x E_n(x)` on quarter-binade intervals (DLMF 8.19.2). Elsewhere, for `2 <= n <= 50` and
+//! `x > 1`, the contracted continued fraction from DLMF 8.19.17 is evaluated backward to limit
+//! accumulated roundoff.
 //!
 //! Deviation (accuracy): for `2 <= n <= 50` and `x <= 1` the power series (DLMF 8.19.8)
 //! is one polynomial in `-x` whose last Horner steps run in two words (see
@@ -28,7 +30,13 @@ use super::expint::exp1;
 use super::polevl::polevl;
 use super::two_word::{tw_add, tw_mul, tw_mul_f64, TwoWord};
 
+mod fast_tables;
+mod fraction_depth;
 mod series_tables;
+use fast_tables::{
+    FAST, FAST_BITS, FAST_END, FAST_MAX_ORDER, FAST_MIN_ORDER, FAST_SPLIT, FAST_TERMS,
+};
+use fraction_depth::DEPTH;
 use series_tables::{INV_FACT, PSI, RECIP, TERMS};
 
 const EXPN_NA: usize = 13;
@@ -180,47 +188,56 @@ fn expn_large_n(n: i64, x: f64) -> f64 {
     expfac * res
 }
 
-/// Denominator of the contracted continued fraction for `e^x E_n(x)`.
-fn expn_denominator(n: f64, x: f64) -> f64 {
-    let depth = if x <= 4.0 {
-        // The slowest convergence is near x = 1 at low orders.
-        let by_x: i32 = if x <= 1.5 {
-            96
-        } else if x <= 2.0 {
-            72
-        } else if x <= 3.0 {
-            60
-        } else {
-            44
-        };
-        let by_order = if n <= 5.0 {
-            96
-        } else if n <= 12.0 {
-            84
-        } else if n <= 24.0 {
-            52
-        } else {
-            34
-        };
-        by_x.min(by_order)
-    } else if x <= 16.0 {
-        32
-    } else if x <= 64.0 {
-        16
-    } else if x <= 400.0 {
-        8
-    } else {
-        5
-    };
+/// The contracted continued fraction for `e^x E_n(x)` as `(p_0, p_1)`, `e^x E_n(x) = p_1 / p_0`,
+/// for `2 <= n <= 50` and `1 < x <= -MINLOG`.
+fn expn_fraction(n: i64, x: f64) -> (f64, f64) {
+    // The depth by the quarter binade of x and the order: within 2^-58 of the limit
+    // (`expn/fraction_depth.rs`).
+    let bin = ((x.to_bits() >> 50) - (1023 << 2)) as usize;
+    let depth = DEPTH[bin][(n - 2) as usize];
+    let n = n as f64;
+    // f_(j-1) = b_(j-1) - a_j / f_j, started at f_depth = b_depth, is evaluated as the ratio
+    // f_j = p_j / p_(j+1) of p_(j-1) = b_(j-1) p_j - a_j p_(j+1): no division per term.
     let b0 = x + n;
     let mut j = f64::from(depth);
-    let mut f = b0 + 2.0 * j;
+    let mut next = 1.0;
+    let mut p = b0 + 2.0 * j;
     for _ in 0..depth {
         let a = j * (n + j - 1.0);
         j -= 1.0;
-        f = (b0 + 2.0 * j) - a / f;
+        let previous = (b0 + 2.0 * j) * p - a * next;
+        next = p;
+        p = previous;
     }
-    f
+    (p, next)
+}
+
+/// E_n(x) from the generated interpolant of e^x E_n(x) for low orders and `1 < x < 32`.
+#[inline(always)]
+fn expn_fast(n: i64, x: f64) -> f64 {
+    const SHIFT: u32 = 52 - FAST_BITS;
+    let bits = x.to_bits();
+    // The row is selected by the exponent and top significand bits; the subtraction is exact,
+    // and scaling by a power of two maps the quarter binade to [-1, 1].
+    let row_index = ((bits >> SHIFT) - (1023 << FAST_BITS)) as usize;
+    let row = &FAST[(n - FAST_MIN_ORDER) as usize][row_index];
+    let centre = f64::from_bits(((bits >> SHIFT) << SHIFT) | (1 << (SHIFT - 1)));
+    let scale = f64::from_bits((2047 + u64::from(FAST_BITS) - (bits >> 52)) << 52);
+    let t = (x - centre) * scale;
+
+    // The high-degree tail is evaluated normally. The final steps keep low words for the
+    // low-degree coefficients, which contribute most at the interval edges.
+    let split = FAST_TERMS - FAST_SPLIT;
+    let mut tail = row[0];
+    for &coefficient in &row[1..split] {
+        tail = tail * t + coefficient;
+    }
+    let mut scaled = (tail, 0.0);
+    for (i, &coefficient) in row[split..FAST_TERMS].iter().enumerate() {
+        let low = row[FAST_TERMS + i];
+        scaled = tw_add(tw_mul_f64(scaled, t), (coefficient, low));
+    }
+    (-x).exp() * (scaled.0 + scaled.1)
 }
 
 /// Eₙ(x): `+∞` at `x = 0` for `n < 2`, `0` where the result underflows, NaN for
@@ -262,12 +279,15 @@ pub(crate) fn expn(n: i64, x: f64) -> f64 {
 
     // Continued fraction, DLMF 8.19.17
     if x > 1.0 {
-        let denominator = expn_denominator(n as f64, x);
-        if x > MAXLOG {
-            return expn_mul_exp(1.0 / denominator, -x);
+        // Fixed-degree interpolation avoids the deep continued fraction for low orders at small x.
+        if (FAST_MIN_ORDER..=FAST_MAX_ORDER).contains(&n) && x < FAST_END {
+            return expn_fast(n, x);
         }
-        // One division instead of a reciprocal and a product saves a rounding.
-        return (-x).exp() / denominator;
+        let (p0, p1) = expn_fraction(n, x);
+        if x > MAXLOG {
+            return expn_mul_exp(p1 / p0, -x);
+        }
+        return (-x).exp() * p1 / p0;
     }
 
     // Power series for 2 <= n <= 50, DLMF 8.19.8.
