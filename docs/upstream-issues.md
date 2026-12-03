@@ -872,12 +872,44 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   wrapper).
 - **Upstream:** not reported (a draft is prepared, not posted).
 - **Here:** the `f64` recurrence repeats an infinite step on values scaled by `2^-64` (exact) and
-  scales back, so it is `-inf` only where `Y_n(x)` overflows. It refines results near tabulated
-  zeros through order 999 and uses Debye/Airy expansions for large orders, bounding work
-  independently of `n`. Arb checks around the overflow points for orders 2 through 1000 found no
+  scales back, so it is `-inf` only where `Y_n(x)` overflows. Next to its zeros through order 999
+  the result is refined (see the next entry), and Debye/Airy expansions for large orders bound
+  the work independently of `n`. Arb checks around the overflow points for orders 2 through 1000 found no
   finite/infinite-class mismatches. The `Df64` recurrence had the same defect in a narrower window
   (the product `(2j/x) Y_j` overflows first; `yn(1000, 373.53)` was `-inf`) and also rescales
   overflowing steps.
+
+## scipy/xsf: `yn(n, x)` loses its sign next to the zeros of `Y_n`, and its cost is unbounded in `n`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`), and the `f64` port before this fix.
+- **Cause:** the forward recurrence from `Y_0` and `Y_1` is accurate only in absolute terms (in
+  units of the amplitude `M_n = sqrt(J_n^2 + Y_n^2)`), so next to a zero of `Y_n` the result has
+  no correct digit and can have the wrong sign or be zero; it takes `n` steps for every `x`.
+- **Evidence** (Arb, python-flint 0.9.0, 2026-12-02 audit): `yn(3, 8.0975...)` (the double next
+  to the first zero of `Y_3`) was `0.0` for `-2.0e-17`; on 4,305 points next to zeros of orders
+  2 to 3000 the kernel had 14 sign failures; `yn(2^63, x)` did not finish.
+- **Here:** next to a zero (the recurrence result below `2^-8 |Y_(n-1)(x)|`) through order 999,
+  the result is recomputed by Debye's expansion where it applies, below `x = 40` by the Taylor
+  series of Bessel's equation about the nearest zero (a table of the 194 zeros below 41), and
+  above from Hankel's expansion and the recurrence in two words. From `n = 1000`, Debye's and
+  the Airy-type expansions (DLMF 10.19.3, 10.19.6, 10.20.4). The same 4,305 points: no sign
+  failures, at most 3.43 amplitude-ULP; `tests/yn_f64.rs`, `tests/yn_zero_f64.rs`.
+- **Upstream:** not reported.
+
+## scipy/xsf: `i0`, `i1`, `k0`, `k1` and their scaled forms are up to 14 ulp off
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/i0.h`, `i1.h`, `k0.h`, `k1.h`), and the `f64`
+  port before this fix.
+- **Cause:** Cephes' Chebyshev series (`chbevl`) are fitted for absolute error, and on `(0, 2]`
+  `K_0` and `K_1` are `chbevl(x^2 - 2) - ln(x/2) I_n(x)`, a difference that cancels on `[0.5, 2]`.
+- **Evidence** (Arb, 2026-12-02 audit; 12,920 `K` inputs per kernel, 19,413 `I`, 21,494 scaled
+  `I`): maxima `i0` 3.99, `i0e` 6.31, `i1` 14.35, `i1e` 9.70, `k0` 10.65, `k0e` 11.71, `k1` 5.58,
+  `k1e` 5.73 ulp; the best non-promoted library per function (Boost without promotion, GSL or
+  Julia) reaches 2.41 to 3.79 ulp there.
+- **Here:** kernels written independently from the DLMF (`xsf/i0.rs` and the others, tables by
+  `scripts/gen_ik_f64.py`): 1.70, 1.65, 3.02, 1.65, 2.27, 1.96, 2.11 and 1.76 ulp on the same
+  sets, within 2 ulp at every switch (`tests/ik_f64.rs`).
+- **Upstream:** not reported.
 
 ## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
 

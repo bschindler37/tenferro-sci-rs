@@ -9,7 +9,8 @@ use num_traits::{Float, FloatConst};
 /// Rational approximations such as Cephes' are fitted to one precision: their
 /// coefficients are good to about `f64::EPSILON` and no further. A wider type
 /// therefore cannot reuse them; it needs algorithms whose truncation follows
-/// the type's own epsilon (series, asymptotic expansions, recurrences).
+/// the type's own epsilon (series, asymptotic expansions, recurrences), or
+/// approximations generated for its precision.
 ///
 /// # Examples
 ///
@@ -23,11 +24,14 @@ use num_traits::{Float, FloatConst};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Strategy {
-    /// Evaluate in `f64` with the kernels ported from SciPy's xsf, and round
-    /// the result to the type. Results match SciPy to within a few ulp.
+    /// Evaluate in `f64` with the kernels ported from SciPy's xsf (some
+    /// replaced by more accurate or faster ones, documented per function),
+    /// and round the result to the type. Results match SciPy to within a few
+    /// ulp.
     F64Kernels,
-    /// Evaluate with the precision-adaptive algorithms, which truncate their
-    /// series at `Float::epsilon()` of the type.
+    /// Evaluate with the algorithms for the type's precision: series truncated
+    /// at `Float::epsilon()` of the type, and for some functions fixed
+    /// polynomials and tables generated to `2^-106` (documented per function).
     Adaptive,
 }
 
