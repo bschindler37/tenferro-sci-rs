@@ -188,11 +188,10 @@ cases:
   `cn = 7.899e-6`, `dn = 8.508e-6`, `ph = 10.9956`. `ellipj(1000, 0.99999999999)` and
   `ellipj(1e5, 1.0)` give NaN (true `sn = -0.99999999985` and `1`).
 - **Upstream:** not reported.
-- **Here:** the `f64` path is the faithful port, so it has the same values;
-  `tests/reference.rs` does not compare `f64` with mpmath for these
-  arguments (`ellipj_expansion_valid`). The `Df64` path uses the AGM
-  descent for every `m < 1` and the closed forms at `m = 1`, and is checked at
-  these points.
+- **Here:** not ported. Both paths use the AGM descent for every `m < 1` and
+  the closed forms `sn = tanh u`, `cn = dn = sech u` at `m = 1`, which are
+  correct at these points and for `|u| > 710`; `tests/reference.rs` compares
+  them with mpmath there.
 
 ## scipy/xsf: `elliprj` is NaN for one huge `x`, `y` or `z`
 
@@ -299,6 +298,9 @@ cases:
   against mpmath in `tests/data/{sindg,cosdg,tandg,cotdg}.csv` with a
   tolerance that grows with the condition number of `tan`
   (`tests/elementary.rs`, `f64_tolerance`), and `Df64` is checked to 1e-30.
+  The port also reduces every finite argument modulo 360° exactly, so it
+  returns the value past xsf's `1e14` cutoff instead of 0 (`cosdg(1e20) =
+  0.17364817766693036`); `±∞` still returns 0.
 
 ## scipy/xsf: `cotdg(x)` is `±inf` for `0 < |x| < 1e-14`
 
