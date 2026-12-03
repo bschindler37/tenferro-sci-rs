@@ -1155,10 +1155,11 @@ pub fn cospi<T: Real>(x: T) -> T {
 
 /// sin(x°), the sine of an angle in degrees (`scipy.special.sindg`).
 ///
-/// The argument is reduced exactly, so multiples of 90° give exact `0` and
-/// `±1`, unlike `x.to_radians().sin()`. `sindg(±0) = ±0`. For
-/// `|x| > 1e14` the result is `0` (no fractional degrees are left; SciPy
-/// returns 0 there too, also for `±∞`). NaN for NaN.
+/// The argument is reduced exactly modulo 360° for every finite `x` (`fmod`
+/// is exact in binary floating point), so multiples of 90° give exact `0` and
+/// `±1`, unlike `x.to_radians().sin()`, and large arguments such as `1e20`
+/// keep their angle. `sindg(±0) = ±0`; `±∞` gives `0` and NaN gives NaN (as
+/// SciPy). For finite `|x| > 1e14` this differs from SciPy, which returns 0.
 ///
 /// # Examples
 ///
@@ -1178,8 +1179,7 @@ pub fn sindg<T: Real>(x: T) -> T {
 
 /// cos(x°), the cosine of an angle in degrees (`scipy.special.cosdg`).
 ///
-/// Reduced exactly as [`sindg`]; `0` for `|x| > 1e14` and `±∞` (as SciPy);
-/// NaN for NaN.
+/// Reduced exactly as [`sindg`]; `0` for `±∞`, NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1200,8 +1200,8 @@ pub fn cosdg<T: Real>(x: T) -> T {
 ///
 /// Exact `±0` at multiples of 180°, `±1` at odd multiples of 45° and `±∞` at
 /// odd multiples of 90°, signed as in SciPy (`tandg(90) = +∞`,
-/// `tandg(270) = -∞`, `tandg(540) = -0`); `0` for `|x| > 1e14` and `±∞`
-/// (as SciPy); NaN for NaN.
+/// `tandg(270) = -∞`, `tandg(540) = -0`); reduced modulo 360° for every finite
+/// `x`; `0` for `±∞`; NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1222,8 +1222,8 @@ pub fn tandg<T: Real>(x: T) -> T {
 /// cot(x°), the cotangent of an angle in degrees (`scipy.special.cotdg`).
 ///
 /// `±∞` at multiples of 180° (`cotdg(0) = +∞`, `cotdg(-0) = -∞`), exact `±0`
-/// at odd multiples of 90°, signed as in SciPy; `0` for `|x| > 1e14` and `±∞`
-/// (as SciPy); NaN for NaN.
+/// at odd multiples of 90°, signed as in SciPy; reduced modulo 360° for every
+/// finite `x`; `0` for `±∞`; NaN for NaN.
 ///
 /// # Examples
 ///

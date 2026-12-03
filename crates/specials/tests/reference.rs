@@ -152,7 +152,10 @@ fn scipy_comparable(name: &str, a: &[f64]) -> bool {
         "binom" => a[1] <= 1e8 * a[0].abs(),
         "stirling2" => a[0] <= 50.0,
         // SciPy 1.16.3 returns NaN for a negative parameter (added to xsf later).
-        "ellipj_sn" | "ellipj_cn" | "ellipj_dn" | "ellipj_ph" => a[1] >= 0.0,
+        // Close to m = 1 it evaluates the m = 1 formulas instead of the AGM
+        // (xsf's `LOSSTH`-style cutoff), which is wrong once the expansion in
+        // 1 - m is invalid; see tensor4all/tenferro-sci-rs#62.
+        "ellipj_sn" | "ellipj_cn" | "ellipj_dn" | "ellipj_ph" => a[1] >= 0.0 && a[1] < 0.9999999999,
         // gh-467: SciPy 1.16.3 returns NaN or -inf when y z underflows with x = 0 or subnormal.
         "elliprf" => {
             let mut v = [a[0], a[1], a[2]];
@@ -161,17 +164,6 @@ fn scipy_comparable(name: &str, a: &[f64]) -> bool {
         }
         _ => true,
     }
-}
-
-/// False where xsf's `f64` `ellipj` for `m >= 0.9999999999` is outside the
-/// validity of its expansion in `1 - m`: `cosh(u)` overflows for `|u| > 710`
-/// (NaN), and the expansion needs `(1 - m) e^(2|u|)` small (the Cephes
-/// header: "the approximation applies only for phi < pi/2"). See
-/// `docs/upstream-issues.md`.
-fn ellipj_expansion_valid(name: &str, a: &[f64]) -> bool {
-    !name.starts_with("ellipj_")
-        || a[1] < 0.9999999999
-        || (a[0].abs() <= 700.0 && (1.0 - a[1]) * (2.0 * a[0].abs()).exp() <= 1e-3)
 }
 
 /// The error criterion of an `f64` Jacobi function: relative `tol`, or an
@@ -189,19 +181,17 @@ fn f64_matches_mpmath_and_scipy() {
             let a: Vec<f64> = r.args_as();
             let got = eval(name, &a);
             let tol_mp = f64_tolerance(name, &a, tol_mp);
-            if ellipj_expansion_valid(name, &a) {
-                let e = error(
-                    got,
-                    r.reference,
-                    f64_floor(name, &a, r.reference.0, tol_mp, floor),
-                );
-                assert!(
-                    e <= tol_mp,
-                    "{name}{a:?} (line {}): got {got:e}, mpmath {:?}, err {e:e}",
-                    r.line,
-                    r.reference
-                );
-            }
+            let e = error(
+                got,
+                r.reference,
+                f64_floor(name, &a, r.reference.0, tol_mp, floor),
+            );
+            assert!(
+                e <= tol_mp,
+                "{name}{a:?} (line {}): got {got:e}, mpmath {:?}, err {e:e}",
+                r.line,
+                r.reference
+            );
             // digammainv and gen_harmonic are not in SciPy 1.16.3 (no value).
             if let Some(s) = r.scipy.filter(|_| scipy_comparable(name, &a)) {
                 let e = error(got, (s, 0.0), f64_floor(name, &a, s, tol_sp, floor));
