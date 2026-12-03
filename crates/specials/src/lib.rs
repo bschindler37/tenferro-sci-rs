@@ -1191,8 +1191,10 @@ pub fn shichi<T: Real>(x: T) -> (T, T) {
 /// for real `x >= 0` (`scipy.special.spence`, DLMF 25.12.1).
 ///
 /// `spence(0) = π²/6`, `spence(1) = 0`, decreasing to `-∞` as `x → ∞`; `Df64` returns
-/// `spence(+∞) = -∞`, while the `f64` kernel (xsf's Cephes `spence`) returns NaN there. NaN
-/// for `x < 0` (the function is complex there) and for NaN.
+/// `spence(+∞) = -∞`, while the `f64` kernel returns NaN there (as xsf's Cephes `spence`). NaN
+/// for `x < 0` (the function is complex there) and for NaN. The `f64` kernel is written from
+/// DLMF 25.12 in place of xsf's Cephes kernel (up to 21 ulp off next to its switches) and is
+/// within 3 ulp of the correctly rounded value (Arb: 1.92 ulp).
 ///
 /// # Examples
 ///
@@ -1226,7 +1228,9 @@ pub fn spence<T: Real>(x: T) -> T {
 /// SciPy 1.16.3's complex `lambertw` gives NaN, reported as scipy/scipy#24770). `Df64`
 /// compares exactly and returns NaN for it. Next to the branch point the `f64` kernel takes
 /// `-1/e` in two words, where xsf's one word made `W₀(-0.3678794411714423)` wrong by 1.9e7 ulp
-/// (`docs/upstream-issues.md`); it is within 4 ulp there.
+/// (`docs/upstream-issues.md`). The `f64` kernel replaces most of xsf's approximation (up to
+/// 24 ulp off) by tables generated from DLMF 4.13 and is within 2 ulp of the correctly rounded
+/// value on both branches (Arb: 0.73 ulp for `W₀`, 1.15 for `W₋₁`).
 ///
 /// # Examples
 ///

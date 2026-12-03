@@ -734,10 +734,9 @@ cases:
   the exact, complex, value rounds to `-1`), and SciPy 1.16.3's complex path NaN (reported as
   scipy/scipy#24770, open).
 - **Upstream:** not reported.
-- **Here:** `xsf::lambertw::branch_sqrt` subtracts the low word of `-1/e` where `z - z0 < 2^-8`
-  (`W_0`) or `2^-9` (`W_-1`), the ranges where xsf's error exceeds the approximation's own (at
-  most 3.3 ulp with the exact variable, against xsf's 4.2 ulp up to 1.9e7); above them the result
-  is xsf's bit for bit. `lambertw(z0, k)` is `-1` on both branches, as documented
+- **Here:** `xsf::lambertw::branch_sqrt` subtracts the low word of `-1/e`; next to the branch
+  point the `f64` kernel no longer uses xsf's approximation (see the entry on the accuracy of
+  `lambertw` and `spence` below). `lambertw(z0, k)` is `-1` on both branches, as documented
   (`tests/expint_findings.rs`).
 
 ## scipy/xsf: the real `lambertw` is 1.4e-15 off an xsref row with tolerance 0, and `sici` has a dead branch
@@ -1236,3 +1235,22 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** the `f64` kernel evaluates fixed-degree polynomials on `(0, 40)`
   (`xsf/expint.rs`), within 2 ULP; `tests/expi_f64.rs` (`positive_ei_below_40_within_2_ulp`).
 - **Upstream:** not reported.
+
+## scipy/xsf: the real `lambertw` is up to 24 ulp off, and Cephes `spence` up to 21 ulp
+
+- **Affects:** xsf `31177fd9` (`include/xsf/lambertw.h`, the real `lambertw(double, long,
+  double)`; `include/xsf/cephes/spence.h`) and SciPy 1.16.3, which call them.
+- **Evidence** (Arb at 384 bits, python-flint 0.9.0; tenferro-sci-benchmark
+  `extern/diagnostics/audit-fix-lambertw-spence-10-20261202`, 2026-12-02): `W_0` is up to
+  19.2 ulp off on 34,814 points (24 next to `|z| = 0.055`, where the series meets Fukushima's
+  rationals; 9.5 on `[-0.3, 100]`), `W_-1` up to 5.6 ulp; `spence` up to 19.6 ulp next to its
+  switches at `x = 1/2` and `x = 2` (the reflection and inversion formulas add terms of opposite
+  sign there). The rationals themselves are within about 1.3 ulp of `W` in exact arithmetic
+  (with the binary64 coefficients); evaluating them as a quotient of two degree-7 polynomials
+  adds 2 to 3.5 ulp, and the variable `sqrt(z + 1/e)` carries the rounding of `z + 1/e` into
+  `W_0` with a factor of up to 15 next to `z = 0`.
+- **Upstream:** not reported.
+- **Here:** `xsf/lambertw.rs` takes generated tables (`scripts/gen_lambertw_kernel_f64.py`) below
+  `z = 2^20` and a Newton step from xsf's value above, within 2 ulp (Arb: 0.73
+  for `W_0`, 1.15 for `W_-1`); `xsf/spence.rs` is written from DLMF 25.12 and is within 1.92
+  ulp (`tests/lambertw_spence_f64.rs`).
