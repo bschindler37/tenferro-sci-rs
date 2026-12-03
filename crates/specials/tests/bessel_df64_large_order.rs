@@ -1,6 +1,7 @@
 //! Large-order double-double `K_n` and `Y_n` against direct mpmath values and independent
 //! 600-bit evaluations of the DLMF Debye/Airy expansions. Rows include the `n=1000` dispatch,
-//! the `n=16384` Airy switch, a subnormal K result, and orders through `i64::MIN`. The K
+//! the `n=16384` Airy switch, a subnormal K result, `Y_n` up to `f64::MAX`, and orders through
+//! `i64::MIN`. The K
 //! allowance is `(3.5 |n| + 40) 2^-106 |K_n| + 2^-1074`, accounting for the low word's subnormal
 //! spacing; the Y allowance is `(4 |n| + 128) 2^-106 M_n`, with `M_n = sqrt(J_n^2 + Y_n^2)`.
 
@@ -65,6 +66,19 @@ fn extreme_orders_finish_with_the_expected_range_class() {
     let huge = Df64::from(1.0e300);
     assert_eq!(kn(i64::MAX, huge), Df64::from(0.0));
     assert_eq!(kn(i64::MIN, huge), Df64::from(0.0));
+
+    // K_n(x) overflows for n >= 1000 and x below 1 (K_1000(1) is about 1e2563).
+    for n in [1000, 5000, i64::MAX] {
+        for x in [
+            f64::from_bits(1),
+            f64::from_bits(3),
+            f64::MIN_POSITIVE,
+            1e-300,
+        ] {
+            let got = kn(n, Df64::from(x));
+            assert!(got.hi() == f64::INFINITY, "kn({n}, {x:e}) = {got:?}");
+        }
+    }
 }
 
 #[cfg(not(feature = "xprec"))]

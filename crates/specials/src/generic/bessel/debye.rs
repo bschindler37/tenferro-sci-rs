@@ -315,6 +315,11 @@ pub(super) fn kn_debye<T: Real>(n: u64, x: T) -> T {
             // `x > 1e150 n`: `K_n(x) < exp(-x) = 0`.
             return T::zero();
         }
+        if z.approx_f64() < 1e-150 {
+            // `x < 1e-150 n < 1` (`n < 2^63`): `K_n(x) > K_1000(1)`, about 1e2563, overflows.
+            // Here `z z0` would underflow and `asinh(a / (z z0))` give NaN.
+            return T::infinity();
+        }
         let zc = &ETA_CENTRES[0];
         let z0 = T::from_dd(zc.z[0], zc.z[1]);
         let d = div(x - nn * z0, nn);
@@ -490,11 +495,14 @@ fn yn_debye_below<T: Real>(n: u64, x: T) -> T {
 fn yn_debye_above<T: Real>(n: u64, x: T) -> T {
     let nn = order::<T>(n);
     let xf = x.approx_f64();
-    let ww = if xf > 2.0_f64.powi(500) {
+    // Above 2^500, `W = x s` with `r = n/x` and `s = sqrt(1 - r^2)`, so that neither `x^2` nor
+    // `x + W` (in the phase) overflows.
+    let (ww, huge) = if xf > 2.0_f64.powi(500) {
         let r = div(nn, x);
-        x * ((T::one() - r) * (T::one() + r)).sqrt()
+        let s = ((T::one() - r) * (T::one() + r)).sqrt();
+        (x * s, Some((r, s)))
     } else {
-        sqrt((x - nn) * (x + nn))
+        (sqrt((x - nn) * (x + nn)), None)
     };
     let wf = ww.approx_f64();
     let nf = n as f64;
@@ -503,9 +511,12 @@ fn yn_debye_above<T: Real>(n: u64, x: T) -> T {
         let sp = div(ww, nn);
         reduce_2pi(nn * odd_tail(sp, true))
     } else {
-        // n (tan β - β) = x - n π/2 + (n atan(n/W) - n^2/(x + W)).
-        let r = div(nn, ww);
-        let corr = nn * r.atan() - div(nn * nn, x + ww);
+        // n (tan β - β) = x - n π/2 + (n atan(n/W) - n^2/(x + W)), with
+        // n^2/(x + W) = n r/(1 + s) above 2^500.
+        let corr = match huge {
+            Some((r, s)) => nn * div(r, s).atan() - div(nn * r, T::one() + s),
+            None => nn * div(nn, ww).atan() - div(nn * nn, x + ww),
+        };
         let quarter = k::<T>((n % 4) as f64) * T::FRAC_PI_2();
         reduce_2pi(x) + reduce_2pi(corr) - quarter
     };
