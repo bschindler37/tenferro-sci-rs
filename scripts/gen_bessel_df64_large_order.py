@@ -455,6 +455,13 @@ def fixture():
         for multiple in (-3, -2, 0, 2, 3):
             add("Y", n, n, mp.mpf(n) + multiple * mp.root(n, 3), True)
 
+    # Y at the top of the f64 range, where x + sqrt(x^2 - n^2) overflows (direct mpmath values;
+    # Arb agrees to 1e-30 relative).
+    for n in (1000, 10**6):
+        for x in (float.fromhex("0x1.fffffffffffffp+1023"), float.fromhex("0x1.fffffffffffffp+1022"),
+                  2.0**1000):
+            add("Y", n, n, mp.mpf(x), True)
+
     # Keep the subcritical Y_1000 row from the general findings regression under Arb too.
     add("Y", 1000, 1000, mp.mpf(float.fromhex("0x1.75e73a4cf9f89p+8")), True)
 
