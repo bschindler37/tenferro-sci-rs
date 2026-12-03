@@ -1080,13 +1080,16 @@ fn tol_f64(f: &str, n: i64) -> f64 {
     }
 }
 
-/// The `Df64` relative tolerance: the mapping table of `lib.rs` (1e-30 for `K`, 2e-29 for `Y`,
-/// `kn` as stated there). For `yn`, 2e-29 is stricter than the documented
-/// `(4 abs(n) + 128) 2^-106 M_n(x)` at these rows (`x` below `n`, where `M_n` is within 16 % of
-/// `abs(Y_n)`, or `n <= 1`) and holds there.
+/// The `Df64` relative tolerance for the findings table. For subcritical `yn` rows at
+/// `abs(n) >= 1000`, use the public `(4 abs(n) + 128) 2^-106 M_n(x)` bound, with
+/// `M_n(x) <= 1.16 abs(Y_n(x))` for `x <= abs(n)`; the ordinary-row floor remains `2e-29`.
 #[cfg(feature = "xprec")]
-fn tol_df64(f: &str, n: i64) -> f64 {
+fn tol_df64(f: &str, n: i64, x: f64) -> f64 {
     match f {
+        "yn" if n.unsigned_abs() >= 1000 && x <= n.unsigned_abs() as f64 => {
+            let n = n.unsigned_abs() as f64;
+            (2e-29_f64).max((4.0 * n + 128.0) * 2.0_f64.powi(-106) * 1.16)
+        }
         "y0" | "y1" | "yn" => 2e-29,
         "kn" => kn_df64_tol(n.unsigned_abs() as f64),
         _ => 1e-30,
@@ -1145,7 +1148,7 @@ fn df64_matches_arb_at_the_second_benchmark_findings() {
             let want = Df64::new_full(hi, rlo);
             // Below about 1e-292 the low word of the result is subnormal: an absolute 2^-1074.
             let err = (got - want).abs().hi();
-            err <= tol_df64(f, n) * hi.abs() + f64::from_bits(1)
+            err <= tol_df64(f, n, x) * hi.abs() + f64::from_bits(1)
         };
         if !ok {
             failures.push(format!(
