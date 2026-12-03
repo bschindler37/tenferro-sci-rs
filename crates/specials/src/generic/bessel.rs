@@ -1,14 +1,18 @@
 //! Bessel functions of integer order, precision-adaptive (#12).
 //!
 //! Written independently from the formulas of the NIST Digital Library of
-//! Mathematical Functions (DLMF), chapter 10; nothing is translated from xsf
-//! and no rational or Chebyshev approximation is used. Every series is
-//! truncated at `Float::epsilon()` of the scalar type. The functions are
-//! evaluated by:
+//! Mathematical Functions (DLMF), chapter 10; nothing is translated from xsf.
+//! `J` and `Y` truncate every series at `Float::epsilon()` of the scalar type;
+//! `I_0`, `I_1`, `K_0` and `K_1` evaluate fixed polynomials whose coefficients
+//! are rounded to two words (`ik_tables.rs`, generated and checked against Arb
+//! by `scripts/gen_bessel_ik_df64.py`), so they are double-double kernels. The
+//! functions are evaluated by:
 //!
-//! * **Power series** (DLMF 10.2.2, 10.8.1, 10.25.2, 10.31.1) for `J`, `Y`
-//!   with `|x| <= 2` and for `K` with `x <= 1` (no cancellation there), and
-//!   for `I` with `|x| <= 40` (all terms positive).
+//! * **Power series** (DLMF 10.2.2, 10.8.1, 10.25.2, 10.31.1-2) for `J`, `Y`
+//!   with `|x| <= 2`, for `K` with `x <= 1` (no cancellation there) and for
+//!   `I` with `|x| <= 4` (all terms positive). For `I` and `K` the exact
+//!   coefficients are tabled and the number of terms is chosen by `z = x²/4`;
+//!   the terms below `2^-56` of the sum are added in `f64`.
 //! * **Miller's backward recurrence** for `J` with `2 < |x| <= 40` (DLMF
 //!   §10.74), normalised by the identity `J_0 + 2 Σ J_2k = 1`, and
 //!   Neumann's series for `Y_0` (Abramowitz & Stegun 9.1.88,
@@ -20,22 +24,24 @@
 //!   `Y_1 = (2/π) [-J_0/x + (ln(x/2) + γ - 1) J_1 - Σ_{k≥1} (-1)^k (1/k + 1/(k+1)) J_(2k+1)]`.
 //!   The sums have terms of the size of the result and no cancellation beyond
 //!   a factor of a few.
-//! * **The trapezoidal rule** for `K_0` and `K_1` with `1 < x <= 40`, on
-//!   DLMF 10.32.9, `e^x K_ν(x) = ∫_0^∞ exp(-x (cosh t - 1)) cosh(νt) dt`: the
-//!   integrand is even, entire and positive, so the rule with step
-//!   `h = π²/(x + 85)` converges geometrically (the error is `e^(-π²/h + x)`,
-//!   below `1e-37`) and every term is positive.
+//! * **Chebyshev interpolants** of `exp(x) K_ν(x)` for `1 < x <= 40` and of
+//!   `exp(-x) I_ν(x)` for `4 < |x| <= 40` (`ν = 0, 1`): four pieces per octave,
+//!   degree 22 to 27 in `s = (x - c)/h` on `[-1, 1]`, within `2^-113` before the
+//!   coefficients are rounded to two words (the high-order ones, below `2^-56`
+//!   of the value, to one).
 //! * **Hankel's asymptotic expansions** (DLMF 10.17.3, 10.40.1, 10.40.2) for
-//!   `x > 40`, where the smallest term, about `e^(-2x)`, is below `1e-34`. The
+//!   `x > 40`, where the smallest term, about `e^(-2x)`, is below `1e-34` (for
+//!   `I` and `K` with the tabled `a_k(ν)` and a number of terms chosen by `x`). The
 //!   phase `x - (ν/2 + 1/4) π` of `J` and `Y` is reduced modulo `2π` exactly
 //!   (Payne–Hanek, from the bits of `1/(2π)`; `reduce.rs`), so the result is
 //!   accurate for every finite `x`.
 //! * **Recurrences in the order** (DLMF 10.6.1, 10.29.1): `K_n` upward from
 //!   `K_0` and `K_1` (stable: all terms positive) and `Y_n` upward from `Y_0`
 //!   and `Y_1` (stable: `Y_n` is the dominant solution). The `K_n` recurrence
-//!   runs on `exp(x) K_j(x)` with a separate binary exponent and applies
-//!   `exp(-x)` at the end as `2^-q exp(-r)`, so it neither overflows nor
-//!   underflows while `K_n(x)` is in range.
+//!   runs on `exp(x) K_j(x)` (on `K_j(x)` for `x <= 1`) with a separate binary
+//!   exponent and applies `exp(-x)` at the end as `2^-q exp(-r)`, so it neither
+//!   overflows nor underflows while `K_n(x)` is in range; `K_0` and `K_1` start
+//!   it together (one `ln`, one piece, interleaved polynomials).
 //!
 //! `ln(x/2)` is `ln x - ln 2` where the half of `x` is inexact (one of its
 //! words an odd multiple of `2^-1074`: the high word below `2^-1021`, or the
@@ -53,6 +59,12 @@
 //! overflowing quantities use the helpers `mul`, `div` and `add` of the parent
 //! module (xprec returns NaN where a double-double product overflows).
 
+mod debye;
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
+mod ik_tables;
+#[allow(clippy::excessive_precision, clippy::approx_constant)]
+mod large_order;
+
 use super::reduce::reduce_2pi;
 use super::tables::EULER_GAMMA;
 use super::{add, div, div_tiny, ln, mul, sqrt};
@@ -62,11 +74,17 @@ use crate::real::{c, k, Real};
 const SERIES_JY: f64 = 2.0;
 /// `K` uses the power series up to this `x`.
 const SERIES_K: f64 = 1.0;
+/// `I` uses the power series up to this `x`, then the polynomial pieces up to `ASYMPTOTIC`.
+const I_SERIES: f64 = 4.0;
 /// Hankel's expansions and the unscaled/scaled switch start above this `|x|`
 /// (the power series of `I` and the Miller recurrence end here).
 const ASYMPTOTIC: f64 = 40.0;
 /// `I` overflows above this `x` (`I_0(713.9869...)` is the largest `f64`).
 const I_OVERFLOW: f64 = 720.0;
+/// `kn` evaluates Debye's expansion from this order on (`debye.rs`).
+const KN_DEBYE: u64 = 1000;
+/// `yn` evaluates Debye's and the Airy-type expansions from this order on (`debye.rs`).
+const YN_LARGE: u64 = 1000;
 /// `K` is below the smallest subnormal above this `x`.
 const K_UNDERFLOW: f64 = 760.0;
 
@@ -279,23 +297,131 @@ fn jy_hankel<T: Real>(nu: i64, x: T) -> (T, T) {
     (amp * (p * co - q * s), amp * (p * s + q * co))
 }
 
-/// `Σ (±1)^k t_k` of Hankel's expansion for `ν`: `+1` is the `K` series,
-/// `-1` the `I` series.
-fn hankel_sum<T: Real>(nu: i64, x: T, alternating: bool) -> T {
-    let mut sum = T::zero();
-    hankel_terms(nu, x, |i, t| {
-        sum = if alternating && i % 2 == 1 {
-            sum - t
-        } else {
-            sum + t
-        };
-    });
-    sum
+// ---------------------------------------------------------------------------
+// I and K: fixed polynomials (`ik_tables.rs`, scripts/gen_bessel_ik_df64.py).
+// ---------------------------------------------------------------------------
+
+/// `Σ_k a_k s^k` with `a_0 .. a_(D-1)` (`head`) in two words and `a_(D+i) = tail(i)`,
+/// `i < tail_len`, in one word (its terms are below `2^-56` of the result: summed in `f64`
+/// with the high word of `s^2`), as `E(s^2) + s O(s^2)`: two independent Horner chains, whose
+/// two-word steps overlap.
+#[inline]
+fn horner_eo<T: Real>(
+    head: &[(f64, f64)],
+    tail_len: usize,
+    tail: impl Fn(usize) -> f64,
+    s: T,
+) -> T {
+    let d = head.len();
+    let u = s * s;
+    let uf = u.approx_f64();
+    let mut t = [0.0_f64; 2];
+    for g in (d..d + tail_len).rev() {
+        t[g & 1] = t[g & 1] * uf + tail(g - d);
+    }
+    let mut acc = [k::<T>(t[0]), k::<T>(t[1])];
+    for g in (0..d).rev() {
+        acc[g & 1] = acc[g & 1] * u + c::<T>(head[g]);
+    }
+    acc[0] + s * acc[1]
 }
 
-// ---------------------------------------------------------------------------
-// I and K.
-// ---------------------------------------------------------------------------
+/// Two polynomials (`head`, `tail`) of the form of [`horner_eo`] in the same `y`, each by
+/// Horner's rule, with their two-word steps interleaved.
+#[inline]
+fn horner_split2<T: Real, A, B>(a: (&[(f64, f64)], A), b: (&[(f64, f64)], B), y: T) -> (T, T)
+where
+    A: DoubleEndedIterator<Item = f64>,
+    B: DoubleEndedIterator<Item = f64>,
+{
+    let yf = y.approx_f64();
+    let (mut ta, mut tb) = (0.0, 0.0);
+    for t in a.1.rev() {
+        ta = ta * yf + t;
+    }
+    for t in b.1.rev() {
+        tb = tb * yf + t;
+    }
+    let (mut pa, mut pb) = (k::<T>(ta), k::<T>(tb));
+    for i in (0..a.0.len().max(b.0.len())).rev() {
+        if let Some(&cf) = a.0.get(i) {
+            pa = pa * y + c::<T>(cf);
+        }
+        if let Some(&cf) = b.0.get(i) {
+            pb = pb * y + c::<T>(cf);
+        }
+    }
+    (pa, pb)
+}
+
+/// `Σ_(k<=N) a_k y^k` of a two-word table, with the terms from `D` on in one word.
+#[inline]
+fn horner_cut<T: Real>(table: &[(f64, f64)], (d, n): (usize, usize), y: T) -> T {
+    horner_eo(&table[..d], n + 1 - d, |i| table[d + i].0, y)
+}
+
+/// The cut `(D, N)` of the first `(Z, D, N)` with `z <= Z` (the last one beyond).
+#[inline]
+fn cut_below(cuts: &[(f64, usize, usize)], z: f64) -> (usize, usize) {
+    let cut = cuts
+        .iter()
+        .find(|c| z <= c.0)
+        .unwrap_or(&cuts[cuts.len() - 1]);
+    (cut.1, cut.2)
+}
+
+/// A two-word coefficient table and its cuts `(bound, D, N)`.
+type Series<'a> = (&'a [(f64, f64)], &'a [(f64, usize, usize)]);
+
+/// Two power series at the same `z`, by [`horner_split2`].
+fn series_pair<T: Real>(a: Series<'_>, b: Series<'_>, z: T) -> (T, T) {
+    let zf = z.approx_f64();
+    let (da, na) = cut_below(a.1, zf);
+    let (db, nb) = cut_below(b.1, zf);
+    let (ta, tb) = (&a.0[da..=na], &b.0[db..=nb]);
+    horner_split2(
+        (&a.0[..da], ta.iter().map(|w| w.0)),
+        (&b.0[..db], tb.iter().map(|w| w.0)),
+        z,
+    )
+}
+
+/// `Σ z^k/(k!)^2 = I_0(x)` (`nu = 0`) or `Σ z^k/(k!(k+1)!) = 2 I_1(x)/x` for `z = x^2/4 <= 4`.
+fn i_series<T: Real>(nu: i64, z: T) -> T {
+    let zf = z.approx_f64();
+    if nu == 0 {
+        horner_cut(&ik_tables::SERIES_I0, cut_below(&ik_tables::CUTS_I0, zf), z)
+    } else {
+        horner_cut(&ik_tables::SERIES_I1, cut_below(&ik_tables::CUTS_I1, zf), z)
+    }
+}
+
+/// The polynomial piece of `x` (`[2^e (1 + m/4), 2^e (1 + (m+1)/4)]`, from octave `first`) at
+/// `s = (x - c) inv_hw`, `|s| <= 1`.
+#[inline]
+fn piece_value<T: Real>(pieces: &[ik_tables::Piece], first: i64, x: T) -> T {
+    let bits = x.approx_f64().to_bits();
+    let e = ((bits >> 52) & 0x7ff) as i64 - 1023;
+    let m = ((bits >> 50) & 3) as i64;
+    let i = ((e - first) * 4 + m).clamp(0, pieces.len() as i64 - 1) as usize;
+    let p = &pieces[i];
+    let s = (x - k::<T>(p.c)) * k::<T>(p.inv_hw);
+    horner_eo(p.head, p.tail.len(), |i| p.tail[i], s)
+}
+
+/// `Σ (±1)^k a_k(ν)/x^k` of Hankel's expansion (DLMF 10.40.1-2) for `x > 40`: `+1` is the
+/// `K` series, `-1` the `I` series.
+fn hankel_sum<T: Real>(nu: i64, x: T, alternating: bool) -> T {
+    let (table, cuts): Series<'_> = if nu == 0 {
+        (&ik_tables::HANKEL_0, &ik_tables::HANKEL_CUTS_0)
+    } else {
+        (&ik_tables::HANKEL_1, &ik_tables::HANKEL_CUTS_1)
+    };
+    let xf = x.approx_f64();
+    let cut = cuts.iter().rev().find(|c| xf >= c.0).unwrap_or(&cuts[0]);
+    let y = div(T::one(), x);
+    horner_cut(table, (cut.1, cut.2), if alternating { -y } else { y })
+}
 
 /// `e^(x/2) v e^(x/2)`, overflowing to `+inf`.
 fn times_exp<T: Real>(v: T, x: T) -> T {
@@ -303,16 +429,28 @@ fn times_exp<T: Real>(v: T, x: T) -> T {
     mul(mul(v, e), e)
 }
 
+/// `I_ν(x)` for `0 <= x <= 4`, `ν = 0` or `1`.
+fn i_small<T: Real>(nu: i64, x: T) -> T {
+    let s = i_series(nu, x * x * k(0.25));
+    if nu == 0 {
+        s
+    } else {
+        x * k(0.5) * s
+    }
+}
+
 /// `exp(-x) I_ν(x)` for `x >= 0`, `ν = 0` or `1`.
 fn i_scaled<T: Real>(nu: i64, x: T) -> T {
-    if x.approx_f64() <= ASYMPTOTIC {
-        let z = x * x * k(0.25);
-        let v = if nu == 0 {
-            series0(z, false, false).0
+    let xf = x.approx_f64();
+    if xf <= I_SERIES {
+        i_small(nu, x) * (-x).exp()
+    } else if xf <= ASYMPTOTIC {
+        let pieces: &[_] = if nu == 0 {
+            &ik_tables::I0_PIECES
         } else {
-            x * k(0.5) * series1(z, false, false).0
+            &ik_tables::I1_PIECES
         };
-        v * (-x).exp()
+        piece_value(pieces, 2, x)
     } else {
         // exp(-x) I_ν(x) = S / sqrt(2π x), S = Σ (-1)^k a_k(ν)/x^k (DLMF 10.40.1).
         let s = hankel_sum(nu, x, true);
@@ -323,13 +461,10 @@ fn i_scaled<T: Real>(nu: i64, x: T) -> T {
 /// `I_ν(x)` for `x >= 0`, `ν = 0` or `1`.
 fn i_plain<T: Real>(nu: i64, x: T) -> T {
     let xf = x.approx_f64();
-    if xf <= ASYMPTOTIC {
-        let z = x * x * k(0.25);
-        if nu == 0 {
-            series0(z, false, false).0
-        } else {
-            x * k(0.5) * series1(z, false, false).0
-        }
+    if xf <= I_SERIES {
+        i_small(nu, x)
+    } else if xf <= ASYMPTOTIC {
+        i_scaled(nu, x) * x.exp()
     } else if xf > I_OVERFLOW {
         T::infinity()
     } else {
@@ -337,69 +472,80 @@ fn i_plain<T: Real>(nu: i64, x: T) -> T {
     }
 }
 
-/// `exp(x) K_ν(x)` for `x > 0`, `ν = 0` or `1`.
-fn k_scaled<T: Real>(nu: i64, x: T) -> T {
-    let xf = x.approx_f64();
-    if xf <= SERIES_K {
-        let z = x * x * k(0.25);
-        let half = x * k(0.5);
-        let lx = ln_half(x);
-        let v = if nu == 0 {
-            let (i0, hs) = series0(z, false, true);
-            hs - (lx + euler()) * i0
+/// `(K_0(x), K_1(x))` for `0 < x <= 1` (DLMF 10.31.2 and 10.31.1 with `n = 1`):
+/// `K_0 = Σ H_k z^k/(k!)^2 - (ln(x/2) + γ) I_0` and
+/// `K_1 = 1/x + (x/2) [(ln(x/2) + γ) Σ z^k/(k!(k+1)!) - Σ (H_k + H_(k+1)) z^k/(2 k!(k+1)!)]`,
+/// `z = x^2/4`; only the requested ones are evaluated (the other is zero).
+fn k_small<T: Real>(x: T, need0: bool, need1: bool) -> (T, T) {
+    let z = x * x * k(0.25);
+    let lg = ln_half(x) + euler();
+    let k0 = if need0 {
+        let (h, i) = series_pair(
+            (&ik_tables::SERIES_H0, &ik_tables::CUTS_H0),
+            (&ik_tables::SERIES_I0, &ik_tables::CUTS_I0),
+            z,
+        );
+        h - lg * i
+    } else {
+        T::zero()
+    };
+    let k1 = if need1 {
+        let (s1, h1) = series_pair(
+            (&ik_tables::SERIES_I1, &ik_tables::CUTS_I1),
+            (&ik_tables::SERIES_H1, &ik_tables::CUTS_H1),
+            z,
+        );
+        add(div_tiny(T::one(), x), x * k(0.5) * (lg * s1 - h1))
+    } else {
+        T::zero()
+    };
+    (k0, k1)
+}
+
+/// `exp(x) K_ν(x)` for `x > 1`, `ν = 0` or `1`.
+fn k_scaled_large<T: Real>(nu: i64, x: T) -> T {
+    if x.approx_f64() <= ASYMPTOTIC {
+        let pieces: &[_] = if nu == 0 {
+            &ik_tables::K0_PIECES
         } else {
-            let (s1, hs1) = series1(z, false, true);
-            let two_gamma = euler::<T>() + euler::<T>();
-            let i1 = half * s1;
-            add(
-                div_tiny(T::one(), x),
-                lx * i1 - x * k(0.25) * (hs1 - two_gamma * s1),
-            )
+            &ik_tables::K1_PIECES
         };
-        mul(v, x.exp())
-    } else if xf <= ASYMPTOTIC {
-        let (k0e, k1e) = k_trapezoid(x);
-        if nu == 0 {
-            k0e
-        } else {
-            k1e
-        }
+        piece_value(pieces, 0, x)
     } else {
         // exp(x) K_ν(x) = sqrt(π/2) S / sqrt(x), S = Σ a_k(ν)/x^k (DLMF 10.40.2).
         div(sqrt(T::FRAC_PI_2()) * hankel_sum(nu, x, false), sqrt(x))
     }
 }
 
-/// `(exp(x) K_0(x), exp(x) K_1(x))` for `1 < x <= 40` by the trapezoidal rule
-/// on `∫_0^∞ exp(-x (cosh t - 1)) cosh(νt) dt` (DLMF 10.32.9), with
-/// `cosh t - 1 = 2 sinh²(t/2)`.
-fn k_trapezoid<T: Real>(x: T) -> (T, T) {
-    let pi = T::PI();
-    let h = pi * pi / (x + k(85.0));
-    // sinh(jh/2) and cosh(jh/2) by the addition formulas.
-    let (step_s, step_c) = {
-        let hh = h * k(0.5);
-        (hh.sinh(), hh.cosh())
-    };
-    let (mut sh, mut ch) = (T::zero(), T::one());
-    let two_x = x + x;
-    let mut s0 = k::<T>(0.5);
-    let mut s1 = k::<T>(0.5);
-    for _ in 0..1000 {
-        let next_s = sh * step_c + ch * step_s;
-        ch = ch * step_c + sh * step_s;
-        sh = next_s;
-        let sh2 = sh * sh;
-        let u = two_x * sh2;
-        // exp(-u) is below 1e-39 (cosh t <= 1 + u/x).
-        if u.approx_f64() > 90.0 {
-            break;
-        }
-        let f = (-u).exp();
-        s0 = s0 + f;
-        s1 = s1 + f * (T::one() + sh2 + sh2);
+/// `(exp(x) K_0(x), exp(x) K_1(x))` for `x > 1`, sharing the piece (or `1/x` and the factor
+/// of Hankel's expansion) and interleaving the two polynomials.
+fn k_scaled_pair<T: Real>(x: T) -> (T, T) {
+    let xf = x.approx_f64();
+    if xf <= ASYMPTOTIC {
+        let bits = xf.to_bits();
+        let e = ((bits >> 52) & 0x7ff) as i64 - 1023;
+        let m = ((bits >> 50) & 3) as i64;
+        let i = (e * 4 + m).clamp(0, ik_tables::K0_PIECES.len() as i64 - 1) as usize;
+        let (p0, p1) = (&ik_tables::K0_PIECES[i], &ik_tables::K1_PIECES[i]);
+        let s = (x - k::<T>(p0.c)) * k::<T>(p0.inv_hw);
+        horner_split2(
+            (p0.head, p0.tail.iter().copied()),
+            (p1.head, p1.tail.iter().copied()),
+            s,
+        )
+    } else {
+        let y = div(T::one(), x);
+        let cut0 = ik_tables::HANKEL_CUTS_0.iter().rev().find(|c| xf >= c.0);
+        let cut1 = ik_tables::HANKEL_CUTS_1.iter().rev().find(|c| xf >= c.0);
+        let (cut0, cut1) = (
+            cut0.unwrap_or(&ik_tables::HANKEL_CUTS_0[0]),
+            cut1.unwrap_or(&ik_tables::HANKEL_CUTS_1[0]),
+        );
+        let s0 = horner_cut(&ik_tables::HANKEL_0, (cut0.1, cut0.2), y);
+        let s1 = horner_cut(&ik_tables::HANKEL_1, (cut1.1, cut1.2), y);
+        let f = div(sqrt(T::FRAC_PI_2()), sqrt(x));
+        (s0 * f, s1 * f)
     }
-    (h * s0, h * s1)
 }
 
 /// `K_ν(x)` from the scaled value, with `exp(-x)` in two halves.
@@ -529,7 +675,12 @@ fn k01<T: Real>(nu: i64, x: T, scaled: bool) -> T {
     if x < T::zero() {
         return T::nan();
     }
-    let v = k_scaled(nu, x);
+    if x.approx_f64() <= SERIES_K {
+        let (k0, k1) = k_small(x, nu == 0, nu == 1);
+        let v = if nu == 0 { k0 } else { k1 };
+        return if scaled { mul(v, x.exp()) } else { v };
+    }
+    let v = k_scaled_large(nu, x);
     if scaled {
         v
     } else {
@@ -558,9 +709,11 @@ pub(crate) fn k1e<T: Real>(x: T) -> T {
 }
 
 /// `K_n(x)` for any integer `n` (`K_(-n) = K_n`): `+inf` at 0 and on overflow,
-/// NaN for `x < 0`. The cost is linear in `|n|` until the result overflows.
+/// NaN for `x < 0`. `Df64` uses the upward recurrence below `KN_DEBYE`; Debye's expansion from
+/// that order on has bounded work independent of `n`.
 ///
-/// `exp(x) K_j(x) = cur 2^e`: where the scaled recurrence would overflow, both
+/// `w K_j(x) = cur 2^e`, with `w = exp(x)` for `x > 1` and `w = 1` for `x <= 1` (the power
+/// series give `K_0` and `K_1` themselves): where the recurrence would overflow, both
 /// terms are scaled by `2^-512` (exactly). The scaled values only grow with `j`,
 /// so the loop ends with `+inf` as soon as `K_j(x)` is certainly above the
 /// `f64` range.
@@ -572,15 +725,24 @@ pub(crate) fn kn<T: Real>(n: i64, x: T) -> T {
         return T::nan();
     }
     let n = n.unsigned_abs();
-    let mut prev = k_scaled(0, x);
-    if n == 0 {
-        return k_unscale(prev, x);
+    if n >= KN_DEBYE {
+        return debye::kn_debye(n, x);
     }
-    let mut cur = k_scaled(1, x);
+    if n <= 1 {
+        return k01(n as i64, x, false);
+    }
+    // `xs` is the `x` of the weight `exp(xs)`: 0 where the values are not scaled.
+    let (mut prev, mut cur, xs) = if x.approx_f64() <= SERIES_K {
+        let (k0, k1) = k_small(x, true, true);
+        (k0, k1, T::zero())
+    } else {
+        let (k0, k1) = k_scaled_pair(x);
+        (k0, k1, x)
+    };
     let inv = div(k::<T>(2.0), x);
     let scale = k::<T>(2.0_f64.powi(-512));
     let mut e: i64 = 0;
-    // exp(x) K_(j+1) = exp(x) K_(j-1) + (2j/x) exp(x) K_j.
+    // w K_(j+1) = w K_(j-1) + (2j/x) w K_j.
     for j in 1..n {
         let step = |prev: T, cur: T| add(prev, mul(mul(inv, int::<T>(j)), cur));
         let mut next = step(prev, cur);
@@ -596,14 +758,16 @@ pub(crate) fn kn<T: Real>(n: i64, x: T) -> T {
         }
         prev = cur;
         cur = next;
-        if e > 0 && log2_scaled(cur, e, x) > 1026.0 {
+        if e > 0 && log2_scaled(cur, e, xs) > 1026.0 {
             return T::infinity();
         }
     }
-    if e == 0 && x.approx_f64() <= K_UNDERFLOW {
+    if e == 0 && xs == T::zero() {
+        cur
+    } else if e == 0 && x.approx_f64() <= K_UNDERFLOW {
         k_unscale(cur, x)
     } else {
-        unscale_exp(cur, e, x)
+        unscale_exp(cur, e, xs)
     }
 }
 
@@ -642,8 +806,9 @@ fn unscale_exp<T: Real>(v: T, e: i64, x: T) -> T {
 }
 
 /// `Y_n(x)` for any integer `n` (`Y_(-n) = (-1)^n Y_n`): `-inf` (times
-/// `(-1)^n`) at 0 and on overflow, NaN for `x < 0`. The cost is linear in
-/// `|n|` until the recurrence overflows.
+/// `(-1)^n`) at 0 and on overflow, NaN for `x < 0`. `Df64` uses the recurrence below `YN_LARGE`;
+/// larger orders use Debye expansions and the Airy-type transition expansion, with a bounded
+/// transition recurrence only below the Airy switch.
 pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     let sign = if n < 0 && n.unsigned_abs() & 1 == 1 {
         -T::one()
@@ -662,6 +827,9 @@ pub(crate) fn yn<T: Real>(n: i64, x: T) -> T {
     }
     if x < T::zero() {
         return T::nan();
+    }
+    if n >= YN_LARGE {
+        return mul(sign, debye::yn_large(n, x));
     }
     let mut anm2 = y0(x);
     let mut anm1 = y1(x);
