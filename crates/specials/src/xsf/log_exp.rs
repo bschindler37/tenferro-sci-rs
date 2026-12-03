@@ -9,8 +9,15 @@
 //! xsf returns `+inf` although `(e^x - 1)/x` is finite, applies `e^x` in two halves
 //! (`docs/upstream-issues.md`). Everywhere else the result is xsf's bit for bit.
 
+use super::consts::MAXLOG;
+
 /// 1/(1 + e^-x).
 pub(crate) fn expit(x: f64) -> f64 {
+    if x < -MAXLOG {
+        // e^-x overflows, so 1/(1 + e^-x) flushed to 0; but 1/(1 + e^-x) = e^x
+        // to the f64 precision here and e^x is still representable (subnormal).
+        return x.exp();
+    }
     1.0 / (1.0 + (-x).exp())
 }
 

@@ -289,39 +289,39 @@ pub(crate) fn cospi<T: Real>(x: T) -> T {
     }
 }
 
-/// `|x|` beyond which the degree functions return 0, as xsf (`sindg_lossth`).
-const DG_LOSSTH: f64 = 1.0e14;
-
 /// `π/180` in the type's precision.
 fn pi180<T: Real>() -> T {
     T::PI() / k(180.0)
 }
 
-/// `floor(x/p)` for `0 <= x <= 1e14` and `p` in {45, 180}, corrected so that
-/// `0 <= x - p q < p` holds exactly (the quotient `x/p` is rounded).
-fn exact_quotient<T: Real>(x: T, p: f64) -> f64 {
-    let pt = k::<T>(p);
-    let mut q = (x / pt).floor().approx_f64();
-    let r = x - pt * k(q);
-    if r < T::zero() {
-        q -= 1.0;
-    } else if r >= pt {
-        q += 1.0;
+/// `x` modulo 360 in `[0, 360)`, exact for every finite `f64` argument and
+/// for `x >= 0` in double-double (`xprec`'s `%` loses precision once the
+/// quotient exceeds 2^106).
+fn rem360<T: Real>(x: T) -> T {
+    // x = h + l with h the leading f64 and l the low word. Both `h % 360`
+    // and `l % 360` are exact in f64 (`fmod`), and their sum is below 720.
+    let h = x.approx_f64();
+    let l = x - T::from_dd(h, 0.0);
+    let mut r = k::<T>(h % 360.0) + k::<T>(l.approx_f64() % 360.0);
+    if r >= k(360.0) {
+        r = r - k(360.0);
+    } else if r < T::zero() {
+        r = r + k(360.0);
     }
-    q
+    r
 }
 
-/// The octant of `0 <= x <= 1e14` degrees, as xsf: the multiple of 45° `y`
-/// (rounded up to even) and the octant modulo 8.
-fn octant<T: Real>(x: T) -> (f64, i32) {
-    let mut y = exact_quotient(x, 45.0);
-    // y < 2^42, so y mod 16 is exact.
-    let mut j = (y % 16.0) as i32;
+/// The octant of `x >= 0` degrees: `(z, j)` with `z` the signed offset in
+/// degrees from the octant boundary (in `[-45, 45]`) and `j` the octant
+/// modulo 8. This reduces arguments far beyond xsf's `1e14` cutoff.
+fn octant<T: Real>(x: T) -> (T, i32) {
+    let r = rem360(x);
+    let mut j = (r / k::<T>(45.0)).floor().approx_f64() as i32;
     if j & 1 != 0 {
         j += 1;
-        y += 1.0;
     }
-    (y, j & 0o7)
+    let z = r - k::<T>(45.0) * k(f64::from(j));
+    (z, j & 0o7)
 }
 
 /// `sin(x°)`: exact reduction to `z ∈ [-45°, 45°]`, then `sin` or `cos` of
@@ -335,15 +335,15 @@ pub(crate) fn sindg<T: Real>(x: T) -> T {
     } else {
         (x, false)
     };
-    if a > k(DG_LOSSTH) {
+    if a.is_infinite() {
         return T::zero();
     }
-    let (y, mut j) = octant(a);
+    let (z, mut j) = octant(a);
     if j > 3 {
         neg = !neg;
         j -= 4;
     }
-    let z = (a - k::<T>(45.0) * k(y)) * pi180::<T>();
+    let z = z * pi180::<T>();
     let v = if j == 1 || j == 2 { z.cos() } else { z.sin() };
     if neg {
         -v
@@ -358,10 +358,10 @@ pub(crate) fn cosdg<T: Real>(x: T) -> T {
         return x;
     }
     let a = x.abs();
-    if a > k(DG_LOSSTH) {
+    if a.is_infinite() {
         return T::zero();
     }
-    let (y, mut j) = octant(a);
+    let (z, mut j) = octant(a);
     let mut neg = false;
     if j > 3 {
         j -= 4;
@@ -370,7 +370,7 @@ pub(crate) fn cosdg<T: Real>(x: T) -> T {
     if j > 1 {
         neg = !neg;
     }
-    let z = (a - k::<T>(45.0) * k(y)) * pi180::<T>();
+    let z = z * pi180::<T>();
     let v = if j == 1 || j == 2 { z.sin() } else { z.cos() };
     if neg {
         -v
@@ -395,11 +395,12 @@ pub(crate) fn tancot<T: Real>(xx: T, cot: bool) -> T {
     } else {
         (xx, false)
     };
-    if x > k(DG_LOSSTH) {
+    if x.is_infinite() {
         return T::zero();
     }
-    let q = exact_quotient(x, 180.0);
-    let t = x - k::<T>(180.0) * k(q);
+    let r = rem360(x);
+    let q_odd = r >= k::<T>(180.0);
+    let t = if q_odd { r - k::<T>(180.0) } else { r };
     let ninety = k::<T>(90.0);
     let half_turn = k::<T>(180.0);
     // (a, b): the folded angle and its complement 90 - a.
@@ -416,7 +417,6 @@ pub(crate) fn tancot<T: Real>(xx: T, cot: bool) -> T {
     } else {
         (t, ninety - t)
     };
-    let q_odd = q % 2.0 != 0.0;
     let signed = |v: T| if neg { -v } else { v };
     if a == T::zero() {
         if q_odd {
@@ -457,7 +457,17 @@ pub(crate) fn radian<T: Real>(d: T, m: T, s: T) -> T {
         let (d, m, s) = (d.approx_f64(), m.approx_f64(), s.approx_f64());
         return T::from_dd((d * 60.0 + m) * 60.0 + s, 0.0);
     }
-    signed_product(sec, T::PI() / k(648000.0))
+    let arc_second = T::PI() / k(648000.0);
+    let finite = |v: T| v.approx_f64().is_finite();
+    if !finite(sec) && finite(d) && finite(m) && finite(s) {
+        // `60 m` overflows before the product with an arc second does
+        // (`radian(0, MAX, 0)` is 5.2e304; tenferro-sci-rs#61): scale each term.
+        return add(
+            add(mul(d, arc_second * k(3600.0)), mul(m, arc_second * k(60.0))),
+            mul(s, arc_second),
+        );
+    }
+    signed_product(sec, arc_second)
 }
 
 /// `2^x = 2^n e^(f ln 2)` with `n = round(x)` and `f = x - n` exact, so that

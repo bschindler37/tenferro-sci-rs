@@ -64,6 +64,10 @@ pub fn parse(text: &str, nargs: usize) -> Vec<Row> {
 pub fn data(name: &str) -> (&'static str, usize) {
     match name {
         "gamma" => (include_str!("../tests/data/gamma.csv"), 1),
+        "gammainc" => (include_str!("../tests/data/gammainc.csv"), 2),
+        "gammaincc" => (include_str!("../tests/data/gammaincc.csv"), 2),
+        "gammaincinv" => (include_str!("../tests/data/gammaincinv.csv"), 2),
+        "gammainccinv" => (include_str!("../tests/data/gammainccinv.csv"), 2),
         "lgamma" => (include_str!("../tests/data/lgamma.csv"), 1),
         "rgamma" => (include_str!("../tests/data/rgamma.csv"), 1),
         "digamma" => (include_str!("../tests/data/digamma.csv"), 1),
@@ -93,6 +97,21 @@ pub fn data(name: &str) -> (&'static str, usize) {
         "elliprj" => (include_str!("../tests/data/elliprj.csv"), 4),
         "elliprg" => (include_str!("../tests/data/elliprg.csv"), 3),
         "agm" => (include_str!("../tests/data/agm.csv"), 2),
+        "erf" => (include_str!("../tests/data/erf.csv"), 1),
+        "erfc" => (include_str!("../tests/data/erfc.csv"), 1),
+        "erfcx" => (include_str!("../tests/data/erfcx.csv"), 1),
+        "erfi" => (include_str!("../tests/data/erfi.csv"), 1),
+        "dawsn" => (include_str!("../tests/data/dawsn.csv"), 1),
+        "ndtr" => (include_str!("../tests/data/ndtr.csv"), 1),
+        "log_ndtr" => (include_str!("../tests/data/log_ndtr.csv"), 1),
+        "erfinv" => (include_str!("../tests/data/erfinv.csv"), 1),
+        "erfcinv" => (include_str!("../tests/data/erfcinv.csv"), 1),
+        "ndtri" => (include_str!("../tests/data/ndtri.csv"), 1),
+        "ndtri_exp" => (include_str!("../tests/data/ndtri_exp.csv"), 1),
+        "fresnel_s" => (include_str!("../tests/data/fresnel_s.csv"), 1),
+        "fresnel_c" => (include_str!("../tests/data/fresnel_c.csv"), 1),
+        "owens_t" => (include_str!("../tests/data/owens_t.csv"), 2),
+        "voigt_profile" => (include_str!("../tests/data/voigt_profile.csv"), 3),
         "cosm1" => (include_str!("../tests/data/cosm1.csv"), 1),
         "log1pmx" => (include_str!("../tests/data/log1pmx.csv"), 1),
         "xlogy" => (include_str!("../tests/data/xlogy.csv"), 2),
@@ -180,6 +199,14 @@ pub fn data(name: &str) -> (&'static str, usize) {
         "k1e" => (include_str!("../tests/data/k1e.csv"), 1),
         "kn" => (include_str!("../tests/data/kn.csv"), 2),
         "yn" => (include_str!("../tests/data/yn.csv"), 2),
+        "ber" => (include_str!("../tests/data/ber.csv"), 1),
+        "bei" => (include_str!("../tests/data/bei.csv"), 1),
+        "ker" => (include_str!("../tests/data/ker.csv"), 1),
+        "kei" => (include_str!("../tests/data/kei.csv"), 1),
+        "berp" => (include_str!("../tests/data/berp.csv"), 1),
+        "beip" => (include_str!("../tests/data/beip.csv"), 1),
+        "kerp" => (include_str!("../tests/data/kerp.csv"), 1),
+        "keip" => (include_str!("../tests/data/keip.csv"), 1),
         _ => panic!("no reference data for {name}"),
     }
 }
@@ -223,6 +250,40 @@ pub fn elementary_special_values() -> Vec<(String, Vec<f64>, f64, f64)> {
                 .map(|s| num(s))
                 .collect();
             (f[0].to_string(), args, num(f[4]), num(f[5]))
+        })
+        .collect()
+}
+
+/// The exact results of the error-function family (#9):
+/// `(function, args, expected, scipy)`, with signed zeros. `expected` is
+/// SciPy's value except where xsf at the pinned commit differs
+/// (`xsf_erf_rules` in `scripts/gen_specials_reference.py`).
+pub fn erf_special_values() -> Vec<(String, Vec<f64>, f64, f64)> {
+    include_str!("../tests/data/erf_special_values.csv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            let args = f[1..4]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .map(|s| num(s))
+                .collect();
+            (f[0].to_string(), args, num(f[4]), num(f[5]))
+        })
+        .collect()
+}
+
+/// The exact results of the Kelvin functions (#66): `(function, x, expected, scipy)`,
+/// with signed zeros. `expected` is SciPy's value except where the crate
+/// deliberately differs (`xsf_kelvin_rules` in `scripts/gen_specials_reference.py`).
+pub fn kelvin_special_values() -> Vec<(String, f64, f64, f64)> {
+    include_str!("../tests/data/kelvin_special_values.csv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split(',').collect();
+            (f[0].to_string(), num(f[1]), num(f[4]), num(f[5]))
         })
         .collect()
 }
@@ -324,8 +385,10 @@ pub struct XsrefRow {
     pub desired: f64,
     /// True where xsref used an older SciPy instead of an arbitrary-precision reference.
     pub fallback: bool,
-    /// xsref's tolerance for this platform.
+    /// xsref's canonical gcc-linux-x86_64 tolerance.
     pub tol: f64,
+    /// Original xsref tolerance for clang/darwin/aarch64.
+    pub tol_darwin: f64,
     /// mpmath value as a double-double pair, if defined.
     pub dd: Option<(f64, f64)>,
     /// 1-based line in the CSV file.
@@ -347,6 +410,10 @@ const TOL_COLUMN: usize = 1;
 pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
     let (text, nargs) = match name {
         "gamma" => (include_str!("../tests/data/xsref/gamma.csv"), 1),
+        "gammainc" => (include_str!("../tests/data/xsref/gammainc.csv"), 2),
+        "gammaincc" => (include_str!("../tests/data/xsref/gammaincc.csv"), 2),
+        "gammaincinv" => (include_str!("../tests/data/xsref/gammaincinv.csv"), 2),
+        "gammainccinv" => (include_str!("../tests/data/xsref/gammainccinv.csv"), 2),
         "lgamma" => (include_str!("../tests/data/xsref/lgamma.csv"), 1),
         "rgamma" => (include_str!("../tests/data/xsref/rgamma.csv"), 1),
         "gammasgn" => (include_str!("../tests/data/xsref/gammasgn.csv"), 1),
@@ -400,6 +467,18 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
         "shichi_chi" => (include_str!("../tests/data/xsref/shichi_chi.csv"), 1),
         "spence" => (include_str!("../tests/data/xsref/spence.csv"), 1),
         "lambertw" => (include_str!("../tests/data/xsref/lambertw.csv"), 2),
+        "erf" => (include_str!("../tests/data/xsref/erf.csv"), 1),
+        "erfc" => (include_str!("../tests/data/xsref/erfc.csv"), 1),
+        "erfcx" => (include_str!("../tests/data/xsref/erfcx.csv"), 1),
+        "erfi" => (include_str!("../tests/data/xsref/erfi.csv"), 1),
+        "dawsn" => (include_str!("../tests/data/xsref/dawsn.csv"), 1),
+        "erfcinv" => (include_str!("../tests/data/xsref/erfcinv.csv"), 1),
+        "ndtr" => (include_str!("../tests/data/xsref/ndtr.csv"), 1),
+        "ndtri" => (include_str!("../tests/data/xsref/ndtri.csv"), 1),
+        "fresnel_s" => (include_str!("../tests/data/xsref/fresnel_s.csv"), 1),
+        "fresnel_c" => (include_str!("../tests/data/xsref/fresnel_c.csv"), 1),
+        "owens_t" => (include_str!("../tests/data/xsref/owens_t.csv"), 2),
+        "voigt_profile" => (include_str!("../tests/data/xsref/voigt_profile.csv"), 3),
         "pmv" => (include_str!("../tests/data/xsref/pmv.csv"), 3),
         "j0" => (include_str!("../tests/data/xsref/j0.csv"), 1),
         "j1" => (include_str!("../tests/data/xsref/j1.csv"), 1),
@@ -413,6 +492,14 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
         "k0e" => (include_str!("../tests/data/xsref/k0e.csv"), 1),
         "k1" => (include_str!("../tests/data/xsref/k1.csv"), 1),
         "k1e" => (include_str!("../tests/data/xsref/k1e.csv"), 1),
+        "ber" => (include_str!("../tests/data/xsref/ber.csv"), 1),
+        "bei" => (include_str!("../tests/data/xsref/bei.csv"), 1),
+        "ker" => (include_str!("../tests/data/xsref/ker.csv"), 1),
+        "kei" => (include_str!("../tests/data/xsref/kei.csv"), 1),
+        "berp" => (include_str!("../tests/data/xsref/berp.csv"), 1),
+        "beip" => (include_str!("../tests/data/xsref/beip.csv"), 1),
+        "kerp" => (include_str!("../tests/data/xsref/kerp.csv"), 1),
+        "keip" => (include_str!("../tests/data/xsref/keip.csv"), 1),
         _ => panic!("no xsref table for {name}"),
     };
     text.lines()
@@ -428,6 +515,7 @@ pub fn xsref_rows(name: &str) -> Vec<XsrefRow> {
                 fallback: f[n + 1] == "1",
                 // Columns n+2..n+5: clang-darwin-aarch64, gcc-linux-x86_64, other.
                 tol: num(f[n + 2 + TOL_COLUMN]),
+                tol_darwin: num(f[n + 2]),
                 dd: (!f[n + 5].is_empty()).then(|| (num(f[n + 5]), num(f[n + 6]))),
                 line: i + 1,
             }

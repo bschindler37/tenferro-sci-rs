@@ -13,12 +13,18 @@ Outputs (committed; regenerating them is a separate commit):
 
 * crates/specials/tests/data/<function>.csv  -- reference values
 * crates/specials/tests/data/special_values.csv  -- SciPy's non-finite / zero results
+* crates/specials/tests/data/erf_special_values.csv  -- the same for the
+  error-function family of #9 (`uv run scripts/gen_specials_reference.py erf`
+  writes only those and their reference files)
 * crates/specials/tests/data/elementary_special_values.csv  -- the same for the
   elementary helpers of #19 (`uv run scripts/gen_specials_reference.py elementary`
   writes only those and their reference files)
 * crates/specials/tests/data/<bessel function>.csv  -- the Bessel functions of integer
   order (#12; `uv run scripts/gen_specials_reference.py bessel` writes only those and
   their rows of special_values.csv)
+* crates/specials/tests/data/kelvin_special_values.csv  -- the same for the
+  Kelvin functions of #66 (`uv run scripts/gen_specials_reference.py kelvin`
+  writes those and their reference files, `kelvin_special` only the former)
 * crates/specials/src/generic/tables.rs  -- Bernoulli-number tables and constants
 
 Every real number is written as a double-double pair `hi,lo` with
@@ -36,6 +42,7 @@ import platform
 from pathlib import Path
 
 import mpmath as mp
+from incomplete_gamma_reference import gamma_ratio, gamma_inverse, record_cases
 import numpy as np
 import scipy
 import scipy.special as sc
@@ -887,10 +894,10 @@ ELEMENTARY_SPECIAL = [
     ("log_expit", sc.log_expit, [(-INF,), (INF,), (NAN,), (800.0,)]),
     ("sinpi", lambda x: _ufunc("_sinpi")(x), [(0.0,), (-0.0,), (1.0,), (-1.0,), (2.0,), (-2.0,), (3.0,), (-3.0,), (1e300,), (-1e300,), (2.0**53,), (INF,), (-INF,), (NAN,)]),
     ("cospi", lambda x: _ufunc("_cospi")(x), [(0.5,), (-0.5,), (1.5,), (-1.5,), (2.5,), (1e15 + 0.5,), (INF,), (-INF,), (NAN,)]),
-    ("sindg", sc.sindg, [(0.0,), (-0.0,), (180.0,), (-180.0,), (360.0,), (-360.0,), (540.0,), (1e15,), (-1e15,), (INF,), (-INF,), (NAN,)]),
-    ("cosdg", sc.cosdg, [(90.0,), (-90.0,), (270.0,), (450.0,), (1e15,), (INF,), (NAN,)]),
-    ("tandg", sc.tandg, [(0.0,), (-0.0,), (90.0,), (-90.0,), (270.0,), (-270.0,), (450.0,), (-450.0,), (180.0,), (-180.0,), (360.0,), (-360.0,), (540.0,), (720.0,), (900.0,), (1080.0,), (-540.0,), (-720.0,), (-900.0,), (-1080.0,), (1e15,), (INF,), (NAN,)]),
-    ("cotdg", sc.cotdg, [(0.0,), (-0.0,), (90.0,), (-90.0,), (270.0,), (-270.0,), (450.0,), (-450.0,), (630.0,), (-630.0,), (180.0,), (-180.0,), (360.0,), (-360.0,), (1e15,), (INF,), (NAN,)]),
+    ("sindg", sc.sindg, [(0.0,), (-0.0,), (180.0,), (-180.0,), (360.0,), (-360.0,), (540.0,), (INF,), (-INF,), (NAN,)]),
+    ("cosdg", sc.cosdg, [(90.0,), (-90.0,), (270.0,), (450.0,), (INF,), (NAN,)]),
+    ("tandg", sc.tandg, [(0.0,), (-0.0,), (90.0,), (-90.0,), (270.0,), (-270.0,), (450.0,), (-450.0,), (180.0,), (-180.0,), (360.0,), (-360.0,), (540.0,), (720.0,), (900.0,), (1080.0,), (-540.0,), (-720.0,), (-900.0,), (-1080.0,), (INF,), (NAN,)]),
+    ("cotdg", sc.cotdg, [(0.0,), (-0.0,), (90.0,), (-90.0,), (270.0,), (-270.0,), (450.0,), (-450.0,), (630.0,), (-630.0,), (180.0,), (-180.0,), (360.0,), (-360.0,), (INF,), (NAN,)]),
     ("radian", sc.radian, [(0.0, 0.0, 0.0), (-0.0, -0.0, -0.0), (INF, 0.0, 0.0), (INF, -INF, 0.0), (NAN, 0.0, 0.0)]),
     ("exp2", sc.exp2, [(-INF,), (INF,), (NAN,), (1025.0,), (-1080.0,)]),
     ("exp10", sc.exp10, [(-INF,), (INF,), (NAN,), (309.0,), (-400.0,)]),
@@ -950,12 +957,18 @@ def write_reference(only=None):
     for name, (nargs, points, mpf, scf) in FUNCS.items():
         if only and name not in only:
             continue
+        if name.startswith("gammainc"):
+            record_cases("reference", name, [[arg(a) for a in p] for p in points])
         cols = [f"a{i}_hi,a{i}_lo" for i in range(nargs)]
         lines = [HEADER, "# columns: " + ",".join(cols) + ",ref_hi,ref_lo,scipy\n"]
-        for p in points:
+        for point_index, p in enumerate(points):
+            if name.startswith("gammainc") and point_index % 50 == 0:
+                print(name, point_index, "/", len(points), flush=True)
             args = [arg(a) for a in (p if nargs > 1 else (p,))]
             v = stable(mpf, *[mpv(a) for a in args])
             if v is None:
+                if name.startswith("gammainc"):
+                    raise RuntimeError(f"missing mathematical reference: {name}{args}")
                 continue  # a zero or pole: covered by special_values.csv
             ref = dd(v)
             if scf is not None and all(lo == 0.0 for _, lo in args):
@@ -2276,6 +2289,553 @@ SPECIAL += [
     ),
 ]
 BESSEL_NAMES = list(BESSEL)
+# Error-function family (#9): points for the double-double algorithms of
+# `generic/erf.rs` (both sides of every switch, the overflow and underflow
+# edges, fixed-seed random double-double arguments) and SciPy's exact results.
+# The references are mpmath's under `stable()`; the inverses solve the forward
+# function by `findroot`, in log form for small arguments, and `owens_t` is a
+# quadrature checked by two rules and by T(h, 1) (as in import_xsref.py).
+# --------------------------------------------------------------------------
+
+RNGF = random.Random(20261128)
+
+
+def rndf(lo, hi, log=False):
+    """rnd() with this family's own generator."""
+    if log:
+        u = mp.exp(mp.log(lo) + (mp.log(hi) - mp.log(lo)) * mp.mpf(RNGF.random()))
+    else:
+        u = mp.mpf(lo) + (mp.mpf(hi) - mp.mpf(lo)) * mp.mpf(RNGF.random())
+    return ("dd", u * (1 + mp.mpf(RNGF.random()) * mp.mpf(2) ** -60))
+
+
+def _neg(points):
+    return [("dd", -mpv(arg(p))) for p in points]
+
+
+def mp_erfc_safe(x):
+    return mp.erfc(x)
+
+
+def _asym_sum(x, sign):
+    """sum_n sign^n (2n-1)!!/(2x^2)^n, summed while the terms decrease (DLMF 7.12.1);
+    for |x| > 1e4 the smallest term is below e^(-10^8), far beyond any precision used."""
+    u = 1 / (2 * x * x)
+    s, t, n = mp.mpf(1), mp.mpf(1), 1
+    while True:
+        nt = t * (2 * n - 1) * u * sign
+        if abs(nt) >= abs(t) or abs(nt) < abs(s) * mp.mpf(2) ** -(mp.mp.prec + 10):
+            break
+        s, t, n = s + nt, nt, n + 1
+    return s
+
+
+def mp_erfcx(x):
+    if x > 1e4:
+        # mpmath 1.3.0's erfc raises OverflowError for huge x.
+        return _asym_sum(x, -1) / (x * mp.sqrt(mp.pi))
+    return mp.erfc(x) * mp.exp(x * x)
+
+
+def mp_erfi(x):
+    return mp.erfi(x)
+
+
+def mp_dawsn(x):
+    if abs(x) > 30:
+        return _asym_sum(x, 1) / (2 * x)
+    return mp.sqrt(mp.pi) / 2 * mp.exp(-x * x) * mp.erfi(x)
+
+
+def mp_log_ndtr(x):
+    t = x / mp.sqrt(2)
+    if x < -1e4:
+        return mp.log(_asym_sum(-t, -1) / (-t * mp.sqrt(mp.pi)) / 2) - t * t
+    if x < 0:
+        return mp.log(mp.erfc(-t) / 2)
+    return mp.log1p(-mp.erfc(t) / 2)
+
+
+def _erfcinv_mp(y):
+    if y >= mp.mpf(1) / 2:
+        with mp.workprec(mp.mp.prec + _extra(1, y) + 10):
+            return +mp.erfinv(1 - y)
+    return _erfcinv_log(mp.log(y))
+
+
+def _erfcinv_log(ly):
+    """The z with ln erfc z = ly (ly <= ln 1/2): Newton's method on
+    ln erfcx(z) - z^2 - ly, whose derivative is -2/(sqrt(pi) erfcx z) (DLMF 7.10),
+    from sqrt(-ly), at 20 extra bits, until the step is below 2^-(prec+10) z."""
+    with mp.workprec(mp.mp.prec + 20):
+        ly = +ly
+        z = mp.sqrt(-ly) if ly < -1 else mp.mpf(1) / 2
+        for _ in range(200):
+            e = mp_erfcx(z)
+            dz = (mp.log(e) - z * z - ly) * e * mp.sqrt(mp.pi) / 2
+            z += dz
+            if abs(dz) <= abs(z) * mp.mpf(2) ** -(mp.mp.prec - 10):
+                break
+        else:
+            raise RuntimeError(f"erfcinv Newton did not converge for ln y = {ly}")
+    return +z
+
+
+def mp_erfinv(y):
+    if not -1 < y < 1 or y == 0:
+        return None
+    if abs(y) <= mp.mpf(1) / 2:
+        return mp.erfinv(y)
+    with mp.workprec(mp.mp.prec + _extra(1, y) + 10):
+        q = 1 - abs(y)
+    return mp.sign(y) * _erfcinv_mp(q)
+
+
+def mp_erfcinv(y):
+    if not 0 < y < 2 or y == 1:
+        return None
+    return _erfcinv_mp(y)
+
+
+def mp_ndtri(p):
+    if not 0 < p < 1 or p == mp.mpf(1) / 2:
+        return None
+    return -mp.sqrt(2) * _erfcinv_mp(2 * p)
+
+
+def mp_ndtri_exp(y):
+    if not y < 0:
+        return None
+    if y < -2:
+        return -mp.sqrt(2) * _erfcinv_log(y + mp.log(2))
+    with mp.workprec(mp.mp.prec + 20):
+        p = mp.exp(y)
+        if p > mp.mpf(1) / 2:
+            return mp.sqrt(2) * _erfcinv_mp(-2 * mp.expm1(y))
+        return -mp.sqrt(2) * _erfcinv_mp(2 * p)
+
+
+def _owens_t_int(h, a):
+    g = lambda u: mp.exp(-u * u / 2) / (1 + (u / h) ** 2)
+    ah = a * h
+    pts = [mp.mpf(0)] + [mp.mpf(p) for p in (0.5, 1, 2, 4, 8, 16, 32) if p < ah] + [ah]
+    ts = mp.quad(g, pts, method="tanh-sinh")
+    gl = mp.quad(g, pts, method="gauss-legendre")
+    if abs(ts - gl) > abs(ts) * mp.mpf(2) ** -150:
+        raise RuntimeError(f"owens_t quadratures disagree at h={h}, a={a}")
+    return ts * mp.exp(-h * h / 2) / (2 * mp.pi * h)
+
+
+def mp_owens_t(h, a):
+    h = abs(h)
+    sgn = -1 if a < 0 else 1
+    a = abs(a)
+    if a == 0:
+        return None
+    if h == 0:
+        return sgn * mp.atan(a) / (2 * mp.pi)
+    if a <= 1:
+        return sgn * _owens_t_int(h, a)
+    q1, q2 = mp.ncdf(-h), mp.ncdf(-a * h)
+    return sgn * ((q1 + q2) / 2 - q1 * q2 - _owens_t_int(a * h, 1 / a))
+
+
+def mp_voigt(x, sigma, gamma):
+    if sigma == 0:
+        return None if gamma == 0 else gamma / mp.pi / (x * x + gamma * gamma)
+    if gamma == 0:
+        return mp.exp(-(x / sigma) ** 2 / 2) / (sigma * mp.sqrt(2 * mp.pi))
+    z = mp.mpc(x, gamma) / (sigma * mp.sqrt(2))
+    return mp.re(mp.exp(-z * z) * mp.erfc(-1j * z)) / (sigma * mp.sqrt(2 * mp.pi))
+
+
+def _mp_fresnel(which):
+    def f(x):
+        with mp.workprec(mp.mp.prec + max(0, 2 * (mp.mag(x) + 1))):
+            return +(mp.fresnels(x) if which == "s" else mp.fresnelc(x))
+    f.__name__ = f"mp_fresnel_{which}"
+    return f
+
+
+def _sc_fresnel(i):
+    return lambda x: sc.fresnel(x)[i]
+
+
+SW = 1.5  # series / continued fraction
+SWD = 8.75  # Dawson series / asymptotic series
+ERF_X = [1e-300, 1e-20, -1e-10, 0.003, 0.25, 0.5, 1.0, 1.4999999999999998, 1.5, 2.0, 3.0, 5.0, 6.0, -0.7, -2.5, -6.0, THIRD, MTHIRD, PI]
+ERF_X += around(SW) + _neg(around(SW)) + [rndf(-6, 6) for _ in range(NR)] + [rndf(1e-20, 1, log=True) for _ in range(NR // 4)]
+ERFC_X = [1e-300, 0.1, 0.5, 1.0, 1.5, 2.0, 5.0, 10.0, 20.0, 26.0, 26.5, 26.6, 27.0, 27.2, -0.5, -1.5, -3.0, -10.0, THIRD, MTHIRD, PI]
+ERFC_X += around(SW) + _neg(around(SW)) + around(26.5) + [rndf(-5, 27) for _ in range(NR)] + [rndf(1.5, 27) for _ in range(NR // 2)]
+ERFCX_X = [1e-300, 0.5, 1.5, 2.0, 10.0, 50.0, 1e3, 1e8, 1e10, 1e20, 1e100, 1e200, 1e300, 1.7e308, -0.5, -1.5, -5.0, -20.0, -26.0, -26.6, THIRD, MTHIRD]
+ERFCX_X += around(SW) + _neg(around(SW)) + around(2**27) + [rndf(-26, 30) for _ in range(NR)] + [rndf(1, 1e300, log=True) for _ in range(NR // 2)]
+ERFI_X = [1e-300, 1e-20, 0.5, 1.0, 3.0, 8.0, 8.75, 9.0, 15.0, 20.0, 26.0, 26.6, 26.64, 26.68, 26.71, -26.7, -1.0, -10.0, -26.6, THIRD, MTHIRD, PI]
+ERFI_X += around(SWD) + _neg(around(SWD)) + [rndf(-26.6, 26.6) for _ in range(NR)]
+DAWSN_X = [1e-300, 1e-20, 0.5, 0.9241388730, 1.0, 5.0, 8.75, 9.0, 20.0, 100.0, 1e10, 1e100, 1e154, 1e200, 1e300, 1.7e308, -1.0, -20.0, THIRD, MTHIRD, PI]
+DAWSN_X += around(SWD) + _neg(around(SWD)) + [rndf(-30, 30) for _ in range(NR)] + [rndf(10, 1e300, log=True) for _ in range(NR // 4)]
+_SW2 = mp.mpf(SW) * mp.sqrt(2)
+NDTR_X = [1e-300, 0.5, 1.0, 2.0, 2.12, 2.13, 5.0, 8.0, 9.0, -0.5, -1.0, -2.12, -2.13, -5.0, -10.0, -20.0, -30.0, -37.0, -37.5, -38.0, -38.4, THIRD, MTHIRD, PI]
+NDTR_X += around(_SW2) + _neg(around(_SW2)) + [rndf(-38, 8) for _ in range(NR)]
+LOG_NDTR_X = [1e-300, 0.5, 1.0, 2.0, 5.0, 8.0, 10.0, 20.0, 30.0, 37.0, -0.5, -1.0, -2.0, -2.13, -5.0, -10.0, -40.0, -100.0, -1e5, -1e10, -1e100, -1e150, THIRD, MTHIRD, PI]
+LOG_NDTR_X += around(1) + _neg(around(1)) + around(_SW2) + _neg(around(_SW2)) + [rndf(-100, 10) for _ in range(NR)] + _neg([rndf(10, 1e150, log=True) for _ in range(NR // 4)])
+ERFINV_Y = [1e-300, 1e-20, 1e-10, 9.9e-8, 1.01e-7, 1e-6, 1e-4, 1e-3, 0.1, 0.3, 0.5, 0.75, 0.9, 0.999, 1 - 2.0**-53, -0.2, -0.5, -0.99, ("dd", 1 - mp.mpf("1e-25")), ("dd", -1 + mp.mpf("1e-30")), THIRD, MTHIRD]
+ERFINV_Y += around(0.5) + _neg(around(0.5)) + [rndf(-1, 1) for _ in range(NR)] + [rndf(1e-20, 0.5, log=True) for _ in range(NR // 4)]
+ERFCINV_Y = [5e-324, 1e-320, 2.2250738585072014e-308, 1e-300, 1e-100, 1e-20, 1e-5, 0.1, 0.3, 0.5, 0.75, 0.999999, 1.000001, 1.25, 1.5, 1.9, 1.99999, 2 - 2.0**-52, ("dd", 1 + mp.mpf("1e-25")), ("dd", 2 - mp.mpf("1e-25")), THIRD, 1.7]
+ERFCINV_Y += around(0.5) + around(1.5) + [rndf(0, 2) for _ in range(NR)] + [rndf(1e-300, 0.5, log=True) for _ in range(NR // 2)]
+NDTRI_P = [5e-324, 1e-300, 1e-100, 1e-20, 1e-5, 0.01, 0.1, 0.2, 0.25, 0.3, 0.6, 0.75, 0.9, 0.99, 1 - 1e-10, 1 - 2.0**-53, ("dd", mp.mpf(1) / 2 + mp.mpf("1e-25")), ("dd", 1 - mp.mpf("1e-25")), THIRD]
+NDTRI_P += around(0.25) + around(0.75) + [rndf(0, 1) for _ in range(NR)] + [rndf(1e-300, 0.25, log=True) for _ in range(NR // 2)]
+_L14, _L34 = mp.log(mp.mpf(1) / 4), mp.log(mp.mpf(3) / 4)
+NDTRI_EXP_Y = [-1e-300, -1e-20, -1e-5, -0.1, -0.5, -1.0, -2.0, -3.0, -10.0, -100.0, -745.0, -1e5, -2e5, -1e6, -1e10, -1e100, -1e300, -8.98846567431158e307, -1.7976931348623157e308, MTHIRD]
+NDTRI_EXP_Y += around(_L14) + around(_L34) + around(-2) + [rndf(-10, 0) for _ in range(NR)] + _neg([rndf(10, 1e300, log=True) for _ in range(NR // 2)])
+FRESNEL_X = [1e-300, 1e-100, 1e-20, 0.1, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 5.0, 10.0, 36974.0, 1e5, 1e8, 1e10, 1e15, 1e20, 2.0**27, 1e100, 1e150, -0.7, -3.3, THIRD, MTHIRD, PI]
+FRESNEL_X += around(SW) + _neg(around(SW)) + around(2**27) + [rndf(-10, 10) for _ in range(NR)] + [rndf(1, 1e6, log=True) for _ in range(NR // 2)]
+OWENS_T_HA = [(0.0, 0.5), (0.0, 3.0), (0.5, 1.0), (3.0, 1.0), (-2.0, -1.0), (0.5, 0.5), (1.0, 0.25), (2.0, 0.9), (5.0, 0.3), (0.3, 5.0), (THIRD, 1.0), (PI, -1.0), (1.0, ("dd", mp.mpf(1) / 2))]
+VOIGT_XSG = [(1.0, 0.0, 1.0), (0.0, 0.0, 2.0), (-3.0, 0.0, 0.5), (1.0, 1.0, 0.0), (5.0, 2.0, 0.0), (0.0, 1.0, 0.0), (THIRD, 0.0, PI), (THIRD, PI, 0.0), (1.0, 1.0, 1.0), (2.0, 0.5, 0.1), (-4.0, 1.0, 3.0)]
+
+ERF_FAMILY = {
+    "erf": (1, ERF_X, mp.erf, sc.erf),
+    "erfc": (1, ERFC_X, mp_erfc_safe, sc.erfc),
+    "erfcx": (1, ERFCX_X, mp_erfcx, sc.erfcx),
+    "erfi": (1, ERFI_X, mp_erfi, sc.erfi),
+    "dawsn": (1, DAWSN_X, mp_dawsn, sc.dawsn),
+    "ndtr": (1, NDTR_X, mp.ncdf, sc.ndtr),
+    "log_ndtr": (1, LOG_NDTR_X, mp_log_ndtr, sc.log_ndtr),
+    "erfinv": (1, ERFINV_Y, mp_erfinv, sc.erfinv),
+    "erfcinv": (1, ERFCINV_Y, mp_erfcinv, sc.erfcinv),
+    "ndtri": (1, NDTRI_P, mp_ndtri, sc.ndtri),
+    "ndtri_exp": (1, NDTRI_EXP_Y, mp_ndtri_exp, sc.ndtri_exp),
+    "fresnel_s": (1, FRESNEL_X, _mp_fresnel("s"), _sc_fresnel(0)),
+    "fresnel_c": (1, FRESNEL_X, _mp_fresnel("c"), _sc_fresnel(1)),
+    "owens_t": (2, OWENS_T_HA, mp_owens_t, sc.owens_t),
+    "voigt_profile": (3, VOIGT_XSG, mp_voigt, sc.voigt_profile),
+}
+FUNCS.update(ERF_FAMILY)
+
+# SciPy's exact results (non-finite, signed zero, +-1, +-1/2, 2).
+ERF_SPECIAL = [
+    ("erf", sc.erf, [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (10.0,), (-10.0,)]),
+    ("erfc", sc.erfc, [(INF,), (-INF,), (NAN,), (0.0,), (-0.0,), (30.0,), (-30.0,), (1e300,)]),
+    ("erfcx", sc.erfcx, [(INF,), (-INF,), (NAN,), (0.0,), (-30.0,), (-1e300,)]),
+    ("erfi", sc.erfi, [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (30.0,), (-30.0,)]),
+    ("dawsn", sc.dawsn, [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,)]),
+    ("ndtr", sc.ndtr, [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (-40.0,), (40.0,)]),
+    ("log_ndtr", sc.log_ndtr, [(INF,), (-INF,), (NAN,), (40.0,)]),
+    ("erfinv", sc.erfinv, [(0.0,), (-0.0,), (1.0,), (-1.0,), (1.5,), (-1.5,), (INF,), (NAN,)]),
+    ("erfcinv", sc.erfcinv, [(0.0,), (-0.0,), (1.0,), (2.0,), (-1.0,), (2.5,), (INF,), (NAN,)]),
+    ("ndtri", sc.ndtri, [(0.0,), (-0.0,), (0.5,), (1.0,), (-0.5,), (1.5,), (INF,), (NAN,)]),
+    ("ndtri_exp", sc.ndtri_exp, [(0.0,), (-0.0,), (1.0,), (-INF,), (INF,), (NAN,)]),
+    ("fresnel_s", _sc_fresnel(0), [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (2.0**512,), (-1e200,)]),
+    ("fresnel_c", _sc_fresnel(1), [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (2.0**512,), (-1e200,)]),
+    ("owens_t", sc.owens_t, [(0.0, 0.0), (1.0, 0.0), (1.0, -0.0), (INF, 1.0), (NAN, 1.0), (1.0, NAN), (0.0, INF), (0.0, -INF), (-INF, 0.5)]),
+    ("voigt_profile", sc.voigt_profile, [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (NAN, 0.0, 0.0), (NAN, 1.0, 1.0), (1.0, NAN, 1.0), (INF, 1.0, 1.0), (INF, 0.0, 1.0), (INF, 1.0, 0.0)]),
+]
+ERF_EXACT = (0.0, 1.0, -1.0, 0.5, -0.5, 0.25, -0.25, 2.0)
+
+
+def xsf_erf_rules(name, args):
+    """The value xsf at the pinned commit gives where SciPy 1.16.3 differs, or None:
+    SciPy's `erfinv` is Boost's (`+0` at `-0`; Cephes' `erfinv` keeps `-0`), and
+    SciPy 1.16.3 vendors an xsf from before gh-386 (`tests/xsf_tests/test_fresnel.cpp`,
+    "fresnel huge x"), whose `fresnel` is NaN once `x * x` overflows (now +-1/2)."""
+    x = args[0]
+    if name == "erfinv" and x == 0.0 and math.copysign(1.0, x) < 0:
+        return -0.0
+    if name in ("fresnel_s", "fresnel_c") and math.isfinite(x) and x * x == math.inf:
+        return math.copysign(0.5, x)
+    return None
+
+
+def write_erf_special_values():
+    lines = [
+        HEADER,
+        "# columns: function,a0,a1,a2,expected,scipy  (exact results: non-finite, signed zero, +-1, +-1/2, +-1/4 or 2)\n",
+        "# expected = SciPy's value, except erfinv(-0) (SciPy's erfinv is Boost's) and fresnel once x*x\n",
+        "# overflows (fixed in xsf by gh-386, after SciPy 1.16.3): see xsf_erf_rules.\n",
+    ]
+    for name, f, cases in ERF_SPECIAL:
+        for args in cases:
+            with np.errstate(all="ignore"):
+                v = float(f(*args))
+            if math.isfinite(v) and v not in ERF_EXACT:
+                raise SystemExit(f"{name}{args} = {v} is not a special value")
+            rule = xsf_erf_rules(name, args)
+            expected = v if rule is None else rule
+            a = list(args) + [""] * (3 - len(args))
+            lines.append(",".join([name] + [fmt(x) if x != "" else "" for x in a] + [fmt(expected), fmt(v)]) + "\n")
+    (DATA / "erf_special_values.csv").write_text("".join(lines))
+
+
+# --------------------------------------------------------------------------
+# Kelvin functions (#66): ber, bei, ker, kei and their derivatives berp, beip,
+# kerp, keip. The reference, under `stable()`, is mpmath's real ber/bei/ker/kei of
+# orders 0 and 1 for x <= 2 (the derivatives by DLMF 10.63.1, at a precision raised
+# for their cancellation), and above the modified Bessel functions at z = x e^(i pi/4)
+# (ber + i bei = I_0(z), ker + i kei = K_0(z), DLMF 10.61.1-2; ber' + i bei' =
+# e^(i pi/4) I_1(z), ker' + i kei' = -e^(i pi/4) K_1(z), DLMF 10.29.2-3). Every
+# point is checked against independent formulas at 320 bits (`_kelvin_check`):
+# the power series DLMF 10.65 and the Bessel functions for x <= 2, mpmath's real
+# functions for x <= 60 and the Hankel expansion (DLMF 10.40.2 with 10.34.2,
+# remainder below e^(-2x) < 2^-170) above.
+# Points: both sides of xsf's switches at 10 and 40 and of the port's at 2^-1021
+# (x/2 subnormal) and 2^-510 (x^2/4 subnormal), of the double-double switches at
+# 2^-900, 2, 50 and 1100 (also by the low word alone), the f64 overflow of
+# e^(x/sqrt 2) at 1003.78, double-double inputs with a subnormal low word,
+# the overflow and underflow of the results, subnormal
+# and tiny x, f64 neighbours and the double-double rounding of 24 zeros, negative
+# x, and fixed-seed random f64 and double-double arguments.
+# --------------------------------------------------------------------------
+
+import functools
+
+KELVIN = ["ber", "bei", "ker", "kei", "berp", "beip", "kerp", "keip"]
+RNGK = random.Random(20261266)
+
+
+@functools.lru_cache(maxsize=None)
+def _kelvin_bessel(x, prec):
+    """The eight values at x > 0 and `prec` bits from I_0, I_1, K_0, K_1 at x e^(i pi/4).
+    Accurate relative to the modulus of each pair; the smaller part of a pair can lose its
+    digits (mpmath 1.3.0's besselk gives Im(-e^(i pi/4) K_1) = kei'(5e-324) = 0, true 1.8e-321)."""
+    with mp.workprec(prec):
+        x = mp.mpf(x)
+        e4 = mp.mpc(1, 1) / mp.sqrt(2)
+        z = x * e4
+        i0, i1 = mp.besseli(0, z), mp.besseli(1, z)
+        k0, k1 = mp.besselk(0, z), mp.besselk(1, z)
+        bp, kp = e4 * i1, -e4 * k1
+        return (i0.real, i0.imag, k0.real, k0.imag, bp.real, bp.imag, kp.real, kp.imag)
+
+
+@functools.lru_cache(maxsize=None)
+def _kelvin_real(x, prec):
+    """The eight values at x > 0 and `prec` bits from mpmath's real ber, bei, ker, kei of orders
+    0 and 1, each relatively accurate: the derivatives by DLMF 10.63.1 (sqrt(2) ber' = ber_1 + bei_1,
+    sqrt(2) bei' = bei_1 - ber_1, sqrt(2) ker' = ker_1 + kei_1, sqrt(2) kei' = kei_1 - ker_1), whose
+    terms cancel by up to 8/x^2 for small x: the precision is raised by 2 log2(1/x) bits."""
+    x = mp.mpf(x)
+    with mp.workprec(prec + 2 * max(0, -mp.mag(x)) + 20):
+        s2 = mp.sqrt(2)
+        b1, i1, k1, j1 = mp.ber(1, x), mp.bei(1, x), mp.ker(1, x), mp.kei(1, x)
+        v = (mp.ber(0, x), mp.bei(0, x), mp.ker(0, x), mp.kei(0, x), (b1 + i1) / s2, (i1 - b1) / s2, (k1 + j1) / s2, (j1 - k1) / s2)
+    with mp.workprec(prec):
+        return tuple(+t for t in v)
+
+
+def _kelvin_values(x, prec):
+    """The reference: mpmath's real functions for x <= 2 (where the parts of a pair differ in size
+    by up to 1/x^2), the modified Bessel functions above (pair parts of the same size except next
+    to zeros, where the tests measure the error against the modulus)."""
+    return _kelvin_real(x, prec) if x <= 2 else _kelvin_bessel(x, prec)
+
+
+def _kelvin_series(x):
+    """The eight values at 0 < x <= 2 from the power series DLMF 10.65.1-2, differentiated term
+    by term; every series is summed separately, so each value is relatively accurate."""
+    x = mp.mpf(x)
+    u = x * x / 4
+    l = mp.log(x / 2)
+    sums = [mp.mpf(0)] * 8  # ber, bei, psi-ber, psi-bei and their x-derivatives
+    k = 0
+    while True:
+        for n, (a, b) in ((2 * k, (0, 2)), (2 * k + 1, (1, 3))):
+            t = (-1) ** k * u**n / mp.factorial(n) ** 2
+            dt = (-1) ** k * n * u ** (n - 1) * x / 2 / mp.factorial(n) ** 2 if n else mp.mpf(0)
+            psi = mp.digamma(n + 1)
+            sums[a] += t
+            sums[b] += psi * t
+            sums[a + 4] += dt
+            sums[b + 4] += psi * dt
+        if u ** (2 * k + 1) / mp.factorial(2 * k + 1) ** 2 < mp.mpf(2) ** -(mp.mp.prec + 2 * max(0, -mp.mag(x)) + 40):
+            break
+        k += 1
+    ber, bei, sb, si, dber, dbei, dsb, dsi = sums
+    q = mp.pi / 4
+    ker = -l * ber + q * bei + sb
+    kei = -l * bei - q * ber + si
+    dker = -ber / x - l * dber + q * dbei + dsb
+    dkei = -bei / x - l * dbei - q * dber + dsi
+    return (ber, bei, ker, kei, dber, dbei, dker, dkei)
+
+
+def _kelvin_mpmath(x):
+    """The eight values from mpmath's ber, bei, ker, kei (orders 0 and 1, DLMF 10.63.1)."""
+    return _kelvin_real(x, mp.mp.prec)
+
+
+def _kelvin_hankel(x):
+    """The eight values from the Hankel expansions of K_nu(z) and K_nu(z e^(-i pi)) (DLMF 10.40.2),
+    I_nu(z) = -(i/pi) (K_nu(z e^(-i pi)) - (-1)^nu K_nu(z)) (DLMF 10.34.2), summed to the smallest term."""
+    x = mp.mpf(x)
+    z = x * mp.mpc(1, 1) / mp.sqrt(2)
+    w = -z  # z e^(-i pi), on the principal branch through sqrt(w) = -i sqrt(z)
+
+    def series(nu, zz):
+        s, t, kk = mp.mpc(1), mp.mpc(1), 1
+        while True:
+            nt = t * (4 * nu * nu - (2 * kk - 1) ** 2) / (8 * kk * zz)
+            if abs(nt) >= abs(t) or abs(nt) < mp.mpf(2) ** -(mp.mp.prec + 20):
+                return s
+            s, t, kk = s + nt, nt, kk + 1
+
+    sz = mp.sqrt(z)
+    kz = [mp.sqrt(mp.pi / 2) / sz * mp.exp(-z) * series(nu, z) for nu in (0, 1)]
+    kw = [mp.sqrt(mp.pi / 2) / (-1j * sz) * mp.exp(-w) * series(nu, w) for nu in (0, 1)]
+    i0 = -1j / mp.pi * (kw[0] - kz[0])
+    i1 = -1j / mp.pi * (kw[1] + kz[1])
+    e4 = mp.mpc(1, 1) / mp.sqrt(2)
+    bp, kp = e4 * i1, -e4 * kz[1]
+    return (i0.real, i0.imag, kz[0].real, kz[0].imag, bp.real, bp.imag, kp.real, kp.imag)
+
+
+def _kelvin_check(x):
+    """Fail generation unless independent formulas agree with the reference at x > 0, at 320 bits:
+    for x <= 2 the power series (each value to 2^-140 relative) and the modified Bessel functions
+    (to 2^-140 of the modulus of each pair (ber, bei), (ker, kei), (ber', bei'), (ker', kei'));
+    above, mpmath's real functions (x <= 60) or the Hankel expansion, to 2^-140 of the modulus."""
+    with mp.workprec(320):
+        ref = _kelvin_values(x, 320)
+        if x <= 2:
+            checks = [(_kelvin_series(x), False), (_kelvin_bessel(x, 320), True)]
+        else:
+            checks = [(_kelvin_real(x, 320) if x <= 60 else _kelvin_hankel(x), True)]
+        for other, modulus in checks:
+            for k in range(8):
+                scale = mp.sqrt(ref[k] ** 2 + ref[k ^ 1] ** 2) if modulus else abs(ref[k])
+                if abs(ref[k] - other[k]) > scale * mp.mpf(2) ** -140:
+                    raise SystemExit(f"Kelvin oracles disagree: {KELVIN[k]}({x}): {ref[k]} vs {other[k]}")
+
+
+_KELVIN_CHECKED = set()
+
+
+def mp_kelvin(k):
+    """Output k of the Kelvin values. ber, bei are even and ber', bei' odd in x; the others are
+    undefined for x < 0 (NaN, in the special values) and infinite at 0 except kei(0), kei'(0)."""
+
+    def ref(x):
+        if x == 0:
+            return [mp.mpf(1), None, None, -mp.pi / 4, None, None, None, None][k]
+        if x < 0 and k in (2, 3, 6, 7):
+            return None
+        ax = abs(mp.mpf(x))
+        if (ax, 0) not in _KELVIN_CHECKED and ax < 2000:
+            _kelvin_check(ax)
+            _KELVIN_CHECKED.add((ax, 0))
+        v = _kelvin_values(ax, mp.mp.prec)[k]
+        return -v if x < 0 and k in (4, 5) else v
+
+    ref.__name__ = f"mp_{KELVIN[k]}"
+    return ref
+
+
+def _kelvin_zero(k, lo, hi):
+    """The zero of Kelvin function k in (lo, hi) (a single sign change), at 256 bits."""
+    f = lambda t: _kelvin_bessel(t, 256)[k]
+    a, b = mp.mpf(lo), mp.mpf(hi)
+    if mp.sign(f(a)) == mp.sign(f(b)):
+        raise SystemExit(f"no sign change of {KELVIN[k]} in ({lo}, {hi})")
+    with mp.workprec(256):
+        return mp.findroot(f, (a, b), solver="anderson", tol=mp.mpf(2) ** -240)
+
+
+# A bracket of one zero per function in the series regime, in xsf's first asymptotic
+# regime (10 <= x < 40, the double-double quadrature) and above 50 (double-double Hankel).
+KELVIN_ZERO_BRACKETS = {
+    "ber": [(2.79, 2.90), (20.50, 20.61), (51.60, 51.71)],
+    "bei": [(4.97, 5.08), (22.72, 22.83), (53.82, 53.93)],
+    "ker": [(1.66, 1.77), (19.39, 19.50), (50.49, 50.60)],
+    "kei": [(3.86, 3.97), (21.61, 21.72), (52.71, 52.82)],
+    "berp": [(5.98, 6.09), (19.36, 19.47), (50.48, 50.59)],
+    "beip": [(3.72, 3.83), (21.59, 21.70), (52.70, 52.81)],
+    "kerp": [(2.61, 2.72), (20.48, 20.59), (51.59, 51.70)],
+    "keip": [(4.88, 4.99), (22.70, 22.81), (53.81, 53.92)],
+}
+
+
+def _f64_beside(t):
+    """The f64 values just below and above the real t, and its double-double rounding."""
+    h = float(t)
+    lo, hi = (math.nextafter(h, -math.inf), h) if h > t else (h, math.nextafter(h, math.inf))
+    return [lo, hi, ("dd", mp.mpf(t))]
+
+
+def _f64_around(t):
+    """The f64 below, at and above t."""
+    return [math.nextafter(t, -math.inf), t, math.nextafter(t, math.inf)]
+
+
+def rndk(lo, hi, dd_word=False):
+    """A log-uniform x in [lo, hi]; with dd_word, a double-double with a random low word."""
+    u = mp.exp(mp.log(lo) + (mp.log(hi) - mp.log(lo)) * mp.mpf(RNGK.random()))
+    if dd_word:
+        return ("dd", u * (1 + mp.mpf(RNGK.random()) * mp.mpf(2) ** -60))
+    return float(u)
+
+
+KELVIN_X = [
+    5e-324, 1e-320, 2.2250738585072014e-308, 4.450147717014403e-308, 1e-300, 1e-200, 1e-160, 1.5e-154,
+    1e-100, 1e-20, 1e-8, 1e-3, 0.1, 0.5, 1.0, 1.5, 2.5, 3.0, 4.5, 6.0, 8.75, 9.9, 12.0, 17.3, 25.0, 33.0,
+    75.0, 123.4, 300.0, 700.0, 1000.0, 1003.5, 1003.78, 1003.8, 1005.0, 1009.9, 1010.5, 1050.0, 1053.0,
+    1054.5, 1060.0, 1200.0, 1e4, 1e6,
+    THIRD, PI, TENE,
+]
+KELVIN_X += _f64_around(2.0**-1021) + _f64_around(2.0**-510) + _f64_around(2.0) + _f64_around(10.0) + _f64_around(40.0) + _f64_around(50.0) + _f64_around(1100.0)
+KELVIN_X += around(2) + around(10) + around(40) + around(50) + around(1100)
+KELVIN_X += [rndk(1e-3, 1090) for _ in range(40)] + [rndk(1e-3, 1090, dd_word=True) for _ in range(30)]
+KELVIN_X += [-0.5, -3.0, -12.0, -45.0, -60.0, -1000.0, -1009.9, ("dd", -mp.mpf(1) / 3), ("dd", -10 * mp.e)]
+_KELVIN_ZEROS = [_kelvin_zero(KELVIN.index(n), a, b) for n, br in KELVIN_ZERO_BRACKETS.items() for a, b in br]
+KELVIN_X += [p for t in _KELVIN_ZEROS for p in _f64_beside(t)]
+# Odd subnormal mantissas (x/2 rounds), xsf's overflow of e^(x/sqrt 2) (the largest x with a finite
+# exp(x / sqrt(2)) and the next), the double-double split of ln(x/2) at 2^-900, and double-double
+# inputs whose low word is subnormal (x below about 2^-969).
+with np.errstate(over="ignore"):
+    _XD_MAX = max(t for t in _f64_around(float(mp.mpf(709.782712893384) * mp.sqrt(2))) if np.isfinite(np.exp(t / math.sqrt(2.0))))
+KELVIN_X += [1.5e-323, 2.5e-323, 1.1e-322, _XD_MAX, math.nextafter(_XD_MAX, math.inf)]
+KELVIN_X += around(mp.mpf(2) ** -900) + _f64_around(2.0**-900) + [rndk(1e-301, 1e-292, dd_word=True) for _ in range(6)]
+
+KELVIN_FAMILY = {n: (1, KELVIN_X, mp_kelvin(i), getattr(sc, n)) for i, n in enumerate(KELVIN)}
+FUNCS.update(KELVIN_FAMILY)
+
+# SciPy's exact results: non-finite, +-0, 1 and kei(0) = -pi/4.
+KELVIN_SPECIAL = [
+    (n, getattr(sc, n), [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (1e30,), (-1e30,), (1e300,), (-1e300,), (1e16,)])
+    for n in ("ber", "bei", "berp", "beip")
+] + [
+    (n, getattr(sc, n), [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (-1.0,), (-1e-300,), (-5e-324,), (1e30,), (1e300,)])
+    for n in ("ker", "kei", "kerp", "keip")
+] + [("kerp", sc.kerp, [(5e-324,), (1e-310,)])]
+KELVIN_EXACT = (0.0, 1.0, float(-mp.pi / 4))
+
+
+def xsf_kelvin_rules(name, args):
+    """The crate's value where it deliberately differs from xsf and SciPy, or None:
+    ker, kei, ker', kei' at +inf are their limit +0 (xsf computes 0 * inf = NaN), and
+    ker'(5e-324) is -inf (ker' x ~ -1/x overflows; xsf takes log(x/2) = log(0))."""
+    if name in ("ker", "kei", "kerp", "keip") and args[0] == INF:
+        return 0.0
+    if name == "kerp" and args[0] == 5e-324:
+        return -INF
+    return None
+
+
+def write_kelvin_special_values():
+    lines = [
+        HEADER,
+        "# columns: function,a0,a1,a2,expected,scipy  (exact results: non-finite, signed zero, 1 or kei(0) = -pi/4)\n",
+        "# expected = SciPy's value, except ker, kei, kerp, keip at +inf (the limit 0; SciPy NaN) and kerp(5e-324)\n",
+        "# (-inf by overflow; SciPy NaN): see xsf_kelvin_rules.\n",
+    ]
+    for name, f, cases in KELVIN_SPECIAL:
+        for args in cases:
+            with np.errstate(all="ignore"):
+                v = float(f(*args))
+            if math.isfinite(v) and v not in KELVIN_EXACT:
+                raise SystemExit(f"{name}{args} = {v} is not a special value")
+            rule = xsf_kelvin_rules(name, args)
+            expected = v if rule is None else rule
+            a = list(args) + [""] * (3 - len(args))
+            lines.append(",".join([name] + [fmt(x) if x != "" else "" for x in a] + [fmt(expected), fmt(v)]) + "\n")
+    (DATA / "kelvin_special_values.csv").write_text("".join(lines))
 
 
 # --------------------------------------------------------------------------
@@ -2383,12 +2943,90 @@ def write_tables():
     (CRATE / "src" / "generic" / "tables.rs").write_text("".join(out))
 
 
+# Incomplete gamma foundation of #14; an independent seed preserves older tables.
+
+RNGI = random.Random(20261202)
+IG_AX = [
+    (a, x)
+    for a in (0.01, 0.1, 0.5, 1.0, 2.0, 10.0, 20.0, 100.0, 200.0, 1000.0, 1e4)
+    for x in (0.01, 0.5, 1.0, 1.1, a * 0.7, a, a * 1.3, a * 2)
+]
+IG_AX += [
+    (a, x) for a in (1e-30, 1e-100, 1e-300, 1e-310) for x in (0.01, 0.5, 1.0, 5.0, 30.0)
+]
+IG_AX += [
+    (a, x) for a in (0.5, 1.0, 2.0, 10.0) for x in (1e-310, 700.0, 720.0, 740.0, 750.0)
+]
+IG_AX += [(200.0, p) for t in (140.0, 200.0, 260.0) for p in around(t)]
+IG_AX += [(p, 200.0) for p in around(200.0)]
+IG_AX += [(a, p) for a in (0.01, 0.5, 20.0, 200.0, 1e4) for p in around(a)]
+IG_AX += [
+    (("dd", mp.exp(RNGI.uniform(-5, 9))), ("dd", mp.exp(RNGI.uniform(-7, 10))))
+    for _ in range(60)
+]
+IG_AX += [(1e6, 1e6), (1e8, 1e8), (1e30, 1e30), (1e300, 1e300)]
+# PR #68 review: finite tails beyond xsf's narrow asymptotic band exhaust its series cap.
+IG_AX += [(1e6, 9.95e5), (1e8, 9.99e7)]
+# Cross-provider review: small shapes with tiny lower tails must not form P = 1 - Q.
+IG_AX += [(0.09, 1e-300), (0.05, 1e-100), (0.01, 1e-200)]
+IG_AP = [
+    (a, p)
+    for a in (0.01, 0.1, 0.5, 1.0, 2.0, 20.0, 200.0, 1000.0)
+    for p in (1e-100, 1e-10, 0.1, 0.5, 0.9, 1 - 2**-52)
+]
+IG_AP += [(a, p) for a in (0.5, 2.0, 200.0) for p in near(0.5, mp.mpf("1e-25"))]
+IG_AP += [(("dd", mp.mpf("2.3") + mp.mpf("1e-25")), p) for p in (0.1, 0.9)]
+IG_AP += [(2.0, 1e-310), (1e-310, 1e-310), (1e-310, 2e-311), (1e-100, 1e-100)]
+IG_AP += [(0.09, 1e-27), (0.05, 1e-5)]
+INCOMPLETE_GAMMA = {
+    "gammainc": (2, IG_AX, gamma_ratio, sc.gammainc),
+    "gammaincc": (2, IG_AX, lambda a, x: gamma_ratio(a, x, True), sc.gammaincc),
+    "gammaincinv": (2, IG_AP, gamma_inverse, sc.gammaincinv),
+    "gammainccinv": (2, IG_AP, lambda a, p: gamma_inverse(a, p, True), sc.gammainccinv),
+}
+FUNCS.update(INCOMPLETE_GAMMA)
+
+
+def write_incomplete_gamma_special_values():
+    lines = [
+        HEADER,
+        "# columns: function,a,x,expected,scipy (invalid inverse probabilities return NaN)\n",
+    ]
+    for name in INCOMPLETE_GAMMA:
+        f = getattr(sc, name)
+        for a in (-1.0, -0.0, 0.0, 1.0, math.inf, math.nan):
+            args = (
+                (-1.0, -0.0, 0.0, 0.5, 1.0, 2.0, math.inf, math.nan)
+                if name.endswith("inv")
+                else (-1.0, -0.0, 0.0, 1.0, math.inf, math.nan)
+            )
+            for x in args:
+                with np.errstate(all="ignore"):
+                    value = float(f(a, x))
+                if math.isfinite(value) and value not in (0.0, 1.0):
+                    continue
+                expected = (
+                    math.nan if name.endswith("inv") and (x < 0 or x > 1) else value
+                )
+                lines.append(
+                    ",".join((name, fmt(a), fmt(x), fmt(expected), fmt(value))) + "\n"
+                )
+    (DATA / "incomplete_gamma_special_values.csv").write_text("".join(lines))
+
+
 if __name__ == "__main__":
     import sys
 
     # With function names: write only those functions' data (reference rows and
     # special values), leaving the other files untouched.
     only = sys.argv[1:] or None
+    if only == ["incomplete_gamma"]:
+        write_reference(list(INCOMPLETE_GAMMA))
+        write_incomplete_gamma_special_values()
+        raise SystemExit(0)
+    if only == ["incomplete_gamma_special"]:
+        write_incomplete_gamma_special_values()
+        raise SystemExit(0)
     if only == ["special"]:
         write_special_values()
         raise SystemExit(0)
@@ -2410,6 +3048,17 @@ if __name__ == "__main__":
         write_reference(list(ORTHO))
         write_ortho_special_values()
         raise SystemExit(0)
+    if only == ["erf"]:
+        write_reference(list(ERF_FAMILY))
+        write_erf_special_values()
+        raise SystemExit(0)
+    if only == ["kelvin_special"]:
+        write_kelvin_special_values()
+        raise SystemExit(0)
+    if only == ["kelvin"]:
+        write_reference(KELVIN)
+        write_kelvin_special_values()
+        raise SystemExit(0)
     if only == ["tables"]:
         write_tables()
         raise SystemExit(0)
@@ -2421,9 +3070,29 @@ if __name__ == "__main__":
         write_special_values(BESSEL_NAMES)
         raise SystemExit(0)
     write_reference(only)
-    write_special_values([n for n in only if n not in ELEMENTARY and n not in ORTHO] if only else None)
+    if not only or any(n not in INCOMPLETE_GAMMA for n in only):
+        write_special_values(
+            [
+                n
+                for n in only
+                if n not in ELEMENTARY
+                and n not in ORTHO
+                and n not in ERF_FAMILY
+                and n not in KELVIN_FAMILY
+                and n not in INCOMPLETE_GAMMA
+            ]
+            if only
+            else None
+        )
     if not only:
         write_elementary_special_values()
         write_ortho_special_values()
+        write_erf_special_values()
+        write_kelvin_special_values()
+        write_incomplete_gamma_special_values()
         write_tables()
-    print("wrote", DATA, "" if only else "and " + str(CRATE / "src" / "generic" / "tables.rs"))
+    print(
+        "wrote",
+        DATA,
+        "" if only else "and " + str(CRATE / "src" / "generic" / "tables.rs"),
+    )
