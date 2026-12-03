@@ -837,6 +837,25 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   exceeds the value.
 - **Upstream:** not reported.
 
+## scipy/xsf: `j0`, `j1`, `y0` and `y1` lose relative accuracy next to larger zeros
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, SciPy 1.16.3, and the `f64` port
+  before this fix. The Cephes rational and asymptotic kernels are designed for absolute error;
+  their error becomes many orders of magnitude larger in ULP of the function near a zero.
+- **Evidence:** against Arb in the 2026-12-02 audit, the maximum relative error over the nearest
+  binary64 input and its three neighbours on either side of the first 11 zeros reached
+  `3.58e15`, `1.05e16`, `4.23e15` and `2.34e16` ULP for `j0`, `y0`, `j1` and `y1`; `y1` also had
+  one sign/class failure. On the same zero points, glibc and Julia SpecialFunctions reached
+  `4.50e14`, `5.92e15`, `1.10e15` and `5.56e15` ULP, respectively.
+- **Here:** independently generated DLMF 10.2.2-3, 10.18.4, 10.18.17-18 and 10.21 kernels use
+  two-word roots and local polynomials below `11 π`, then a modulus/phase expansion with exact
+  phase reduction up to `2^19`; Cephes remains beyond that point. The same zero sets now stay
+  within 1.2, 1.2, 1.5 and 1.8 relative ULP for the first 11, 11, 10 and 11 zeros. Across the
+  Arb campaign (56,868 points for order 0 and 56,356 for order 1), maximum amplitude-scaled
+  errors are 3.14, 2.96, 3.96 and 3.23 ULP, with no class or sign failures. The 1,732-row mpmath
+  fixture is checked by `tests/jy_f64.rs` and `scripts/gen_jy_f64.py`.
+- **Upstream:** not reported.
+
 ## scipy/xsf: `yn(n, x)` is `-inf` above the overflow point of `Y_n`, where `Y_n(x)` is finite
 
 - **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`); unchanged on xsf `main` `45447c5`.

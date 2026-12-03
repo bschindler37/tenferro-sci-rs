@@ -84,8 +84,8 @@
 //! | `sph_legendre_p(n, m, θ)` | [`sph_legendre_p`] | 1e-29 (relative accuracy of `sin θ`, an absolute 1e-32, next to multiples of `π` for `m != 0`) |
 //! | `lqn(n, x)` | [`lqn`] | 2e-29 for `Q_n`; the derivative loses a factor `1/abs(1 - x^2)`; at `x = ±1` the values are `±∞` (xsf: `1e300`) and the derivatives NaN |
 //! | `lqmn(m, n, x)` | [`lqmn`] | 2e-29, with a factor `1/abs(1 - x^2)^m` (`m + 1` for the derivative); at `x = ±1` the values are `±∞` (xsf: `1e300`) and the derivatives NaN |
-//! | `j0(x)`, `j1(x)` (`cyl_bessel_j0`, `cyl_bessel_j1`) | [`j0`], [`j1`] | 2e-29 for `abs(x)` up to 1e308; absolute, about 1e-30 `1/sqrt(1 + abs(x))`, next to the zeros |
-//! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | 2e-29 (absolute next to the zeros, as `j0`) |
+//! | `j0(x)`, `j1(x)` (`cyl_bessel_j0`, `cyl_bessel_j1`) | [`j0`], [`j1`] | `Df64`: 2e-29 for `abs(x)` up to 1e308; `f64`: on the Arb audit grid, at most 3.14/3.96 ulp of `max(abs(J), M)`, `M = sqrt(J^2 + Y^2)`, and at most 1.2/1.5 relative ulp around the first 11/10 zeros below `11 π`; absolute at larger zeros (see [`j0`]) |
+//! | `y0(x)`, `y1(x)` | [`y0`], [`y1`] | `Df64`: 2e-29 (absolute next to the zeros, as `j0`); `f64`: on the Arb audit grid, at most 2.96/3.23 ulp of `max(abs(Y), M)`, and at most 1.2/1.8 relative ulp around the first 11 zeros below `11 π`; absolute at larger zeros |
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 (measured within `7 2^-106`, 8.6e-32, against Arb) |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (measured within `6 2^-106`, 7.4e-32, against Arb; results below 1e-292 have a subnormal low word: `f64` accuracy there) |
 //! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost below `abs(n) = 1000`, then constant-work Debye; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31`, a stable recurrence for `x > 2`, within `abs(n)/2 + 4` ulp, and Debye's expansion for `abs(n) >= 32`, within 4 ulp at a cost independent of `n` (`docs/upstream-issues.md`) |
@@ -2388,7 +2388,15 @@ pub fn lqmn<T: Real>(m: usize, n: usize, x: T) -> (Vec<T>, Vec<T>) {
 
 /// The Bessel function of the first kind `J_0(x)` (DLMF 10.2.2); even in `x`.
 ///
-/// `J_0(±∞)` and NaN give NaN, as in SciPy. `f64` is xsf's (Cephes) kernel. `Df64`
+/// `J_0(±∞)` and NaN give NaN, as in SciPy. `f64` is xsf's (Cephes) kernel from `2^19` and at
+/// infinity; below, kernels generated from DLMF 10.2, 10.18 and 10.21: a polynomial in `x^2`
+/// below `π/2`, below `11 π` polynomials on `π/2`-wide pieces about the zeros (two-word) and the midpoints, so
+/// the result is relatively accurate next to the first 11 zeros of `J_0` and 10 of `J_1`;
+/// above, the modulus and phase of DLMF 10.18.4 with the phase reduced against a two-word
+/// `π/4`. Against Arb on 56,868 audit inputs, `f64` is within 3.14 ULP of
+/// `max(abs(J_0), M)`, `M = sqrt(J_0^2 + Y_0^2)`, and within 1.2 relative ULP of `J_0` at the
+/// nearest binary64 inputs and three neighbours on either side of its first 11 zeros. Above
+/// `11 π`, its error next to zeros is absolute, as in every other `f64` library. `Df64`
 /// uses the power series for `abs(x) <= 2`, Miller's backward recurrence up to 40 and Hankel's
 /// expansion with an exactly reduced phase beyond, so it is accurate for every finite `x`;
 /// near a zero of `J_0` the accuracy is absolute, about `1e-31` times `1/sqrt(1 + abs(x))`.
@@ -2429,7 +2437,10 @@ pub fn j1<T: Real>(x: T) -> T {
 /// `-∞` at `x = 0`, NaN for `x < 0`, `Y_0(+∞)` is NaN as in SciPy. Algorithms and accuracy
 /// as [`j0`] (`Df64`: the power series with `ln(x/2)` for `x <= 2`, Neumann's series on Miller's
 /// values up to 40). On `[2.5, 5.5]` the `f64` kernel replaces Cephes' approximations with one
-/// about the second zero 3.9577, so it is relatively accurate there, also next to the zero.
+/// about the second zero 3.9577, and on `[0.75, 1.05]` with one about the first zero 0.8936; above
+/// 5.5 it uses the kernels of [`j0`]. Against Arb on 56,868 audit inputs, the `f64` error is
+/// within 2.96 ULP of `max(abs(Y_0), M)` and within 1.2 relative ULP next to its first 11 zeros
+/// below `11 π` (nearest input and three neighbours on each side).
 ///
 /// # Examples
 ///
@@ -2448,7 +2459,10 @@ pub fn y0<T: Real>(x: T) -> T {
 ///
 /// `-∞` at `x = 0`, NaN for `x < 0` and at `+∞`. Algorithms and accuracy as [`y0`]; on
 /// `[2.5, 5.5]` the `f64` kernel replaces Cephes' approximations with one about the first two
-/// zeros 2.1971 and 5.4297, so it is relatively accurate there, also next to the second zero.
+/// zeros 2.1971 and 5.4297, and on `[1.85, 2.5)` with one about the first zero; above 5.5 it uses
+/// the kernels of [`j0`]. Against Arb on 56,356 audit inputs, the `f64` error is within 3.23 ULP
+/// of `max(abs(Y_1), M)` and within 1.8 relative ULP next to its first 11 zeros below `11 π`
+/// (nearest input and three neighbours on each side).
 ///
 /// # Examples
 ///
