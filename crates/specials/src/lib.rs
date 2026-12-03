@@ -89,7 +89,7 @@
 //! | `i0(x)`, `i1(x)`, `i0e(x)`, `i1e(x)` | [`i0`], [`i1`], [`i0e`], [`i1e`] | 1e-30 |
 //! | `k0(x)`, `k1(x)`, `k0e(x)`, `k1e(x)` | [`k0`], [`k1`], [`k0e`], [`k1e`] | 1e-30 (results below 1e-292 have a subnormal low word: `f64` accuracy there) |
 //! | `kn(n, x)` | [`kn`] | `(3.5 abs(n) + 40) 2^-106`, about `4.3e-32 abs(n) + 4.9e-31` (linear cost in `abs(n)`; results below about 1e-292 have a subnormal low word); `f64` is xsf's series for `x <= 2`, `abs(n) <= 31`, a stable recurrence for `x > 2`, within `abs(n)/2 + 4` ulp, and Debye's expansion for `abs(n) >= 32`, within 4 ulp at a cost independent of `n` (`docs/upstream-issues.md`) |
-//! | `yn(n, x)` | [`yn`] | `(4 abs(n) + 128) 2^-106`, about `4.9e-32 abs(n) + 1.6e-30`, times the modulus `M_n(x) = sqrt(J_n(x)^2 + Y_n(x)^2)` for `abs(n) >= 2`: relative for `x <= n` (`M_n` within 16 % of `abs(Y_n)` there), absolute in units of the amplitude `M_n >= sqrt(2/(π x))` next to the zeros (see [`yn`]; linear cost in `abs(n)`); `n = 0`, `±1` as `y0`, `y1` |
+//! | `yn(n, x)` | [`yn`] | `Df64`: `(4 abs(n) + 128) 2^-106` times the modulus `M_n(x)`; `f64`: at most 66 ULP of `M_n` on 9,637 Arb points for `2 <= n <= 1000` (xsf: 98), no sign or class failures, and no per-order maximum above xsf's (see [`yn`]); `n = 0`, `±1` as `y0`, `y1` |
 //! | `jn(n, x)` | not provided: xsf computes it through the real-order `jv` | - |
 //! | `round(x)` | not provided: use [`f64::round_ties_even`] (exact; `-0` where SciPy gives `+0` for `-1/2 <= x < 0`) | - |
 //!
@@ -2659,10 +2659,11 @@ pub fn kn<T: Real>(n: i64, x: T) -> T {
 /// The Bessel function of the second kind `Y_n(x)` of integer order `n` (DLMF 10.2.3);
 /// `Y_(-n) = (-1)^n Y_n`.
 ///
-/// `-∞` (times `(-1)^n`) at `x = 0` and where the recurrence overflows, NaN for `x < 0` and at
-/// `+∞`. `f64` is xsf's forward recurrence from `Y_0` and `Y_1`; `Df64` evaluates the same
-/// recurrence from its own `Y_0` and `Y_1`. The cost is linear in `abs(n)` until the
-/// recurrence overflows.
+/// `-∞` (times `(-1)^n`) at `x = 0` and where `Y_n(x)` overflows, NaN for `x < 0` and at `+∞`.
+/// The `f64` implementation refines the forward recurrence near zeros through order 999 and uses
+/// Debye and Airy expansions for large orders, so its work is bounded independently of `abs(n)`.
+/// `Df64` evaluates a forward recurrence from its own `Y_0` and `Y_1`, with cost linear in
+/// `abs(n)`.
 ///
 /// # Accuracy
 ///
@@ -2693,7 +2694,12 @@ pub fn kn<T: Real>(n: i64, x: T) -> T {
 /// points per order: `x` log-uniform up to 1e300, next to the transition `x = n`, and the doubles
 /// and double-double pairs next to the zeros): from `n = 50` up at most `1.6 abs(n)` to
 /// `2.25 abs(n)` units of `2^-106 M_n` (1125 at `n = 500`, 1631 at 1000, 8003 at 5000), up to 72
-/// units for `n <= 10`, 0.53 of the bound at most. On the sets of tenferro-sci-benchmark
+/// units for `n <= 10`, 0.53 of the bound at most. The `f64` implementation was checked on 9,637
+/// Arb points with orders 2 through 1000, including transition and large-argument regions: its
+/// maximum error was 66 ULP of `M_n` (xsf: 98), at most 10 below the transition `x < n` for
+/// orders above 20 (xsf: 83), with no sign or finite/infinite-class failures and no per-order
+/// maximum above the previous xsf kernel. A separate set of 4,305 points around zeros for
+/// selected orders 2 through 3000 had no sign failures and at most 3.5 ULP of `M_n`. On the sets of tenferro-sci-benchmark
 /// (`n` = 2 to 1000) at most 0.69 of the bound, checked with the smaller
 /// `max(abs(Y_n), sqrt(2/(π x)))` in place of `M_n`.
 ///

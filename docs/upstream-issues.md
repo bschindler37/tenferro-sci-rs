@@ -852,13 +852,13 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
   `n = 500` and 0.6 % at `n = 1000`. `scipy.special.yn` is not this function (it calls the AMOS
   wrapper).
 - **Upstream:** not reported (a draft is prepared, not posted).
-- **Here:** where the step is infinite, `yn` repeats it on the values scaled by `2^-64` (exact) and
-  scales back, so it is `-inf` only where `Y_n(x)` overflows; elsewhere the result is xsf's bit for
-  bit (compared with the compiled xsf headers on 179k inputs per order for `n` = 2 to 1000: every
-  difference is an input where xsf returns an infinity). For every `n` from 2 to 1000, 22 points
-  at and around the overflow point have no class mismatch left (Arb), and the newly finite values
-  are within `n + 0.2` ulp. The `Df64` recurrence had the same defect in a narrower window (the
-  product `(2j/x) Y_j` overflows first; `yn(1000, 373.53)` was `-inf`) and now does the same.
+- **Here:** the `f64` recurrence repeats an infinite step on values scaled by `2^-64` (exact) and
+  scales back, so it is `-inf` only where `Y_n(x)` overflows. It refines results near tabulated
+  zeros through order 999 and uses Debye/Airy expansions for large orders, bounding work
+  independently of `n`. Arb checks around the overflow points for orders 2 through 1000 found no
+  finite/infinite-class mismatches. The `Df64` recurrence had the same defect in a narrower window
+  (the product `(2j/x) Y_j` overflows first; `yn(1000, 373.53)` was `-inf`) and also rescales
+  overflowing steps.
 
 ## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
 
