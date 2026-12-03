@@ -18,8 +18,10 @@ pub(crate) mod digamma;
 pub(crate) mod digammainv;
 pub(crate) mod elementary;
 pub(crate) mod ellip;
+pub(crate) mod erf;
 pub(crate) mod gamma;
 pub(crate) mod gen_harmonic;
+pub(crate) mod kelvin;
 pub(crate) mod legendre;
 pub(crate) mod lgam1p;
 pub(crate) mod orthogonal;
@@ -173,3 +175,7 @@ pub(crate) fn power_series<T: Real>(coef: &[(f64, f64)], z: T, init: T) -> T {
     }
     sum
 }
+
+pub(crate) mod incomplete_gamma;
+#[rustfmt::skip]
+pub(crate) mod incomplete_gamma_coefficients;

@@ -55,9 +55,20 @@ where they pin a boundary. A random sweep complements this set.
   the bound with the assertion. Keep mathematical accuracy and SciPy/xsf
   parity independently visible. Identify known upstream disagreements in
   [the upstream findings log](upstream-issues.md).
+- Trace each requested case from the input list through fixture generation to
+  the assertion on the public API. Match cases by function, supported scalar
+  type and input bits (both words for `Df64`). If the generator hands a pole
+  or signed zero to a special-values suite, verify that suite checks the same
+  case. Fail generation on an unresolved reference and fail the test on a
+  missing assertion. Equal row counts can hide a duplicate replacing a case.
+- Test the comparator with deliberately wrong results for the cases it claims
+  to distinguish. For example, a reference of `f64::from_bits(0x19e0f)` with
+  a two-ULP tolerance must reject zero, and a finite reference must reject
+  infinity. A parity exception is keyed to the input and upstream revision.
+  An unexpected result from the implementation must reach the mathematical
+  assertion.
 - Store fixtures and versioned regeneration scripts with the tests. A
-  regression test for a fix must fail on the old behavior. Record skipped
-  cases and why they are skipped.
+  regression test for a fix must fail on the old behavior.
 - Check which configuration actually runs a test before citing it. Until
   #30, the five suites with the public-API `f64` reference and parity rows
   (`crates/specials/tests/reference.rs`, `xsref.rs`, `xsf_regressions.rs`,
@@ -78,6 +89,8 @@ where they pin a boundary. A random sweep complements this set.
   | `carlson_ratchet.rs` | `df64_homogeneity`, `df64_homogeneity_beyond_spread_600`, `df64_reference_table` | `Df64` only, as before #30. |
   | `orthogonal.rs` | `integer_degree_df64_matches_mpmath`, `real_degree_df64_is_as_accurate_as_the_f64_kernel`, `legendre_functions_df64_match_mpmath`, `pmv_real_degree_df64_is_as_accurate_as_the_f64_kernel`, `second_kind_df64_matches_mpmath`, `df64_second_kind_backward_recurrence_is_consistent` | Their tolerances (1e-29 to 2e-29) and checks are statements about `Df64`. The other tests run their `f64` halves; `special_values_match_scipy`, `f64_limits_are_the_documented_ones` and `legendre_p_matches_the_legendre_polynomial_rows` gate only their `Df64` blocks. |
   | `xsf_orthogonal.rs` | none | Every test runs its `f64` case; `for_both!` adds the `Df64` case. |
+  | `erf.rs` (#9) | the five tests of its `df64` module | Their tolerances (1e-30 to 5e-30) are statements about `Df64`; the five `f64` tests run without the feature. `owens_t` and `voigt_profile` have no `Df64` version: the `df64` tests skip them, and `f64_only_functions_match_mpmath_on_xsref_points` checks their general case against mpmath. |
+  | `kelvin.rs` (#66) | the eight tests of its `df64` module | Their tolerance (`8 · 2^-106 (1 + abs(x))` of the modulus) is a statement about `Df64`; the ten `f64` tests run without the feature. |
 
   A test name that says `df64` but runs without `xprec` (for example
   `n1_zetac_df64_is_minus_infinity_where_f64_is`) checks only its `f64`
@@ -92,11 +105,12 @@ where they pin a boundary. A random sweep complements this set.
   (`#[cfg(feature = "xprec")]` on the item, or on a block inside the test),
   never the whole file, and show its test names, with a nonzero count, in the
   `--no-default-features` output.
-- CI (`.github/workflows/checks.yml`) builds and tests only the default
-  features, which include `xprec`. No lane runs
-  `cargo test -p specials --no-default-features` yet (#32 tracks adding one),
-  so that configuration is checked only when someone runs it locally, with
-  the per-file test counts above.
+- `xprec` is off by default. The release CI workflow runs `cargo test -p specials` (no `xprec`) and
+  `cargo test -p specials --features xprec`, the `xprec` run as steps of the required `checks` job, the default run in `specials-default`, and checks in both
+  that every integration suite ran at least one test. Case-level
+  coverage belongs in the reference tests. See the
+  [CI job](../.github/workflows/checks.yml) and its
+  [suite-count check](../scripts/assert_tests_ran.py).
 
 ## Check numerical range and computational work
 

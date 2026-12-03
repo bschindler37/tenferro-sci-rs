@@ -120,7 +120,7 @@ SciPy's AI policy asks that issues there be written by a human.
 Not a bug in this repository or in xsf. The SciPy 1.16.3 used for the parity
 column of `tests/data/*.csv` was released before these xsf fixes, so its values
 differ from the pinned xsf (and from mpmath) on the affected rows; the parity
-check in `tests/reference.rs` skips them (`scipy_comparable`) and the rows are
+check in `tests/reference.rs` and `tests/erf.rs` skips them (`scipy_comparable`) and the rows are
 still checked against mpmath and, for `f64`, against xsf's own regression
 cases:
 
@@ -132,6 +132,9 @@ cases:
 | `stirling2` | gh-378 | Temme approximation for `n > 50`: 2e-5 at `S(51, 7)` |
 | `ellipj` | (xsf transformation for `m < 0`) | NaN in all four outputs for `m < 0`, e.g. `ellipj(0.0, -2.0)`; xsf evaluates `m < 0` through DLMF 22.17 |
 | `elliprf` | gh-467 | NaN or `-inf` if `x` is 0 or subnormal and `y * z` underflows, e.g. `elliprf(0, 1e-300, 1e-30)` (xsf: 3.1223528191531603e17) |
+| `erfcinv` | gh-309 | `0.5 y` loses precision or underflows for subnormal `y`: `erfcinv(5e-324) = inf` (xsf: 27.21329321081295) |
+| `ndtri_exp` | gh-458 | relative error up to 6.6e-13 for `-2^35 < y < -2048` (no Newton step after the `P2/Q2` rational function) |
+| `fresnel` | gh-386 | NaN once `x * x` overflows (`abs(x) >= 2^512`); xsf: `±1/2` (2 rows of `tests/data/erf_special_values.csv`) |
 | `sindg`, `tandg`, `cotdg` | scipy/scipy#20731 (xsf `tests/xsf_tests/test_trig.cpp`) | signed zeros and infinities: `sindg(-0) = +0`, `tandg(-0) = +0`, `tandg(-90) = +inf`, `tandg(540) = +0`, `cotdg(-0) = +inf`, `cotdg(270) = +0`, ... (18 rows of `tests/data/elementary_special_values.csv`, whose `expected` column follows xsf's tests and whose `scipy` column keeps SciPy's value) |
 
 
@@ -185,11 +188,10 @@ cases:
   `cn = 7.899e-6`, `dn = 8.508e-6`, `ph = 10.9956`. `ellipj(1000, 0.99999999999)` and
   `ellipj(1e5, 1.0)` give NaN (true `sn = -0.99999999985` and `1`).
 - **Upstream:** not reported.
-- **Here:** the `f64` path is the faithful port, so it has the same values;
-  `tests/reference.rs` does not compare `f64` with mpmath for these
-  arguments (`ellipj_expansion_valid`). The `Df64` path uses the AGM
-  descent for every `m < 1` and the closed forms at `m = 1`, and is checked at
-  these points.
+- **Here:** not ported. Both paths use the AGM descent for every `m < 1` and
+  the closed forms `sn = tanh u`, `cn = dn = sech u` at `m = 1`, which are
+  correct at these points and for `|u| > 710`; `tests/reference.rs` compares
+  them with mpmath there.
 
 ## scipy/xsf: `elliprj` is NaN for one huge `x`, `y` or `z`
 
@@ -296,6 +298,9 @@ cases:
   against mpmath in `tests/data/{sindg,cosdg,tandg,cotdg}.csv` with a
   tolerance that grows with the condition number of `tan`
   (`tests/elementary.rs`, `f64_tolerance`), and `Df64` is checked to 1e-30.
+  The port also reduces every finite argument modulo 360° exactly, so it
+  returns the value past xsf's `1e14` cutoff instead of 0 (`cosdg(1e20) =
+  0.17364817766693036`); `±∞` still returns 0.
 
 ## scipy/xsf: `cotdg(x)` is `±inf` for `0 < |x| < 1e-14`
 
@@ -326,6 +331,8 @@ cases:
   - `Df64::ln` loses accuracy below about 1e-290, where `exp` in its Newton
     step has a subnormal low word: `Df64::from(1e-300).ln()` is off by 1.2e-27
     (relative).
+  - `Df64::exp` returns 0 for `x < -709.78` (the threshold of overflow), where `e^x` is a
+    subnormal `f64` down to about -745.
   - A product that is zero is `+0` whatever the signs:
     `Df64::from(-10.0) * Df64::from(0.0)` is `+0`.
 - **Upstream:** not reported.
@@ -333,7 +340,7 @@ cases:
   directly, `1 + x` evaluated exactly near `-1`, `exp2`/`exp10` with an exact
   integer split, `cbrt` by a Newton step from the `f64` root, non-finite
   arguments returned before `sin`/`cos`, zero products signed from the `f64`
-  product), and `generic::ln` now rescales arguments below 2^-900 (it
+  product), `generic/erf.rs` squares `e^{x/2}` below `e^-700`, and `generic::ln` now rescales arguments below 2^-900 (it
   previously did so only below `f64::MIN_POSITIVE`).
   `tests/elementary.rs::df64::xprec_defects_are_handled` checks them.
 
@@ -689,6 +696,55 @@ cases:
 - **Here:** `f64` keeps xsf's value (faithful port). `Df64` returns the finite value
   (`eval_chebyt_int(2, 9.4e153)` = `1.7672e308`).
 
+## scipy/xsf: Cephes `erfinv` loses accuracy for small `abs(y)` and next to `±1`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/erfinv.h`), `xsf::cephes::erfinv`. SciPy's
+  `scipy.special.erfinv` is Boost's `erf_inv`, not this routine, and is accurate.
+- **Cause:** for `1e-7 <= abs(y) < 1` it returns `ndtri(0.5 (y + 1)) / √2`. Rounding `y + 1` costs up
+  to `ε/2` absolutely, which the inverse amplifies by `√π e^{x²}/abs(x)` (relative), `x` the result:
+  about `ε/abs(y)` near 0, and without bound towards `±1`.
+- **Examples** (relative error against mpmath): 8.0e-10 at `y = 1.01e-7`, 8.2e-11 at `1e-6`,
+  6.6e-12 at `1e-5`, 1.1e-13 at `1e-3`; `erfinv(1 - 2^-53) = +inf` (exact: 5.8635847487551676),
+  because `0.5 (y + 1)` rounds to 1.
+- **Fix upstream would be:** Newton steps on `erf(x) - y` (or Boost's rational approximations, as
+  SciPy uses).
+- **Upstream:** not reported.
+- **Here:** `xsf/erfinv.rs` keeps the port as it is (the issue names `cephes/erfinv.h`), but
+  `specials::erfinv` does not return its value: the `f64` kernel is the generic one (Newton on `erf`
+  for `|y| <= 1/2`, `erfcinv` of the exact `1 - |y|` above), accurate to 1.1e-16 including
+  `erfinv(1 - 2^-53) = 5.8635847487551676`. `tests/erf_endpoints.rs` checks it against mpmath and
+  fails on the xsf value. `Df64` refines the `f64` value by Newton's method, 1e-30.
+
+## scipy/xsf: `erfi(x)` is `±inf` for `26.64 < abs(x) <= 26.71`, where it is finite
+
+- **Affects:** xsf `31177fd9` (`include/xsf/faddeeva.h`, real `Faddeeva::erfi`), and SciPy 1.16.3.
+- **Cause:** `erfi(x) = exp(x²) w_im(x)` returns `±inf` once `x² > 720`, and `exp(x²)` overflows from
+  `x² > 709.78`; with `w_im(x) ≈ 1/(√π x) ≈ 0.021` the product is finite up to `x² ≈ 713.6`.
+- **Example:** `erfi(26.7)` is `inf`; mpmath gives 8.4998672612689851e307.
+- **Also:** the `exp(x²)` takes a rounded `x²`, so the relative error grows like `x² ε`: 1.4e-14 at 10,
+  6e-14 at 23, 1.5e-14 at 26.6 (against mpmath).
+- **Upstream:** not reported.
+- **Here:** `f64` uses xsf's kernel for `|x| <= 9` and the generic kernel above (exact `x²` split;
+  6e-16 against mpmath, finite up to 26.71). `tests/erf_endpoints.rs` checks 26.0 to 26.7109 and
+  the `±∞` beyond; `tests/erf.rs` still skips the xsf-overflow points in its `f64` xsf comparison
+  (`f64_known_limit`), which no longer triggers. `Df64` computes `(e^{x²/2} c) e^{x²/2}`.
+
+## scipy/xsref: wrong `owens_t` references for large `h`
+
+- **Affects:** xsref `c5fde949`, `tables/scipy_special_tests/owens_t/*_d_d-d.parquet`: the 37 rows with
+  `h` in {7.88, 15.85, 31.31, 35.52} whose `gcc-linux-x86_64` tolerance is above 1e-13.
+- **Evidence:** the reference is off by up to 1.6%: at `h = 35.51556396484375`, `a = 0.9838473796844482`
+  xsref has 6.957895771347553e-277, but `T(h, a)` is within `e^{-1236}` of the exact
+  `T(h, 1) = Q(h)(1 - Q(h))/2 = 7.0680237901872...e-277` (Owen 1956; `Q` the normal upper tail).
+  xsf returns 7.0680...e-277 there; xsref's tolerance (0.0158) records the distance to its own wrong
+  value. Over the 37 rows xsf's relative error against a correct reference is at most 5.3e-16.
+- **Upstream:** not reported.
+- **Here:** `scripts/import_xsref.py` computes its own reference by quadrature in `u = h x`, checked by
+  two rules and against `T(h, 1)` (`_owens_t_self_test`). A first version of that quadrature, in `x`,
+  was itself off by 7e-5 at these points while two working precisions agreed (`stable()` cannot see a
+  quadrature error). `tests/erf.rs` keeps xsf's criterion on these rows and also checks the `f64`
+  result against the correct values (`f64_owens_t_is_accurate_where_xsref_is_not`, 1e-13).
+
 ## scipy/xsf and SciPy 1.16.3: values the pinned xsf fixed
 
 SciPy 1.16.3 bundles an older copy of this code. At the pinned xsf commit these differ, and the
@@ -951,3 +1007,250 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** the SciPy parity check skips `abs(x) >= 10` for `j0`, `j1`, `y0`, `y1`,
   `abs(x) >= 709` for `i0`, `i1` and `x > 300` for `yn` (`scipy_comparable`); the rows are checked
   against mpmath.
+
+## scipy: after `ABNORMAL` (a failed line search), `L-BFGS-B` returns `fun` of the last trial point, not of `x`
+
+- **Affects:** SciPy v1.16.3 (`b9105ccc2237f57acb1060202cd77f6dd264fb34`),
+  `scipy/optimize/_lbfgsb_py.py`, `_minimize_lbfgsb`, the loop at lines 455-485 and the result at 507,
+  with `scipy/optimize/__lbfgsb.c`, `mainlb`, lines 918-935.
+- **Evidence:** when a line search fails (`maxls` trials, or a direction that is not a descent
+  direction) with an empty memory, `mainlb` restores `x` and `g` to the start of the search and sets
+  `*f = fold`, then returns `ABNORMAL`. The driver passes `f` to `setulb` as a Python float, which
+  the C code cannot write back, and every `task[0] == 3` request rebinds it
+  (`f, g = func_and_grad(x)`), so the restore of `f` never reaches `OptimizeResult`. `x` and `g` are
+  numpy arrays updated in place and do arrive. Reproducer (SciPy 1.16.3, the run
+  `maxls1_rosen2_first` of `crates/minimize/tests/data/lbfgs/runs.csv`): Rosenbrock from
+  `x0 = (-1.2, 1)` with `maxls = 1` gives `res.x = [-1.2, 1.]` and `res.jac` the gradient there,
+  but `res.fun = 171.33595917774778`, the value at the rejected trial
+  `(-0.27415235630480134, 1.3778969974266115)`, while `f(x0) = 24.199999999999996`; `res.message` is
+  `ABNORMAL: ` and `res.nfev = 2`. All recorded runs that end in `ABNORMAL` show the same
+  (`lbfgs_replay.rs::the_data_covers_every_termination_and_the_counting_quirks` asserts `res.fun`
+  is the last trial's `f` and differs from `f(res.x)` on each of them).
+- **Impact:** `res.fun`, `res.x` and `res.jac` are mutually inconsistent exactly when the run failed,
+  so a caller who reads `fun` of a failed run gets a value that is not attained at the returned `x`
+  (here it is 7 times larger).
+- **Upstream:** not reported.
+- **Here:** `LbfgsState::f()` and `Report::f` are `f(x)` at the returned point after every
+  termination, including `LineSearchFailed`; the replay pins SciPy's value in the data
+  (`runs.csv`, column `f`) and Rust's consistent one separately.
+
+## scipy: `_BarycentricRational.__call__` at infinity sums over the batch axis
+
+- **Affects:** SciPy v1.16.3 (`b9105ccc2237f57acb1060202cd77f6dd264fb34`),
+  `scipy/interpolate/_bary_rational.py`, `_BarycentricRational.__call__`, lines 106-108:
+  `r[np.isinf(zv)] = np.sum(weights * support_values) / np.sum(weights)`, where `support_values` has shape
+  `(n, batch)` and `weights` has shape `(n, 1)`.
+- **Evidence:** `np.sum` runs over every axis, so the limit `sum(w f) / sum(w)` is summed over the batch entries too. With
+  `FloaterHormannInterpolator(x, f, d=0)` for `x = [0, 1, 2, 3, 4]` and the two columns `f = [1, 2, 3, 5, 4]` and
+  `[2, 1, 0, 7, 1]` (`sum(w) = 1`), the per-column limits are `[1, -5]` and SciPy returns `r(inf) = [-4, -4]`, the sum of
+  the two for both. Scalar-valued functions (`AAA`, and a one-column `FloaterHormannInterpolator`) are not affected.
+- **Upstream:** not reported.
+- **Here:** `BarycentricRational::eval` gives each batch entry its own limit
+  (`tests/aaa_properties.rs::batch_evaluation_matches_the_columns`). `AAA` has no batch axis; this concerns the
+  `FloaterHormannInterpolator` that follows.
+
+## scipy: `AAA` warns "failed to converge" also when it converged at the last allowed iteration
+
+- **Affects:** SciPy v1.16.3, `AAA._compute_weights`, lines 511-516: the loop `break`s when `max_error <= atol`, and the
+  check after it is `if m == max_terms - 1: warnings.warn(...)`.
+- **Evidence:** when the tolerance is met exactly at iteration `max_terms - 1` (zero-based), `m == max_terms - 1` holds
+  after the `break` as well. `exp(x)` on 30 points of `[0, 1]` with `rtol=1e-6` converges in `k` iterations; `max_terms=k`
+  warns, `max_terms=k+1` does not (`converged_on_last_term` and `converged_one_term_spare` in
+  `crates/interpolate/tests/data/aaa/cases.csv`; `errors[-1] <= atol` in both).
+- **Impact:** a caller who treats the warning as "the fit is not good enough" rejects a fit that met its tolerance.
+- **Upstream:** not reported.
+- **Here:** `AaaReport::converged` is the stopping test itself (`max_error <= atol`); `Aaa::fit` errs exactly when it is
+  `false` (`tests/aaa_properties.rs::non_convergence_is_never_silent`).
+
+## scipy: invalid `AAA` inputs fail with a numpy error that does not name the input
+
+- **Affects:** SciPy v1.16.3, `AAA` with a negative or NaN `rtol`, with no finite `y`, and with empty input.
+- **Evidence:** `AAA(x, np.exp(x), rtol=-1)` and `rtol=nan` raise `ValueError: attempt to get argmax of an empty
+  sequence` (line 459, after every sample has become a support point because the stopping test can never succeed);
+  `AAA(x, [nan, nan])` the same; `AAA([], [])` raises `cannot reshape array of size 0 into shape (0,newaxis)` (line 47).
+  `rtol=inf` with `y = 0` (`atol = inf * 0 = nan`) is the same failure. `_input_validation` checks `max_terms`, the shape of `y`,
+  the lengths and the finiteness of `x`, and nothing else.
+- **Upstream:** not reported.
+- **Here:** `AaaError::InvalidRtol`, `AaaError::NoFiniteSamples` and `AaaError::PointsExhausted`, checked before the first
+  iteration where that is possible (`tests/aaa_reference.rs::inputs_scipy_refuses_are_errors`).
+
+## scipy and colmat: an eigenvalue at infinity can come back as a huge finite number in `poles()` / `roots()`
+
+- **Affects:** SciPy v1.16.3 `_BarycentricRational.poles` and `.roots` (`scipy.linalg.eigvals(E, B)` with
+  `B = diag(0, 1, ..., 1)`, then `pol[np.isfinite(pol)]`), and this crate (colmat 0.34.0 `gevd_real` / `gevd_cplx`).
+- **Evidence:** the pencil has eigenvalues at infinity (a numerator of lower degree than the denominator, or a constant
+  numerator). LAPACK returns `1/0` as `inf` only when `beta` is exactly 0. SciPy returns a root of `-1.64e14` for
+  `1/(1 + 25 x^2)` (`runge_real`, which has no finite root), and colmat a root of `6.4e15` for `green_matsubara`; on
+  `runge_real` colmat returns exact infinity. Which of them happens is rounding.
+- **Impact:** `roots()` / `poles()` of a rational function whose numerator or denominator is of lower degree may contain
+  one spurious entry of magnitude `1e13` or more.
+- **Upstream:** not reported (this is the documented behavior of `isfinite`, not a bug).
+- **Here:** the crate does what SciPy does and documents it on `poles` and `roots`; the tests cut both sides at `1e12`
+  times the scale of the support points before comparing. A caller who wants only the poles near the data filters by
+  magnitude.
+
+
+## scipy: `scalar_search_wolfe2` returns `old_phi0` as its third value when the step is 0
+
+- **Affects:** SciPy v1.16.3 `scipy/optimize/_linesearch.py::scalar_search_wolfe2`, the "Rounding errors prevent the
+  line search from converging" exit (and the `alpha0 > amax` exit).
+- **Evidence:** every other exit returns `(alpha, phi(alpha), phi0, derphi(alpha))`. This one executes `phi0 = old_phi0`
+  before `return alpha_star, phi_star, phi0, derphi_star`, so the documented third value, "phi at 0", is the previous
+  function value, or `None`. With `phi(a) = (a - 5)**2`, `amax=0` returns `(None, 25.0, None, None)`, and
+  `phi0=old_phi0=25` returns `(None, 25.0, 25.0, None)` (`tests/data/zoom/cases.csv`, `rounding_amax0`,
+  `rounding_phi0_eq_old`).
+- **Upstream:** not reported. `line_search_wolfe2` passes the value on as `old_fval`; BFGS ignores it, because it stops on
+  the `None` step.
+- **Here:** `Wolfe2Report::phi0` is φ(0) in every outcome.
+
+## scipy: the `alpha0 > amax` exit of `scalar_search_wolfe2` is dead for `amax >= 0`
+
+- **Affects:** SciPy v1.16.3 `scalar_search_wolfe2`, the test `amax is not None and alpha0 > amax` at the top of the
+  bracketing loop.
+- **Evidence:** `alpha1` is capped at `amax` before the loop and after every doubling, and `alpha0` only takes earlier
+  values of `alpha1`, so `alpha0 <= amax`. The branch fires only for `amax < 0`, where SciPy first evaluates
+  `phi(amax)` (`amax=-1` on `(a - 5)**2`: `(None, 25.0, None, None)` with the "could not find a solution" warning).
+  The generator of `tests/data/zoom` asserts that no recorded run with `amax >= 0` or `None` reaches it.
+- **Upstream:** not reported (harmless).
+- **Here:** `ZoomConfig::new` refuses `amax < 0` and NaN (`ConfigError::InvalidAmax`), so the exit has no `Reason`.
+
+## scipy: the safeguards of `_zoom` use the signed `a_hi - a_lo`
+
+- **Affects:** SciPy v1.16.3 `scipy/optimize/_linesearch.py::_zoom`.
+- **Evidence:** `dalpha = a_hi - a_lo` is signed. `a` and `b` are sorted (`a, b = a_hi, a_lo` if `dalpha < 0`), but
+  `cchk = delta1 * dalpha` and `qchk = delta2 * dalpha` are not, so for `dalpha < 0` the test `a_j > b - cchk or a_j < a + cchk`
+  reads `a_j > b + 0.2 |dalpha| or a_j < a - 0.2 |dalpha|`: it rejects only points beyond the bracket widened by 20%
+  (10% for the quadratic), and accepts points near an end or slightly outside the bracket. `dalpha < 0` holds from the start
+  when `_zoom(alpha1, alpha0, ...)` is entered through `derphi(alpha1) >= 0`, and after every `a_hi = a_lo` swap. In the 104
+  recorded runs (57 of them enter zoom) and a search of 1800 more (`tests/data/zoom/README.md`) no trial left the bracket
+  (`zoom_out` = 0); 13 came within the nominal safeguard distance of an end (`zoom_near`).
+- **Upstream:** not reported.
+- **Here:** `linesearch::zoom` keeps the signed safeguards, as the parity with SciPy requires; the tests do not assert that
+  zoom trials stay inside the bracket.
+
+## scipy: `_quadmin` with a `+inf` function value returns a finite point, and exactly `a_lo` in a reversed bracket
+
+- **Affects:** SciPy v1.16.3 `_quadmin` (and `_cubicmin`), with plain Python floats and with NumPy scalars alike. An observation, not a bug:
+  `errstate(raise)` flags operations that *produce* an infinity or a NaN, not one that propagates from an infinite input.
+- **Evidence:** `_quadmin(0.0, 25.0, -10.0, 1.0, inf)` computes `B = inf`, `xmin = 0 - (-10)/(2*inf) = 0.0` without any exception
+  (`inf - 25` raises no flag), a finite value. In `_zoom` a `+inf` φ is a failed trial (the Armijo test fails), so this is reachable:
+  with `phi_hi = +inf` the quadratic step is exactly `a_lo`. For `dalpha < 0` (zoom entered through `derphi >= 0`) the signed
+  `qchk = 0.1 * dalpha` accepts it, so φ(`a_lo`) is requested again and the bracket collapses: `inf_reversed` in
+  `tests/data/zoom` (11 zoom trials, `_zoom` returns `None`). With `dalpha > 0` the same point is rejected and the search bisects.
+  `_cubicmin` with an infinite `fb` or `fc` gives `None` (an `inf/inf` or `inf - inf` raises `invalid`).
+- **Upstream:** not reported.
+- **Here:** the port follows SciPy: `cubicmin`/`quadmin` return `None` where numpy's `errstate` would raise and propagate an infinity that comes
+  from an infinite input (`quadmin` with `fb = +inf` returns the finite `a`), and a `+inf` φ is a failed trial in zoom
+  (`Reason::NonFiniteValue` is for NaN φ, `-inf` φ and a non-finite φ'; this differs from `MoreThuente`, whose contract is #38's blanket
+  rule). `tests/data/zoom/interp.csv` has `rule_differs` = 0 on all rows; the rule is `port_cubicmin`/`port_quadmin` of the generator.
+
+## scipy/xsf: NaN or an infinity where a finite value exists (nine audit inputs)
+
+- **Affects:** xsf `31177fd9` and SciPy 1.16.3 (`binom`, `lbeta`/`beta`, `radian`, `elliprc`/`elliprd`/`elliprf`, `ellipkinc`/`ellipeinc`, `pmv`, `eval_chebyt` and `eval_gegenbauer` of integer degree, `zeta`); found by the audit of tensor4all/tenferro-sci-rs#28.
+- **Evidence** (mpmath 1.4.1; `crates/specials/tests/data/finite_values.csv`, `scripts/gen_finite_values_61.py`): `binom(171, 1e15)` NaN (true 0; `Gamma(172)` is infinite and multiplies `sin(pi (k - n)) = 0`), `lbeta(1e308, 1e308)` NaN (`lgam(a + b)` overflows; true -1.386e308), `radian(0, MAX, 0)` inf (`60 m` overflows; true 5.229e304), `elliprc(0, MAX)` and `elliprf(1e-300, MAX, 1e300)` NaN (the centroid `(x + y + z)/3` overflows; true 1.17e-154, 8.12e-154), `ellipkinc`/`ellipeinc(1e-300, 1e300)` NaN (`m > 1` is rejected, `m sin^2 phi = 1e-300`; true 1e-300), `pmv(100, 150, 0.5)` NaN (`rg * r0` is `inf * tiny`; true -8.901446546425105e212), `eval_chebyt_int(0, MAX)` NaN (`2 x` overflows and `inf * 0`; true 1), `eval_gegenbauer_int(2, -0.5, 0.5)` NaN (normalization `binom(n + 2 alpha - 1, n)` is 0 and `k + 2 alpha` is 0; true 0.375), `zeta(1e100, 2)` NaN (every term underflows, `0/0`; true 0).
+- **Upstream:** not reported.
+- **Here:** `f64` returns the value in each case (see the changelog entry and `tests/finite_values.rs`); where the correct result is still NaN it is NaN (`binom` of a negative integer `n`, `ellipkinc` with `m sin^2 phi > 1`, `pmv` with `|x| > 1`, `zeta(s < 1)`), and the poles stay infinite (`lbeta(-1, 2)`, `zeta(1, q)`). `eval_gegenbauer_int` with `2 alpha <= -n` (a negative-integer `binom` top) stays NaN as in xsf and SciPy, although the value exists by continuity in `alpha`; not changed here. Not fixed on `Df64`: `lbeta`, `binom` and `elliprf` near `f64::MAX` (the double-double arithmetic itself overflows there).
+
+## scipy/xsf: Kelvin functions are NaN, infinite or inaccurate at subnormal `x`, overflow early, and are NaN at `+inf`
+
+- **Affects:** xsf `31177fd9` `include/xsf/cpu/kelvin.h` (`klvna`) and SciPy 1.16.3 (`ber`, `bei`, `ker`, `kei`,
+  `berp`, `beip`, `kerp`, `keip`); found while porting them for tensor4all/tenferro-sci-rs#66.
+- **Evidence** (SciPy 1.16.3; mpmath 1.3.0 `besselk`/`besseli` at `x e^{iπ/4}`, `crates/specials/tests/data/ker.csv` and
+  the other Kelvin reference files):
+  - `klvna` takes `log(x / 2.0)`. At the smallest subnormal `x / 2` is 0: `ker(5e-324)` is `inf` (true
+    744.556), `kei`, `kerp`, `keip` are NaN (true `-π/4`, `-inf` by overflow, 1.84e-321). Where `x / 2` rounds
+    (an odd subnormal mantissa) the logarithm is off: `ker(1.5e-323) = 743.1697` (true 743.4574, 3.9e-4).
+  - `kei'` at subnormal `x` multiplies `log(x/2) + γ ≈ -744` by `dei = 0.5 x` rounded to the subnormal grid,
+    an error of up to 372 units of the smallest subnormal.
+  - `kei'` subtracts `bei x / x` with `bei x = x²/4` computed in `f64`: it is subnormal below `x = 2.98e-154`
+    (keeping fewer bits) and 0 below about `3e-162`, where the term `x/4` is lost.
+    `keip(1e-300) = 3.4594572970693608e-298` in SciPy; the value is `3.4569572970693607e-298` (`7.2e-4`).
+  - The asymptotic branch evaluates `e^{x/√2}` before multiplying by `1/√(2πx)`: it overflows from
+    `x = 1003.78` while `ber`, `bei`, `berp`, `beip` are finite up to `x ≈ 1010`
+    (`ber(1005) = inf`, true value `5.18e306`).
+  - At `x = +inf` every function is NaN (`0 · inf`); `ker`, `kei`, `kerp`, `keip` tend to 0. Beyond
+    `x = f64::MAX / (2π) ≈ 2.86e307` the factor `1/√(2πx)` is 0 and `ber`, `bei`, `berp`, `beip` are NaN
+    where they overflow.
+- **Upstream:** not reported.
+- **Here:** the `f64` port (`src/xsf/kelvin.rs`) returns the values: `ln x - ln 2` when `x / 2` rounds,
+  `kei'` below `2^-1021` from its leading terms, `bei x / x = x/4` once `x²/4` is subnormal (`x < 2.98e-154`), `e^{x/√2}` applied as two halves when it overflows (only results that
+  were `±inf` change), `1/√(2π)/√x` beyond `f64::MAX / (2π)`, and `+0` for the second kind at `+inf`. `tests/kelvin.rs` checks them against mpmath
+  and skips the SciPy comparison there (`scipy_comparable`); `kelvin_special_values.csv` records SciPy's NaN at
+  `+inf` next to the crate's 0. Not changed: the sign of `±inf` (first kind) and `±0` (second kind) beyond
+  the overflow and underflow, which follows the `f64` phase `x/√2` and is meaningless from `x ≈ 1e15`, and
+  xsf's accuracy (5e-10 of the modulus next to `x = 10`, see `ber`).
+
+## scipy/xsref: wrong `kei` references
+
+- **Affects:** xsref `c5fde949`, `tables/scipy_special_tests/kei/*_d-d.parquet`: 117 rows with an infinite
+  tolerance in every platform column.
+- **Evidence:** the reference is `-inf` at `x = 0`, where `kei(0) = -π/4` (DLMF 10.65.2), and at the 116
+  inputs from `x = 1273.03` up, where `kei x` is below `e^{-900}` and rounds to `±0`
+  (`kei(1273.0302092807208)` is `-0.0` in xsf and SciPy; mpmath: `-3.56e-393`). `ker` at the same inputs
+  has `±0` references.
+- **Upstream:** not reported.
+- **Here:** `scripts/import_xsref.py` stores mpmath's value next to xsref's; `tests/kelvin.rs` keeps xsf's
+  criterion on these rows (which passes with the infinite tolerance) and checks the `f64` result against the
+  mpmath values (`f64_kei_is_accurate_where_xsref_is_not`).
+
+## Incomplete gamma: representable tails discarded by the factor cutoff
+
+At xsf `31177fd9a458539cf05c04d215341245d0245e53`,
+`cephes/igam.h::igam_fac` returns zero below `-MAXLOG`, even when the resulting
+P or Q is representable as a subnormal. For example, `gammainc(1, 1e-310)`
+is `1e-310` and `gammaincc(1, 720)` is `exp(-720)` (about `2.03223e-313`),
+where the upstream factor cutoff returns zero. This port uses the independent
+scaled series/fraction path when that factor vanishes. The regression
+`preserve_representable_tails` checks actual values in minimum-subnormal units.
+
+SciPy 1.16.3 additionally predates xsf gh-456: for subnormal positive shape,
+P may return zero instead of one and Q loses accuracy. The pinned xsf fixes
+are retained; the mathematical fixtures and the upstream tiny-shape
+regressions check these independently of SciPy parity. No upstream post has
+been made for the factor-cutoff finding.
+
+The inverse wrappers also explicitly return NaN for probabilities outside
+`[0,1]`. Upstream igami/igamci set a domain error but continue evaluating;
+SciPy 1.16.3 can consequently return a plausible zero, for example
+`gammaincinv(0,2)`. The committed boundary fixture keeps both SciPy's value and
+the port's NaN convention; the dedicated inverse-boundary test covers both
+scalar strategies.
+
+On macOS/aarch64, two `gammainccinv` xsref fallback rows exceed the canonical
+GCC criterion: `(a,q)=(0.02417002245783806,0.9688677787780762)` and
+`(0.06227754056453705,0.9688677787780762)`. The results differ by about
+`1.37e-14` and `5.48e-15` relative from the stored fallback values; the original
+Darwin columns already carry those errors. The test allows those two existing
+Darwin tolerances on that platform only, retains the GCC criterion for every
+other row, and separately checks all finite inputs against mpmath. For the
+first input mpmath gives approximately `2.6096478664367127e-63`, between the
+fallback value `2.6096478664367276e-63` and the Rust value
+`2.609647866436692e-63`. These fallback values are parity data, not exact
+mathematical ground truth.
+
+For subnormal shape or probability the f64 inverse also uses the independent
+scaled solver. The upstream `Gamma(a)` initial estimate can overflow, producing
+NaN even when the answer is representable (for example the rounded zero
+`gammaincinv(1e-310,1e-310)`), and rounding a subnormal residual limits a normal
+root's accuracy. Invalid non-finite initial estimates also take this solver.
+The internal xsf seed routine remains separate, so refinement never recurses
+through this recovery path.
+
+The off-center prefactor also loses accuracy through cancellation when shape
+is large: `gammaincc(5812,8137)` from the original f64 form is about
+`5.489165887065257e-163`, versus mpmath's `5.4891658871055795e-163`
+(about `7.35e-12` relative). For `a>=200` outside the Lanczos neighborhood,
+the port evaluates the independent Stirling form of the prefactor instead.
+The full xsref sweep checks mathematical accuracy separately from parity at
+this input and every other requested input; this is not a tolerance exception.
+
+At large shape just outside xsf's narrow asymptotic band, the 2,000-term
+series limit also truncates a representable tail. Examples are
+`gammainc(1e6,995000)` = `2.749580359270071e-7` and
+`gammainc(1e8,99900000)` = `7.369931066896994e-24`.
+The first version of this port returned NaN on that limit, a regression from
+upstream's finite partial sum. The port now retries the independent adaptive
+algorithm in f64 arithmetic on exhausted series/fraction iterations; its
+uniform branch covers these large-shape cases. Both P and Q at both inputs
+have mathematical assertions for f64 and Df64. Their SciPy 1.16.3 parity
+checks are separately qualified because of the upstream truncated sums.

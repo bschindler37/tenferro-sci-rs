@@ -10,6 +10,10 @@
 //! `specfun.rs` and the `lqn` and `lqmn` routines of `legendre.rs` derive from the
 //! Fortran code of Zhang and Jin, through xsf's `specfun.h` (`LICENSE-NOTICE-zhang-jin-specfun`).
 //!
+//! `faddeeva.rs` is Steven G. Johnson's Faddeeva package as xsf carries it
+//! (MIT, `LICENSE-MIT-faddeeva`), and `owens_t.rs` Benjamin Sobotta's Owen's T
+//! code (Boost Software License 1.0, `LICENSE-BSL-1.0-boost`).
+//!
 //! The Carlson code (`include/xsf/ellint_carlson/`) has no license header or
 //! file of its own in xsf; it is part of xsf and covered by xsf's license.
 //!
@@ -23,6 +27,9 @@ pub(crate) mod binom;
 pub(crate) mod carlson;
 pub(crate) mod digammainv;
 pub(crate) mod ellip;
+pub(crate) mod erfinv;
+pub(crate) mod faddeeva;
+pub(crate) mod fresnl;
 pub(crate) mod gamma;
 pub(crate) mod gen_harmonic;
 pub(crate) mod hyp2f1;
@@ -32,13 +39,17 @@ pub(crate) mod j0;
 pub(crate) mod j1;
 pub(crate) mod k0;
 pub(crate) mod k1;
+pub(crate) mod kelvin;
 pub(crate) mod kn;
 pub(crate) mod lambertw;
 pub(crate) mod lanczos;
 pub(crate) mod legendre;
 pub(crate) mod log;
 pub(crate) mod log_exp;
+pub(crate) mod ndtr;
+pub(crate) mod ndtri;
 pub(crate) mod orthogonal_eval;
+pub(crate) mod owens_t;
 pub(crate) mod poch;
 pub(crate) mod polevl;
 pub(crate) mod psi;
@@ -97,3 +108,8 @@ pub(crate) fn cospi(mut x: f64) -> f64 {
         (core::f64::consts::PI * (r - 1.5)).sin()
     }
 }
+
+pub(crate) mod incomplete_gamma;
+#[rustfmt::skip]
+pub(crate) mod incomplete_gamma_coefficients;
+pub(crate) mod incomplete_gamma_inverse;

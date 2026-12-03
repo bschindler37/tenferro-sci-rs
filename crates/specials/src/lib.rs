@@ -1,18 +1,22 @@
-//! Special functions in pure Rust, for `f64` and double-double.
+//! Special functions in pure Rust: `f64` always, double-double `Df64` as an opt-in feature.
 //!
 //! Every function at the crate root is generic over [`Real`], which is implemented for `f64`
-//! and, with the `xprec` feature (on by default), for [`xprec::Df64`]. The
-//! two use different algorithms ([`Strategy`]):
+//! and, only with the opt-in `xprec` feature (`specials = { features = ["xprec"] }`; off by
+//! default), for `xprec::Df64`. Without the feature `Df64` is not a `Real`, so code that
+//! passes a `Df64` does not compile; it never silently runs in `f64`. Turning the feature
+//! on adds the `Df64` instances of every function (about 32 significant digits, checked
+//! against mpmath at 1e-29 to 1e-30) and the `xprec` dependency; nothing else changes. The
+//! two types use different algorithms ([`Strategy`]):
 //!
 //! * **`f64`** runs kernels ported from SciPy's
 //!   [xsf](https://github.com/scipy/xsf) (Cephes), so results agree with
 //!   `scipy.special` to within a few ulp. Where xsf's kernel was inaccurate
 //!   or slow, the port replaces it with one written independently from the
 //!   DLMF (its documentation and module header say so).
-//! * **`Df64`** runs algorithms for its own precision, because Cephes'
-//!   rational approximations stop at double precision: series, asymptotic
-//!   expansions and recurrences truncated at the type's epsilon, and for
-//!   some functions fixed polynomials and tables generated to `2^-106`
+//! * **`Df64`** (feature `xprec` only) runs algorithms for its own precision,
+//!   because Cephes' rational approximations stop at double precision: series,
+//!   asymptotic expansions and recurrences truncated at the type's epsilon, and
+//!   for some functions fixed polynomials and tables generated to `2^-106`
 //!   (documented per function).
 //!
 //! Domain errors and overflow are reported in the value, as in SciPy: NaN
@@ -30,6 +34,8 @@
 //! | `gammaln(x)` | [`lgamma`] | 1e-29 |
 //! | `gammasgn(x)` | [`gammasgn`] | exact |
 //! | `rgamma(x)` | [`rgamma`] | 1e-29 |
+//! | `gammainc(a,x)`, `gammaincc(a,x)` | [`gammainc`], [`gammaincc`] | `2e-29 + 32 ε abs(ln(result))`, `ε=2^-106`, plus 4 minimum-subnormal units; see [`gammainc`] |
+//! | `gammaincinv(a,p)`, `gammainccinv(a,q)` | [`gammaincinv`], [`gammainccinv`] | `2e-29` relative, plus 4 minimum-subnormal units |
 //! | `digamma(x)`, `psi(x)` | [`digamma`] | 1e-29 |
 //! | `zeta(x, q)` | [`zeta`] | 1e-29 |
 //! | `beta(a, b)` | [`beta`] | 1e-29 (`5e-30 · max(1, abs(ln B))` for huge arguments) |
@@ -74,6 +80,24 @@
 //! | `cbrt(x)` | [`cbrt`] | 1e-30 |
 //! | `expm1(x)` | [`expm1`] | 1e-30 |
 //! | `log1p(x)` | [`log1p`] | 1e-30 |
+//! | `erf(x)` | [`erf`] | 1e-30 |
+//! | `erfc(x)` | [`erfc`] | 5e-30 (`1 - erf` below `x = 1.5` cancels by up to 30x) |
+//! | `erfcx(x)` | [`erfcx`] | 5e-30 |
+//! | `erfi(x)` | [`erfi`] | 3e-30; `f64`: a few `ε`, see [`erfi`] for the overflow boundary |
+//! | `dawsn(x)` | [`dawsn`] | 2e-30 |
+//! | `ndtr(x)` | [`ndtr`] | 5e-30 |
+//! | `log_ndtr(x)` | [`log_ndtr`] | 5e-30 |
+//! | `erfinv(y)` | [`erfinv`] | 1e-30; `f64`: a few `ε`, up to the last `y < 1` (not xsf's Cephes `erfinv`, see [`erfinv`]) |
+//! | `erfcinv(y)` | [`erfcinv`] | 1e-30 |
+//! | `ndtri(p)` | [`ndtri`] | 1e-30 |
+//! | `ndtri_exp(y)` | [`ndtri_exp`] | 1e-30 |
+//! | `fresnel(x)` | [`fresnel`](fn@fresnel) | 2e-30 (`S` and `C`) |
+//! | `ber(x)`, `bei(x)` | [`ber`], [`bei`] | `8 ε (1 + abs(x))` of `abs(ber x + i bei x)` (`ε = 2^-106`); `f64`: xsf's accuracy, down to 5e-10 next to `abs(x) = 10` (see [`ber`]) |
+//! | `ker(x)`, `kei(x)` | [`ker`], [`kei`] | `8 ε (1 + x)` of `abs(ker x + i kei x)`, excluding underflow-limited precision (see [`ber`]); `f64`: xsf's, down to 5e-10 next to `x = 10` |
+//! | `berp(x)`, `beip(x)` | [`berp`], [`beip`] | `8 ε (1 + abs(x))` of `abs(ber' x + i bei' x)`; `f64`: xsf's, down to 5e-10 next to `abs(x) = 10` |
+//! | `kerp(x)`, `keip(x)` | [`kerp`], [`keip`] | `8 ε (1 + x)` of `abs(ker' x + i kei' x)`, excluding underflow-limited precision (see [`ber`]); `f64`: xsf's, down to 5e-10 next to `x = 10` |
+//! | `owens_t(h, a)` | [`owens_t`] | `f64` only, 1e-14 (9.7e-15 measured); no `Df64` version |
+//! | `voigt_profile(x, σ, γ)` | [`voigt_profile`] | `f64` only, 5e-14 (1.1e-14 measured); no `Df64` version |
 //! | `eval_jacobi(n, α, β, x)`, integer `n` | [`eval_jacobi_int`] | 1e-28 away from zeros, in general `(n + 1) ε` times the largest term of the recurrence over the result (`α + β` not a negative integer below `-1`; NaN there) |
 //! | `eval_sh_jacobi(n, p, q, x)`, integer `n` | [`eval_sh_jacobi_int`] | 1e-28 |
 //! | `eval_gegenbauer(n, α, x)`, integer `n` | [`eval_gegenbauer_int`] | 1e-28 |
@@ -103,8 +127,11 @@
 //! The work and the limits of each function are in its documentation; the limits of the `f64`
 //! kernels (xsf's, with its overflow and cancellation) are in `docs/upstream-issues.md`. Not
 //! provided: the derivatives of the Legendre functions with respect to the argument (xsf's `dual`
-//! numbers; `lqn` and `lqmn` return the first derivative), the complex-argument overloads, and
-//! `sph_harm` (complex result).
+//! numbers; `lqn` and `lqmn` return the first derivative), the complex-argument overloads,
+//! `sph_harm` (complex result), and SciPy's `kelvin` (the four complex Kelvin values at once) and
+//! the Kelvin zeros (`ber_zeros`, ...). The Kelvin functions cost a fixed number of terms in
+//! `f64` (at most 60 per series, 18 asymptotic terms); in `Df64` at most 20 series terms, 75
+//! (first kind) or 92 (second kind) quadrature nodes, or at most 42 Hankel terms (13 at x = 1100).
 //!
 //! `exp2`, `exp10`, `cbrt`, `expm1` and `log1p` are `std`'s functions for
 //! `f64` (they pass xsref's tables); the crate provides them for the `Df64`
@@ -117,7 +144,7 @@
 //! # Families from `few_special_functions` (`f64` only)
 //!
 //! The modules [`fermi_dirac`], [`bose_einstein`], [`clausen`], [`debye`],
-//! [`coulomb`], [`whittaker`], [`marcum_q`], [`dawson`], [`fresnel`],
+//! [`coulomb`], [`whittaker`], [`marcum_q`], [`dawson`], [`fresnel`](mod@fresnel),
 //! [`voigt`] and [`parabolic_cylinder`] are re-exported from
 //! [`few_special_functions`](https://crates.io/crates/few_special_functions)
 //! 0.2.1, pinned exactly in the workspace manifest. They take `f64` (some also
@@ -125,6 +152,10 @@
 //! give NaN, as above. Each function that iterates also has a `*_checked` form
 //! that returns [`SpecialError`] when an iteration reaches its cap; the plain
 //! form returns NaN there.
+//!
+//! [`dawsn`], [`fresnel`](fn@fresnel) and [`voigt_profile`] cover SciPy's forms of the
+//! Dawson, Fresnel and Voigt functions for both scalar types; `few_special_functions`'
+//! `voigt::voigt(x, y)` is the Voigt function `K(x, y) = Re w(x + iy)`, not the profile.
 //!
 //! These families are validated against mpmath in `few_special_functions`
 //! itself. Maximum relative errors measured there:
@@ -140,7 +171,7 @@
 //! | [`whittaker`] | `M`, `W` and their `z`-derivatives | 1188 | 2.9e-13 |
 //! | [`marcum_q`] | `Q_μ(a, b)`, `dQ_M/db` | 392, 120 | 3.3e-14 |
 //! | [`dawson`] | `D(x)` | 27 | 9.5e-16 |
-//! | [`fresnel`] | `C(x)`, `S(x)` | 16 | 2.2e-12 |
+//! | [`fresnel`](mod@fresnel) | `C(x)`, `S(x)` | 16 | 2.2e-12 |
 //! | [`voigt`] | `K(x, y)` | 400 | 1.2e-15 |
 //! | [`parabolic_cylinder`] | `U`, `V`, `D_ν` and derivatives | 176, 54 | 1.8e-13 |
 //! | [`parabolic_cylinder`] | `W` and its derivative | 48 | 4.6e-11 |
@@ -151,7 +182,7 @@
 //! # Validation
 //!
 //! * **`f64`** is checked with xsf's own test suite: the reference tables of
-//!   [xsref](https://github.com/scipy/xsref) (about 59,000 points for these
+//!   [xsref](https://github.com/scipy/xsref) (about 100,000 points for these
 //!   functions) with xsf's error metric and per-point tolerances, plus xsf's
 //!   hand-written regression cases. Rust does not contract `a*b + c` into FMA,
 //!   so the tolerances of xsf built by gcc on x86-64 apply on every platform.
@@ -162,7 +193,7 @@
 //!   and two `pmv` rows because of another libm function; those three rows
 //!   alone are checked against a per-row allowance of their observed error
 //!   there (see `docs/upstream-issues.md`).
-//! * **`Df64`** is checked against mpmath double-double values at the same
+//! * **`Df64`** (feature `xprec`; run with `cargo test -p specials --features xprec`) is checked against mpmath double-double values at the same
 //!   xsref points and at points chosen for the double-double algorithms: both
 //!   sides of every switch between algorithms, arguments whose low word
 //!   matters (next to poles) and fixed-seed random double-double arguments.
@@ -183,7 +214,7 @@
 //! assert!((gamma(0.5_f64) - core::f64::consts::PI.sqrt()).abs() < 1e-15);
 //! ```
 //!
-//! With double-double:
+//! With double-double (needs `features = ["xprec"]`; the example is compiled only then):
 //!
 //! ```
 //! # #[cfg(feature = "xprec")] {
@@ -662,7 +693,10 @@ pub fn ellipe<T: Real>(m: T) -> T {
 /// `∫₀^φ dθ / √(1 − m sin²θ)`, for any real `φ`.
 ///
 /// F is odd in `φ` and `F(φ + nπ | m) = F(φ | m) + 2n K(m)`. `ellipkinc(φ, 0) = φ`;
-/// NaN for `m > 1`; `ellipkinc(±∞, m) = ±∞` and `ellipkinc(φ, -∞) = 0`. For
+/// for `m > 1` it is real only while `|φ| <= π/2` and `m sin²φ <= 1` (the
+/// integrand is real on the whole path), where it is `sin φ R_F(cos²φ, 1 − m sin²φ, 1)`
+/// (`ellipkinc(1e-300, 1e300) = 1e-300`; xsf and SciPy return NaN for every
+/// `m > 1`), and NaN beyond; `ellipkinc(±∞, m) = ±∞` and `ellipkinc(φ, -∞) = 0`. For
 /// `m = 1` the integral is `asinh(tan φ)`, and `+∞` for `|φ| >= π/2`. Each type
 /// compares with its own value of π/2: the `f64` value 1.5707963267948966 is
 /// 6.1e-17 below π/2, so `ellipkinc(1.5707963267948966_f64, 1.0)` is `+∞` as in
@@ -691,7 +725,9 @@ pub fn ellipkinc<T: Real>(phi: T, m: T) -> T {
 /// `∫₀^φ √(1 − m sin²θ) dθ`, for any real `φ`.
 ///
 /// E is odd in `φ` and `E(φ + nπ | m) = E(φ | m) + 2n E(m)`. `ellipeinc(φ, 0) = φ`;
-/// NaN for `m > 1`; `ellipeinc(±∞, m) = ±∞` and `ellipeinc(φ, -∞) = +∞`.
+/// for `m > 1` it is real only while `|φ| <= π/2` and `m sin²φ <= 1`, where it
+/// is `sin φ R_F − (m/3) sin³φ R_D` (`ellipeinc(1e-300, 1e300) = 1e-300`; xsf
+/// and SciPy return NaN for every `m > 1`), and NaN beyond; `ellipeinc(±∞, m) = ±∞` and `ellipeinc(φ, -∞) = +∞`.
 ///
 /// # Examples
 ///
@@ -744,7 +780,9 @@ pub fn ellipj<T: Real>(u: T, m: T) -> (T, T, T, T) {
 ///
 /// Defined for `x >= 0` and `y != 0`. For `y < 0` it is the Cauchy principal
 /// value (DLMF 19.20.14). `y = 0` and `x < 0` give NaN; an infinite argument
-/// gives 0.
+/// gives 0. In `f64`, arguments beyond 2^300 for which xsf's centroid
+/// overflows (`elliprc(0, f64::MAX)`, NaN in xsf) are evaluated scaled by a
+/// power of four and return the value (about 1e-154).
 ///
 /// # Examples
 ///
@@ -793,7 +831,10 @@ pub fn elliprd<T: Real>(x: T, y: T, z: T) -> T {
 /// (DLMF 19.16.1), symmetric in its arguments.
 ///
 /// Defined for `x, y, z >= 0` with at most one of them zero. `+∞` if two are
-/// zero; 0 if an argument is infinite; NaN for a negative argument.
+/// zero; 0 if an argument is infinite; NaN for a negative argument. In `f64`,
+/// arguments beyond 2^300 for which xsf's centroid overflows
+/// (`elliprf(1e-300, f64::MAX, 1e300)`, NaN in xsf) are evaluated scaled by a
+/// power of four and return the value.
 ///
 /// # Examples
 ///
@@ -1038,10 +1079,9 @@ pub fn logit<T: Real>(x: T) -> T {
 
 /// 1/(1 + e^−x), the logistic sigmoid (`scipy.special.expit`).
 ///
-/// `expit(-∞) = 0`, `expit(+∞) = 1`. On the `f64` path the result is `0` for
-/// `x < -709.78` (where `e^-x` overflows, as in SciPy), although the exact
-/// value is subnormal down to `x ≈ -745`; the `Df64` path returns that
-/// subnormal value.
+/// `expit(-∞) = 0`, `expit(+∞) = 1`. Below `x = -709.78` (where `e^-x`
+/// overflows) the result is the subnormal `e^x`, down to `x ≈ -745.13` where it
+/// rounds to `0`; SciPy returns `0` from `-709.78`.
 ///
 /// # Examples
 ///
@@ -1126,10 +1166,11 @@ pub fn cospi<T: Real>(x: T) -> T {
 
 /// sin(x°), the sine of an angle in degrees (`scipy.special.sindg`).
 ///
-/// The argument is reduced exactly, so multiples of 90° give exact `0` and
-/// `±1`, unlike `x.to_radians().sin()`. `sindg(±0) = ±0`. For
-/// `|x| > 1e14` the result is `0` (no fractional degrees are left; SciPy
-/// returns 0 there too, also for `±∞`). NaN for NaN.
+/// The argument is reduced exactly modulo 360° for every finite `x` (`fmod`
+/// is exact in binary floating point), so multiples of 90° give exact `0` and
+/// `±1`, unlike `x.to_radians().sin()`, and large arguments such as `1e20`
+/// keep their angle. `sindg(±0) = ±0`; `±∞` gives `0` and NaN gives NaN (as
+/// SciPy). For finite `|x| > 1e14` this differs from SciPy, which returns 0.
 ///
 /// # Examples
 ///
@@ -1149,8 +1190,7 @@ pub fn sindg<T: Real>(x: T) -> T {
 
 /// cos(x°), the cosine of an angle in degrees (`scipy.special.cosdg`).
 ///
-/// Reduced exactly as [`sindg`]; `0` for `|x| > 1e14` and `±∞` (as SciPy);
-/// NaN for NaN.
+/// Reduced exactly as [`sindg`]; `0` for `±∞`, NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1171,8 +1211,8 @@ pub fn cosdg<T: Real>(x: T) -> T {
 ///
 /// Exact `±0` at multiples of 180°, `±1` at odd multiples of 45° and `±∞` at
 /// odd multiples of 90°, signed as in SciPy (`tandg(90) = +∞`,
-/// `tandg(270) = -∞`, `tandg(540) = -0`); `0` for `|x| > 1e14` and `±∞`
-/// (as SciPy); NaN for NaN.
+/// `tandg(270) = -∞`, `tandg(540) = -0`); reduced modulo 360° for every finite
+/// `x`; `0` for `±∞`; NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1193,8 +1233,8 @@ pub fn tandg<T: Real>(x: T) -> T {
 /// cot(x°), the cotangent of an angle in degrees (`scipy.special.cotdg`).
 ///
 /// `±∞` at multiples of 180° (`cotdg(0) = +∞`, `cotdg(-0) = -∞`), exact `±0`
-/// at odd multiples of 90°, signed as in SciPy; `0` for `|x| > 1e14` and `±∞`
-/// (as SciPy); NaN for NaN.
+/// at odd multiples of 90°, signed as in SciPy; reduced modulo 360° for every
+/// finite `x`; `0` for `±∞`; NaN for NaN.
 ///
 /// # Examples
 ///
@@ -1339,6 +1379,499 @@ pub fn log1p<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(x.approx_f64().ln_1p()),
         Strategy::Adaptive => generic::elementary::log1p(x),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Error-function family (#9)
+// ---------------------------------------------------------------------------
+
+/// The error function `erf x = (2/√π) ∫_0^x e^{-t²} dt` (DLMF 7.2.1).
+///
+/// `erf(±∞) = ±1`, `erf(±0) = ±0`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::erf;
+///
+/// assert!((erf(0.5_f64) - 0.5204998778130465).abs() < 1e-16);
+/// assert_eq!(erf(f64::NEG_INFINITY), -1.0);
+/// ```
+pub fn erf<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::ndtr::erf(x.approx_f64())),
+        Strategy::Adaptive => generic::erf::erf(x),
+    }
+}
+
+/// The complementary error function `erfc x = 1 - erf x` (DLMF 7.2.2).
+///
+/// Subnormal for `x` in about `26.54..27.23`, accurate to 1 ulp of the subnormal
+/// grid on the `f64` path; `0` beyond `x ≈ 27.226` where the true value rounds to 0.
+///
+/// # Examples
+///
+/// ```
+/// use specials::erfc;
+///
+/// assert!((erfc(3.0_f64) - 2.209049699858544e-5).abs() < 1e-20);
+/// assert_eq!(erfc(f64::NEG_INFINITY), 2.0);
+/// ```
+pub fn erfc<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::ndtr::erfc(x.approx_f64())),
+        Strategy::Adaptive => generic::erf::erfc(x),
+    }
+}
+
+/// The scaled complementary error function `erfcx x = e^{x²} erfc x`.
+///
+/// `+∞` for `x` below about `-26.6`, where `2 e^{x²}` overflows.
+///
+/// # Examples
+///
+/// ```
+/// use specials::erfcx;
+///
+/// assert!((erfcx(10.0_f64) - 0.05614099274382259).abs() < 1e-17);
+/// assert_eq!(erfcx(-30.0_f64), f64::INFINITY);
+/// ```
+pub fn erfcx<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::faddeeva::erfcx(x.approx_f64())),
+        Strategy::Adaptive => generic::erf::erfcx(x),
+    }
+}
+
+/// The imaginary error function `erfi x = -i erf(ix) = (2/√π) ∫_0^x e^{t²} dt`.
+///
+/// The result is finite up to `|x| ≈ 26.71` (`erfi(26.7) = 8.4999e307`) and `±∞` beyond,
+/// where the exact value exceeds `f64::MAX`. `f64` is xsf's kernel for `|x| <= 9` and the
+/// generic kernel above, which is accurate to a few `ε` where xsf loses `x² ε` and returns
+/// `±∞` from `|x| = 26.64` (see `docs/upstream-issues.md`).
+///
+/// # Examples
+///
+/// ```
+/// use specials::erfi;
+///
+/// assert!((erfi(1.0_f64) - 1.6504257587975428).abs() < 1e-15);
+/// ```
+pub fn erfi<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => {
+            // xsf's `exp(x²)` takes a rounded `x²`, so its relative error grows like
+            // `x² ε` (1.4e-14 at 10, 6e-14 at 23) and it overflows from `|x| = 26.64`,
+            // although `erfi` is finite up to 26.71. Above 9 the
+            // generic kernel (exact `x²` split) is accurate to a few `ε` throughout.
+            let v = x.approx_f64();
+            k64(if v.abs() > 9.0 {
+                generic::erf::erfi(v)
+            } else {
+                xsf::faddeeva::erfi(v)
+            })
+        }
+        Strategy::Adaptive => generic::erf::erfi(x),
+    }
+}
+
+/// The Dawson integral `D(x) = e^{-x²} ∫_0^x e^{t²} dt` (DLMF 7.2.5), SciPy's `dawsn`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::dawsn;
+///
+/// assert!((dawsn(1.0_f64) - 0.5380795069127684).abs() < 1e-16);
+/// ```
+pub fn dawsn<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::faddeeva::dawson(x.approx_f64())),
+        Strategy::Adaptive => generic::erf::dawsn(x),
+    }
+}
+
+/// The Voigt profile: the convolution of a normal density of standard deviation
+/// `sigma` with a Cauchy density of half-width `gamma`, `Re w(z)/(σ√(2π))` with
+/// `z = (x + iγ)/(σ√2)` and `w` the Faddeeva function (DLMF 7.19.4).
+///
+/// `f64` only: xsf's kernel, accurate to about 1e-14 (there is no double-double version).
+///
+/// # Examples
+///
+/// ```
+/// use specials::voigt_profile;
+///
+/// assert!((voigt_profile(1.0, 1.0, 1.0) - 0.1657956626891665).abs() < 1e-15);
+/// ```
+pub fn voigt_profile(x: f64, sigma: f64, gamma: f64) -> f64 {
+    xsf::faddeeva::voigt_profile(x, sigma, gamma)
+}
+
+/// The inverse error function: the `x` with `erf x = y`, for `-1 <= y <= 1`.
+///
+/// `±∞` at `y = ±1`, NaN outside `[-1, 1]`. Accurate to a few `ε` relative to the exact
+/// inverse of the given `y`, including the last double below 1: `erfinv(1 - 2^-53) =
+/// 5.8636`. (xsf's Cephes `erfinv` forms `0.5 (y + 1)` and loses the tail probability
+/// there, 1.8e-3 at `1 - 1e-15` and `+∞` at `1 - 2^-53`, 8e-10 for `1e-7 <= |y| < 1e-3`;
+/// the `f64` kernel avoids it, see `docs/upstream-issues.md`.) The argument itself is the
+/// limit: doubles near 1 are `2^-53` apart, which the inverse magnifies by `e^{x²}`, so a
+/// caller holding a small tail probability `q` should call `erfcinv(q)`, not
+/// `erfinv(1 - q)`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::erfinv;
+///
+/// assert!((erfinv(0.5_f64) - 0.4769362762044699).abs() < 1e-15);
+/// assert_eq!(erfinv(1.0_f64), f64::INFINITY);
+/// ```
+pub fn erfinv<T: Real>(y: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(generic::erf::erfinv(y.approx_f64())),
+        Strategy::Adaptive => generic::erf::erfinv(y),
+    }
+}
+
+/// The inverse complementary error function: the `x` with `erfc x = y`, for
+/// `0 <= y <= 2` (`+∞` at 0, `-∞` at 2, NaN outside; accurate also for subnormal `y`).
+///
+/// # Examples
+///
+/// ```
+/// use specials::erfcinv;
+///
+/// assert!((erfcinv(0.5_f64) - 0.4769362762044699).abs() < 1e-15);
+/// assert_eq!(erfcinv(0.0_f64), f64::INFINITY);
+/// ```
+pub fn erfcinv<T: Real>(y: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::erfinv::erfcinv(y.approx_f64())),
+        Strategy::Adaptive => generic::erf::erfcinv(y),
+    }
+}
+
+/// The standard normal CDF `Φ(x) = erfc(-x/√2)/2` (DLMF 7.2.1 with 7.18).
+///
+/// # Examples
+///
+/// ```
+/// use specials::ndtr;
+///
+/// assert_eq!(ndtr(0.0_f64), 0.5);
+/// assert!((ndtr(-3.0_f64) - 0.0013498980316300946).abs() < 1e-17);
+/// ```
+pub fn ndtr<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::ndtr::ndtr(x.approx_f64())),
+        Strategy::Adaptive => generic::erf::ndtr(x),
+    }
+}
+
+/// The logarithm of the standard normal CDF, `ln Φ(x)`, accurate also where `Φ(x)`
+/// underflows (`x` below about -38) and where it rounds to 1.
+///
+/// # Examples
+///
+/// ```
+/// use specials::log_ndtr;
+///
+/// assert!((log_ndtr(-40.0_f64) + 804.6084420137538).abs() < 1e-11);
+/// assert!((log_ndtr(10.0_f64) / -7.619853024160525e-24 - 1.0).abs() < 1e-14);
+/// ```
+pub fn log_ndtr<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::ndtr::log_ndtr(x.approx_f64())),
+        Strategy::Adaptive => generic::erf::log_ndtr(x),
+    }
+}
+
+/// The inverse of the standard normal CDF: the `x` with `Φ(x) = p`, for `0 <= p <= 1`
+/// (`-∞` at 0, `+∞` at 1, NaN outside).
+///
+/// # Examples
+///
+/// ```
+/// use specials::ndtri;
+///
+/// assert!((ndtri(0.975_f64) - 1.959963984540054).abs() < 1e-15);
+/// assert_eq!(ndtri(0.5_f64), 0.0);
+/// ```
+pub fn ndtri<T: Real>(p: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::ndtri::ndtri(p.approx_f64())),
+        Strategy::Adaptive => generic::erf::ndtri(p),
+    }
+}
+
+/// The inverse of [`log_ndtr`]: the `x` with `ln Φ(x) = y`, for `y <= 0`
+/// (`+∞` at 0, `-∞` at `-∞`, NaN for `y > 0`).
+///
+/// # Examples
+///
+/// ```
+/// use specials::ndtri_exp;
+///
+/// assert!((ndtri_exp(-1e6_f64) + 1414.2077829910174).abs() < 1e-11);
+/// ```
+pub fn ndtri_exp<T: Real>(y: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::ndtri::ndtri_exp(y.approx_f64())),
+        Strategy::Adaptive => generic::erf::ndtri_exp(y),
+    }
+}
+
+/// Owen's T function `T(h, a) = (1/2π) ∫_0^a e^{-h²(1+x²)/2}/(1+x²) dx`.
+///
+/// `f64` only: xsf's Patefield–Tandy kernel, worst relative error against mpmath over the
+/// xsref points 9.7e-15 (there is no double-double version).
+///
+/// # Examples
+///
+/// ```
+/// use specials::owens_t;
+///
+/// assert!((owens_t(0.5, 0.5) - 0.06448860284750377).abs() < 1e-16);
+/// assert!(owens_t(0.5, -0.5) < 0.0);
+/// ```
+pub fn owens_t(h: f64, a: f64) -> f64 {
+    xsf::owens_t::owens_t(h, a)
+}
+
+/// The Fresnel integrals `(S(x), C(x))`, `S(x) = ∫_0^x sin(πt²/2) dt`,
+/// `C(x) = ∫_0^x cos(πt²/2) dt` (DLMF 7.2.7–8), SciPy's `fresnel` (same order).
+///
+/// `(±1/2, ±1/2)` at `±∞` and, as xsf, once `x²` overflows. Not to be confused with
+/// the module [`fresnel`](mod@fresnel) re-exported from `few_special_functions`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::fresnel;
+///
+/// let (s, c) = fresnel(1.0_f64);
+/// assert!((s - 0.43825914739035476).abs() < 3e-16);
+/// assert!((c - 0.7798934003768229).abs() < 3e-16);
+/// ```
+pub fn fresnel<T: Real>(x: T) -> (T, T) {
+    match T::STRATEGY {
+        Strategy::F64Kernels => {
+            let (s, c) = xsf::fresnl::fresnl(x.approx_f64());
+            (k64(s), k64(c))
+        }
+        Strategy::Adaptive => generic::erf::fresnel(x),
+    }
+}
+
+/// `ber x = Re I_0(x e^{iπ/4})`, the Kelvin function of the first kind (DLMF 10.61.1, order 0).
+///
+/// Even in `x`: `ber(-x) = ber(x)`. `ber(±0) = 1`, NaN at `±∞` and NaN.
+///
+/// This section covers all eight Kelvin functions: [`ber`], [`bei`], [`ker`],
+/// [`kei`] and the derivatives [`berp`], [`beip`], [`kerp`], [`keip`]. Each
+/// belongs to a complex pair, `ber x + i bei x = I_0(x e^{iπ/4})`,
+/// `ker x + i kei x = K_0(x e^{iπ/4})`, and the derivatives of these. Both
+/// strategies compute the pair together, so their error is a fraction of the
+/// modulus of the pair (for example `abs(ber x + i bei x)`), relative to the
+/// function itself only away from its zeros, and relative to the function
+/// itself for `abs(x) < 1`.
+///
+/// * **`f64`** runs xsf's `klvna` (Zhang and Jin): power series for
+///   `abs(x) < 10`, and asymptotic sums of 18 terms above, 10 terms from
+///   `abs(x) = 40`. The accuracy is xsf's: a few `ε` below `abs(x) = 1`; the
+///   series of `ker`, `kei`, `kerp`, `keip` cancel by up to `e^{1.71 x}`,
+///   which reaches about 5e-10 of the modulus at `x = 9.9`; the 18-term
+///   sums leave out up to about 5e-10 just above 10, falling to rounding
+///   (about `ε x`) beyond `x ≈ 20`. The tests assert the bound of each regime
+///   (`tests/kelvin.rs`, `f64_tolerance`).
+/// * **`Df64`** (feature `xprec`) runs algorithms written from the DLMF:
+///   the power series for `abs(x) <= 2`; the integrals DLMF 10.32.3 (`I_ν`) and
+///   10.32.8 (`K_ν`) by the trapezoidal rule for `2 < abs(x) < 50`; the Hankel
+///   expansion DLMF 10.40.2 with the connection formula 10.34.2 from 50. The
+///   error is below `8 ε (1 + abs(x))` of the modulus, `ε = 2^-106` (about
+///   `1e-31 (1 + abs(x))`), outside the underflow-limited range: the phase and
+///   the exponent `x/√2` carry a relative rounding error `ε`. This bound does
+///   not apply to subnormal results. Df64 has f64's exponent range, and even
+///   a normal result below about `1e-292` has a subnormal low word, so its
+///   relative accuracy gradually falls towards f64 accuracy near underflow.
+///
+/// `ber`, `bei`, `berp`, `beip` grow like `e^{x/√2}/√(2πx)` and overflow to
+/// `±∞` above `abs(x) ≈ 1010` (up to `f64::MAX`; xsf gives NaN beyond
+/// `f64::MAX / (2π)`); `ker`, `kei`, `kerp`, `keip` decay like `e^{-x/√2}`, are
+/// subnormal from `x ≈ 997` and 0 from `x ≈ 1050`. For
+/// `abs(x) >= 1100` the `Df64` path returns the `f64` kernel's `±∞` or `±0`.
+/// The sign there is that of the phase `x/√2` rounded to `f64`, which is
+/// meaningless once its rounding error approaches π (`abs(x) ≳ 1e15`).
+/// Where xsf's intermediate `e^{x/√2}` overflows (from `abs(x) ≈ 1003.78`),
+/// the `f64` path preserves finite first-kind results until the individual
+/// function overflows around `abs(x) ≈ 1010`. Above `f64::MAX / (2π)`, where
+/// xsf's factor `1/√(2πx)` rounds to 0, these functions already overflow:
+/// the `f64` path returns `±∞` instead of xsf's NaN, not a finite value.
+/// For subnormal `x`, it also avoids rounding in `log(x/2)`, and `keip` keeps
+/// the term `x/4` that xsf loses once `x²/4` is subnormal (`x < 2.98e-154`;
+/// 7.2e-4 relative at `x = 1e-300`); see `docs/upstream-issues.md`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::ber;
+///
+/// assert!((ber(2.0_f64) - 0.7517341827138082).abs() < 1e-15);
+/// assert_eq!(ber(-2.0_f64), ber(2.0_f64));
+/// ```
+pub fn ber<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::ber(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::ber(x),
+    }
+}
+
+/// `bei x = Im I_0(x e^{iπ/4})`, the Kelvin function of the first kind (DLMF 10.61.1, order 0).
+///
+/// Even in `x`. `bei(±0) = +0`, NaN at `±∞` and NaN.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::bei;
+///
+/// assert!((bei(2.0_f64) - 0.9722916273066613).abs() < 1e-15);
+/// assert_eq!(bei(-2.0_f64), bei(2.0_f64));
+/// ```
+pub fn bei<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::bei(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::bei(x),
+    }
+}
+
+/// `ker x = Re K_0(x e^{iπ/4})`, the Kelvin function of the second kind (DLMF 10.61.2, order 0).
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `ker(±0) = +∞` (the logarithmic singularity), `ker(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::ker;
+///
+/// assert!((ker(2.0_f64) - -0.04166451399150947).abs() < 1e-15);
+/// assert!(ker(-1.0_f64).is_nan());
+/// ```
+pub fn ker<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::ker(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::ker(x),
+    }
+}
+
+/// `kei x = Im K_0(x e^{iπ/4})`, the Kelvin function of the second kind (DLMF 10.61.2, order 0).
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `kei(±0) = -π/4`, `kei(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::kei;
+///
+/// assert!((kei(2.0_f64) - -0.20240006776470432).abs() < 1e-15);
+/// assert!(kei(-1.0_f64).is_nan());
+/// ```
+pub fn kei<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::kei(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::kei(x),
+    }
+}
+
+/// `ber' x`, the derivative of [`ber`].
+///
+/// Odd in `x`: `berp(-x) = -berp(x)`, with `berp(-0) = +0` as in SciPy. NaN at `±∞` and NaN.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::berp;
+///
+/// assert!((berp(2.0_f64) - -0.4930671247094391).abs() < 1e-15);
+/// assert_eq!(berp(-2.0_f64), -berp(2.0_f64));
+/// ```
+pub fn berp<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::berp(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::berp(x),
+    }
+}
+
+/// `bei' x`, the derivative of [`bei`].
+///
+/// Odd in `x`, with `beip(-0) = +0` as in SciPy. NaN at `±∞` and NaN.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::beip;
+///
+/// assert!((beip(2.0_f64) - 0.9170136133840363).abs() < 1e-15);
+/// assert_eq!(beip(-2.0_f64), -beip(2.0_f64));
+/// ```
+pub fn beip<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::beip(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::beip(x),
+    }
+}
+
+/// `ker' x`, the derivative of [`ker`].
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `kerp(±0) = -∞` (`ker' x ≈ -1/x`, which overflows below `x ≈ 5.6e-309`), `kerp(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::kerp;
+///
+/// assert!((kerp(2.0_f64) - -0.10660096588105264).abs() < 1e-15);
+/// assert!(kerp(-1.0_f64).is_nan());
+/// ```
+pub fn kerp<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::kerp(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::kerp(x),
+    }
+}
+
+/// `kei' x`, the derivative of [`kei`].
+///
+/// Defined for `x >= 0`: NaN for `x < 0`. `keip(±0) = +0`, `keip(+∞) = 0`.
+///
+/// See [`ber`] for the algorithms, the accuracy and the behaviour at large `x`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::keip;
+///
+/// assert!((keip(2.0_f64) - 0.21980790991960536).abs() < 1e-15);
+/// assert!(keip(-1.0_f64).is_nan());
+/// ```
+pub fn keip<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::kelvin::keip(x.approx_f64())),
+        Strategy::Adaptive => generic::kelvin::keip(x),
     }
 }
 
@@ -2761,3 +3294,105 @@ fn k64<T: Real>(x: f64) -> T {
 mod refdata;
 #[cfg(test)]
 mod tests;
+
+/// Regularized lower incomplete gamma P(a,x) (DLMF 8.2.4).
+///
+/// For a>0, x>=0. P(0,x)=1 for x>0; P(infinity,x)=0 for finite x.
+/// Negative arguments, (0,0), and (infinity,infinity) return NaN.
+///
+/// The f64 path follows xsf's series, continued fraction and uniform expansion.
+/// The adaptive path independently evaluates the DLMF formulas, using generated
+/// double-double coefficients for the large-shape transition. Its tested relative
+/// error budget is `2e-29 + 32 ε abs(ln(result))`, `ε = 2^-106`: logarithmic
+/// prefactors amplify rounding in tiny tails. Add 4 minimum-subnormal units
+/// (`2^-1074`) to the absolute budget: Df64 has f64's exponent range and loses
+/// relative precision when its low word becomes subnormal (below about `1e-292`).
+/// The f64 mathematical budget is `2e-13 + 16 f64::EPSILON abs(ln(result))`,
+/// with the same subnormal allowance. SciPy/xsf parity is tested separately.
+///
+/// Series and continued fractions stop at the scalar precision, with a 20,000
+/// iteration cap for the adaptive path. After 2,000 iterations without
+/// convergence, the f64 path retries the adaptive algorithm in f64 arithmetic;
+/// NaN is returned only if that path also fails to converge. Huge off-center
+/// parameters short-circuit when the tail rounds to zero. Representable subnormal tails are retained, unlike xsf's factor
+/// cutoff; see `docs/upstream-issues.md`.
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammainc(1.0_f64, 2.0) - (1.0 - (-2.0_f64).exp())).abs() < 1e-15);
+/// ```
+pub fn gammainc<T: Real>(a: T, x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma::ratio(
+            a.approx_f64(),
+            x.approx_f64(),
+            false,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::ratio(a, x, false),
+    }
+}
+/// Regularized upper incomplete gamma Q(a,x) (DLMF 8.2.4).
+///
+/// Computes the upper tail directly rather than subtracting a near-one P.
+/// Domain and boundary conventions are those of [`gammainc`].
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammaincc(1.0_f64, 2.0) - (-2.0_f64).exp()).abs() < 1e-15);
+/// ```
+pub fn gammaincc<T: Real>(a: T, x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma::ratio(
+            a.approx_f64(),
+            x.approx_f64(),
+            true,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::ratio(a, x, true),
+    }
+}
+/// Inverse of [`gammainc`] with respect to x, for a>0 and 0<=p<=1.
+///
+/// Returns zero at p=0, infinity at p=1 (also for a=0 or infinity), and
+/// NaN outside the domain. Interior probabilities require finite a>0.
+/// The adaptive path refines an f64 seed with bracketed Newton steps in its
+/// own arithmetic; the tested relative error budget is `2e-29`, plus 4 units
+/// of `2^-1074` near underflow. A 256-step refinement cap returns NaN on
+/// nonconvergence. The f64 path uses xsf's three Halley steps; invalid seeds
+/// and subnormal shapes/probabilities use the independent bracketed solver.
+/// Its f64 relative error budget is `2e-13 + 16 f64::EPSILON abs(ln(x))`,
+/// plus 4 minimum-subnormal units; tiny-shape inverses amplify tail rounding.
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammaincinv(1.0_f64, 0.5) - 2.0_f64.ln()).abs() < 1e-15);
+/// ```
+pub fn gammaincinv<T: Real>(a: T, p: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma_inverse::inverse(
+            a.approx_f64(),
+            p.approx_f64(),
+            false,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::inverse(a, p, false),
+    }
+}
+/// Inverse of [`gammaincc`] with respect to x, for a>0 and 0<=q<=1.
+///
+/// Returns infinity at q=0, zero at q=1 (also for a=0 or infinity), and
+/// NaN outside the domain. Interior probabilities require finite a>0.
+/// Accuracy and convergence conventions are those of [`gammaincinv`].
+///
+/// # Examples
+/// ```
+/// assert!((specials::gammainccinv(1.0_f64, 0.5) - 2.0_f64.ln()).abs() < 1e-15);
+/// ```
+pub fn gammainccinv<T: Real>(a: T, q: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::incomplete_gamma_inverse::inverse(
+            a.approx_f64(),
+            q.approx_f64(),
+            true,
+        )),
+        Strategy::Adaptive => generic::incomplete_gamma::inverse(a, q, true),
+    }
+}

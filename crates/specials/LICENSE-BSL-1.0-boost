@@ -2,6 +2,20 @@ Applies to src/xsf/lanczos.rs, ported from xsf include/xsf/cephes/lanczos.h,
 which was formed from Boost's lanczos.hpp:
 (C) Copyright John Maddock 2006.
 
+and to src/xsf/owens_t.rs, ported from xsf include/xsf/cephes/owens_t.h:
+Copyright Benjamin Sobotta 2012.
+
+and to src/xsf/incomplete_gamma_inverse.rs, ported from
+xsf include/xsf/cephes/igami.h:
+(C) Copyright John Maddock 2006.
+
+and to the rational approximation on [1, 2] in src/xsf/psi.rs (the constants
+PSI_Y, PSI_ROOT1 to PSI_ROOT3, PSI_P and PSI_Q and the function
+digamma_imp_1_2), ported from xsf include/xsf/cephes/psi.h, which took it from
+Boost's digamma implementation ("Rational approximation on [1, 2] taken from
+Boost", (C) Copyright John Maddock 2006). The rest of psi.rs is under
+LICENSE-BSD-3-Clause-xsf and LICENSE-BSD-3-Clause-cephes.
+
 Boost Software License - Version 1.0 - August 17th, 2003
 
 Permission is hereby granted, free of charge, to any person or organization

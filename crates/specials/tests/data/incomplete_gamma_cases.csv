@@ -1,0 +1,10 @@
+# Requested case fingerprints from the generators, before oracle evaluation.
+# source,function,all_count,all_fnv64,f64_count,f64_fnv64 (big-endian input bits, hi then lo)
+reference,gammainc,215,41f2f61ecc986aea,137,c3881421d65ce3ec
+reference,gammaincc,215,41f2f61ecc986aea,137,c3881421d65ce3ec
+reference,gammainccinv,62,04f41190068288af,54,4730c08f519d3a64
+reference,gammaincinv,62,04f41190068288af,54,4730c08f519d3a64
+xsref,gammainc,6065,0c1e645ed67ba020,6065,0c1e645ed67ba020
+xsref,gammaincc,3060,4a2a4c8303ccb3f6,3060,4a2a4c8303ccb3f6
+xsref,gammainccinv,677,dabdca8e92323cb7,677,dabdca8e92323cb7
+xsref,gammaincinv,684,5785a13d699e5d2d,684,5785a13d699e5d2d

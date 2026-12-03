@@ -1,0 +1,177 @@
+# Provenance and Citation Policy
+
+This document records which tenferro-sci-rs components build on which external
+projects, which implemented algorithms originate in which publications, and
+how we ask research users to cite them. We maintain it because modern
+development, human or AI-assisted, makes it easy to write one codebase while
+referencing another, and the scientific contribution of the referenced
+projects deserves visible credit beyond what licenses require. When a new
+component references external code, designs, or published algorithms, add it
+here in the same PR.
+
+The format follows that of
+[tenferro-rs](https://github.com/tensor4all/tenferro-rs/blob/main/docs/PROVENANCE_AND_CITATION_POLICY.md).
+As agreed with the maintainer in
+[#50](https://github.com/tensor4all/tenferro-sci-rs/issues/50), the file and
+the license notices must agree: a row that says **Port** or **Derived
+(license)** names a license or notice file that is present in that crate, and
+every license or notice file in a crate is named by at least one row.
+
+**Status of this file.** The `minimize` and `interpolate` rows were checked
+against the module headers and the license files of the crates. The `specials`
+lineage is taken from its license files and the module headers of
+`src/xsf/`; the per-function algorithm origins of `specials` are **not yet
+mapped** and are marked so below. The table claims no more than was verified.
+
+## Citation policy
+
+Citations should reflect the full lineage of the methods you use, not only
+the topmost software layer. This is a permanent style, not a stopgap: when a
+tenferro software paper appears, it will be added to the list below in
+addition to, not in place of, the upstream citations.
+
+- Cite the original papers of the algorithms your work relies on (see
+  "Algorithm origins" below).
+- Check the citation policies of the upstream projects listed in the
+  component table and apply them recursively. Those we found:
+  - **SciPy** (the source of every port here) asks to be cited through
+    P. Virtanen et al., “SciPy 1.0: fundamental algorithms for scientific
+    computing in Python,” *Nature Methods* 17, 261–272 (2020),
+    [doi:10.1038/s41592-019-0686-2](https://doi.org/10.1038/s41592-019-0686-2)
+    ([scipy.org/citing-scipy](https://scipy.org/citing-scipy/)). Cite it
+    when you use `minimize`, `interpolate` or `specials`.
+  - **mpmath** (used to generate reference data) ships a `CITATION.bib`
+    (“mpmath: a Python library for arbitrary-precision floating-point
+    arithmetic”, The mpmath development team, <https://mpmath.org/>): cite it
+    with the version you used (1.3.0 for the reference data here).
+  - **Checked, no citation policy found** (on 2026-11-29): the READMEs of
+    xsf, xsref, SpecialFunctions.jl, Chebfun and xprec-rs; the README of
+    `few_special_functions` (it states its own lineage instead: ported from
+    FewSpecialFunctions.jl and adapted from M. R. Zaghloul's implementations
+    for `dawson` and `fresnel`; its notices are in its `LICENSES/`); the
+    mpmath documentation page; Nocedal's L-BFGS-B page. For these, cite the
+    papers and books listed under "Algorithm origins".
+  - **Not checked:** MINPACK-2, Cephes, Boost, the Faddeeva package, Zhang
+    and Jin's specfun. If one of these projects publishes a policy, add it
+    here.
+- tenferro-sci-rs itself does not yet have a software paper; if you need to
+  reference it directly, cite the repository URL and the version or commit
+  you used.
+
+## Component provenance
+
+This table records intellectual provenance (designs, algorithms, and code
+lineage), not the Cargo dependency graph; see each crate's `Cargo.toml` for
+actual dependencies. The relationship vocabulary is that of tenferro-rs:
+
+- **Port**: reimplementation of a specific upstream library, following its
+  public API and algorithms.
+- **Derived (license)**: contains code following the upstream implementation
+  closely enough to carry its license terms. In this repository the term
+  **also** covers behaviour *derived by reading* the upstream source without
+  copying it, where the notice is kept for that reason (a departure from
+  tenferro-rs, accepted in #50); such rows say so.
+- **Original**: (an addition to the tenferro-rs vocabulary, accepted in #50)
+  written independently from a published algorithm or formula; no source code
+  was translated.
+- **Inspired**: architecture, data structures, or API design modeled on the
+  upstream; implementation independent.
+- **Compatible**: interoperates with the upstream's conventions; validated
+  against it.
+- **Backend**: delegates execution to the upstream (also an actual
+  dependency).
+- **Generated (runtime)**: reference data produced by running the upstream
+  as a program; contains no upstream source text.
+
+Components with more than one provenance relationship get one row per
+relationship; the role is stated only on the first row. A **Port** row is
+also a derived work and names its license files; **Derived (license)** rows
+are used for the further lineage a port carries (for example Cephes through
+xsf) and for behaviour derived by reading. The last column (**License
+file**, an addition to the tenferro-rs table, accepted in #50) names
+the license or notice file in the crate directory that backs the row (all
+paths are relative to the crate); the crate's own `LICENSE-MIT` and
+`LICENSE-APACHE` are not listed.
+
+SciPy references are to v1.16.3, commit
+`b9105ccc2237f57acb1060202cd77f6dd264fb34`, unless stated otherwise.
+
+### `minimize` (`crates/minimize`)
+
+| Component | Role | Design/code provenance | Relationship | License file |
+| --- | --- | --- | --- | --- |
+| `minimize::linesearch` | Moré–Thuente strong-Wolfe line search | [SciPy](https://github.com/scipy/scipy) `scipy/optimize/_dcsrch.py` (`DCSRCH`, `dcstep`), itself SciPy's Python translation (scipy/scipy#19060) of MINPACK-2 `dcsrch.f` / `dcstep.f` (Argonne National Laboratory and University of Minnesota; algorithm of MINPACK-1, Moré and Thuente) | Port: `src/linesearch/dcstep.rs` and `more_thuente.rs` name SciPy's file and commit | `LICENSE-BSD-3-Clause-scipy` (SciPy's translation), `LICENSE-NOTICE-minpack2` (the chain, and the attribution blocks kept verbatim from the Fortran files, which carry no license text) |
+| `minimize::linesearch::zoom`, `minimize::linesearch::scalar_search_wolfe2` | Zoom strong-Wolfe line search (SciPy's `wolfe2`), as an ask/tell state machine and a closure driver | [SciPy](https://github.com/scipy/scipy) `scipy/optimize/_linesearch.py` (`scalar_search_wolfe2`, `_zoom`, `_cubicmin`, `_quadmin`) at `b9105ccc2237f57acb1060202cd77f6dd264fb34`; the algorithm is the one SciPy's docstrings cite (see "Algorithm origins") | Port: `src/linesearch/zoom/{config,state,interp}.rs` and `src/linesearch/wolfe2.rs` name SciPy's file, commit and functions; the departures are listed in their headers and in `docs/upstream-issues.md` | `LICENSE-BSD-3-Clause-scipy` |
+| `minimize::lbfgs` | Unconstrained L-BFGS (ask/tell) | Two-loop recursion and ring buffer of the stored pairs, from the papers (see "Algorithm origins") | Original (`src/lbfgs/twoloop.rs`, `memory.rs`; no source translated) | — |
+| `minimize::lbfgs` | | SciPy `scipy/optimize/__lbfgsb.c` (`mainlb`, `lnsrlb`) and `_lbfgsb_py.py` (`_minimize_lbfgsb`), SciPy's C translation (scipy/scipy#21314) of L-BFGS-B 3.0 (Zhu, Byrd, Lu, Nocedal, Morales) | Derived (license): the driver semantics (order of the stopping tests, counting of line-search trials, reset after a failed search, first trial step, scaling of the initial matrix) were derived by reading; no source copied, the control flow is not a line-by-line translation | `LICENSE-NOTICE-lbfgsb` (chain and the L-BFGS-B 3.0 license text), `LICENSE-BSD-3-Clause-scipy` |
+| `minimize::bfgs` | Unconstrained BFGS (ask/tell), dense inverse Hessian | SciPy `scipy/optimize/_optimize.py` (`_minimize_bfgs`, `_line_search_wolfe12`, `wolfe1` branch) | Derived (license): the semantics were derived by reading. `bfgs` runs the Moré–Thuente search only; SciPy's `wolfe2` fallback is ported as `minimize::linesearch::zoom` (row above) but `bfgs` does not call it yet (the wiring is the next PR of #49) | `LICENSE-BSD-3-Clause-scipy` |
+| `minimize::bfgs` | | Inverse-Hessian update `H' = (I − ρ s yᵀ) H (I − ρ y sᵀ) + ρ s sᵀ` (`src/bfgs/update.rs`) | Original: written from the formula | — |
+| `minimize` | Reference data (`tests/data/*`) | SciPy 1.16.3 (numpy 2.3.5, mpmath 1.3.0 for the BFGS and L-BFGS data), run by `scripts/gen_minimize_{linesearch,lbfgs,bfgs}_reference.py` | Generated (runtime): recorded runs of SciPy, and exact mpmath values for the BFGS step checks | — |
+
+Optim.jl and LineSearches.jl were read as references only; nothing is
+ported from them (header of `src/lbfgs/mod.rs`), so they have no row.
+
+### `interpolate` (`crates/interpolate`)
+
+| Component | Role | Design/code provenance | Relationship | License file |
+| --- | --- | --- | --- | --- |
+| `interpolate::aaa` | AAA rational approximation (`Aaa`) | SciPy `scipy/interpolate/_bary_rational.py`, class `AAA` (`__init__`, `_input_validation`, `_compute_weights`, `clean_up`); SciPy's version follows the [Chebfun](https://www.chebfun.org/) implementation | Port: every step in `src/aaa/mod.rs` carries the line of `_compute_weights` it translates | `LICENSE-BSD-3-Clause-scipy`, `LICENSE-BSD-3-Clause-chebfun` (the license header of SciPy's `_bary_rational.py`, verbatim, as the file states) |
+| `interpolate::barycentric` | Barycentric evaluation, `poles`, `residues`, `roots` | SciPy `scipy/interpolate/_bary_rational.py`, class `_BarycentricRational` | Port (`src/barycentric.rs`); same license files as above | `LICENSE-BSD-3-Clause-scipy`, `LICENSE-BSD-3-Clause-chebfun` |
+| `interpolate::linalg` | Dense linear algebra (GEMM, SVD, QZ-based generalized eigenvalue solver) | colmat | Backend: nothing is hand-written in this crate | — |
+| `interpolate` | Reference data (`tests/data/aaa`) | SciPy 1.16.3 (numpy 2.3.5), run by `scripts/gen_interpolate_aaa_reference.py` | Generated (runtime): recorded `scipy.interpolate.AAA` runs | — |
+
+### `specials` (`crates/specials`)
+
+The `f64` kernels in `src/xsf/` are ported from SciPy's
+[xsf](https://github.com/scipy/xsf) at commit
+`31177fd9a458539cf05c04d215341245d0245e53` (so stated in `src/xsf/mod.rs`);
+each file names the xsf header it is ported from. The lineage below is
+what the license files in the crate state about themselves and what the
+module headers say; **the per-function algorithm origins are not yet
+mapped** (see below the table).
+
+Each license file lists the source files it applies to, as the file itself says.
+
+| Component | Role | Design/code provenance | Relationship | License file and the files it applies to |
+| --- | --- | --- | --- | --- |
+| `specials` `f64` kernels (`src/xsf/*.rs`) | Special functions, ported from SciPy's xsf | [xsf](https://github.com/scipy/xsf) (SciPy developers) | Port: close translations (`src/xsf/mod.rs`). The Carlson code (`include/xsf/ellint_carlson/`) has no license header of its own in xsf and is covered by xsf's license | `LICENSE-BSD-3-Clause-xsf` (copyright SciPy 2024). The file states no scope; the scope is that of `src/xsf/mod.rs` (all of `src/xsf/`), which `carlson.rs` and `faddeeva.rs` also cite |
+| `specials` `f64` kernels | | Cephes Math Library (S. L. Moshier) as carried in xsf `include/xsf/cephes/*` | Derived (license), via xsf | `LICENSE-BSD-3-Clause-cephes`: states `Files: include/xsf/cephes/*` (xsf's directory, not only Moshier's code). Rust files whose headers name a `cephes/` header: `beta.rs`, `ellip.rs` (`ellpk.h`), `erfinv.rs`, `fresnl.rs`, `gamma.rs`, `hyp2f1.rs`, `lanczos.rs`, `ndtr.rs`, `ndtri.rs`, `owens_t.rs`, `poch.rs`, `polevl.rs`, `psi.rs`, `sindg.rs`, `tandg.rs`, `unity.rs`, `zeta.rs`, `zetac.rs`. Of these, `lanczos.rs` (Maddock, from Boost) and `owens_t.rs` (Sobotta) are not Moshier's code; their own headers say so |
+| `specials` `f64` kernels | | Zhang and Jin, *Computation of Special Functions* (Wiley, 1996), Fortran code, through xsf's `specfun.h` and `legendre.h` | Derived (license), via xsf (C++ translation by SciPy) | `LICENSE-NOTICE-zhang-jin-specfun`: `src/xsf/specfun.rs` (`chgm`, `cgama`, `gamma2`, `psi_spec`, `lpmv`, `lpmv0`) and the routines `lqn`, `lqmn` of `src/xsf/legendre.rs` (after LQNA, LQMNA) |
+| `specials` `f64` kernels | | Steven G. Johnson's [Faddeeva package](http://ab-initio.mit.edu/Faddeeva) (MIT) as adapted in xsf `include/xsf/faddeeva.h` | Derived (license), via xsf | `LICENSE-MIT-faddeeva`: `src/xsf/faddeeva.rs` (as the file states) |
+| `specials` `f64` kernels | | Boost (John Maddock): `lanczos.hpp` through xsf `include/xsf/cephes/lanczos.h`, and the rational approximation on [1, 2] of Boost's digamma through xsf `include/xsf/cephes/psi.h`; plus Benjamin Sobotta's Owen's T code through xsf `include/xsf/cephes/owens_t.h` | Derived (license), via xsf | `LICENSE-BSL-1.0-boost`, which names three scopes: `src/xsf/lanczos.rs`, `src/xsf/owens_t.rs`, and the rational approximation on [1, 2] in `src/xsf/psi.rs` (not the rest of that file). The headers of `lanczos.rs`, `owens_t.rs` and `psi.rs` cite it |
+| `specials` `f64` kernels | | [JuliaMath/SpecialFunctions.jl](https://github.com/JuliaMath/SpecialFunctions.jl) (MIT), `trigamma`, as reproduced in xsf `include/xsf/trigamma.h` | Derived (license), via xsf | `LICENSE-MIT-julia-specialfunctions`: states no scope; the headers of `src/xsf/trigamma.rs` and `src/xsf/mod.rs` apply it to `trigamma.rs`, and `tests/xsf_regressions.rs` cites it for the trigamma reference values taken from SpecialFunctions.jl `test/gamma.jl` (at the commit named there) |
+| `specials` `Df64` path (`src/generic/`) | Precision-adaptive algorithms, generic over `Real` | NIST DLMF formulas; constants from double-double tables generated with mpmath | Original: written independently from the formulas, no code translated (`src/generic/mod.rs`) | — |
+| `specials` (re-exports) | `fermi_dirac`, `bose_einstein`, `clausen`, `debye`, `coulomb`, `whittaker`, `marcum_q`, `dawson`, `fresnel`, `voigt`, `parabolic_cylinder` | [`few_special_functions`](https://crates.io/crates/few_special_functions) 0.2.1 (MIT per crates.io; repository [MartinMikkelsen/few_special_functions](https://github.com/MartinMikkelsen/few_special_functions)) | Backend (re-exported, pinned exactly in the root `Cargo.toml`); its own provenance is not mapped here (its README states a lineage of FewSpecialFunctions.jl and M. R. Zaghloul's code, not verified here) | — |
+| `specials` | Double-double scalar `Df64` (feature `xprec`) | [`xprec`](https://crates.io/crates/xprec) 0.2.3 (MIT per crates.io; repository [tuwien-cms/xprec-rs](https://github.com/tuwien-cms/xprec-rs)) | Backend (optional dependency) | — |
+| `specials` | Reference data (`tests/data/xsref/*`) | [xsref](https://github.com/scipy/xsref) (SciPy), the reference tables of xsf's own test suite, imported by `scripts/import_xsref.py` | Derived (license): the tables are xsref's data, converted to CSV, with an mpmath double-double value added | `LICENSE-BSD-3-Clause-xsref` (copyright SciPy 2025): states no scope; `scripts/import_xsref.py` names xsref as BSD-3-Clause and writes `tests/data/xsref/*`. No source header names it |
+| `specials` | Reference data (`tests/data/*.csv`) | SciPy 1.16.3 and mpmath 1.3.0 (numpy 2.3.5), run by `scripts/gen_specials_reference.py` and the other `scripts/gen_*` | Generated (runtime) | — |
+
+**Not yet mapped (`specials`).** The per-function algorithm origins (which
+paper or book each Cephes, specfun, xsf or `few_special_functions` routine
+implements) are not listed: they need a pass over the ported sources, and a
+guess would be a claim we did not verify. Until a family is mapped, treat
+its row in "Algorithm origins" as **not yet mapped**. Families to be mapped, as
+`src/xsf/` and `src/generic/` have them: gamma family (`gamma`, `beta`, `poch`,
+`lgam1p`, `psi`, `trigamma`, `digammainv`, `zeta`, `zetac`, `gen_harmonic`,
+`stirling2`, `binom`), elliptic integrals and Carlson forms, error-function
+family and the Faddeeva-based functions, `owens_t`, orthogonal polynomials
+and `hyp2f1`, Legendre functions and `specfun`, elementary helpers (`log`,
+`log_exp`, `sindg`, `tandg`, `lambertw`), and the families re-exported from
+`few_special_functions`.
+
+## Algorithm origins
+
+Library provenance above is distinct from the scientific origin of the
+algorithms themselves. This list is best-effort; corrections and additions
+are welcome. DOIs were checked against Crossref on 2026-11-29.
+
+| Algorithm | Component(s) | Original references |
+| --- | --- | --- |
+| Moré–Thuente strong-Wolfe line search | `minimize::linesearch` | J. J. Moré, D. J. Thuente, “Line search algorithms with guaranteed sufficient decrease,” *ACM Trans. Math. Softw.* 20(3), 286–307 (1994), [doi:10.1145/192115.192132](https://doi.org/10.1145/192115.192132) |
+| Zoom strong-Wolfe line search (bracketing, then `_zoom` with cubic and quadratic interpolation and bisection) | `minimize::linesearch::zoom`, `minimize::linesearch::scalar_search_wolfe2` | As cited by SciPy's docstrings (SciPy's citation, not checked by us against the book): Wright and Nocedal, *Numerical Optimization*, 1999, pp. 59–61 (`scalar_search_wolfe2`); `_zoom`: Algorithm 3.6, p. 61. The numbers are not translated to another edition |
+| L-BFGS two-loop recursion | `minimize::lbfgs` | J. Nocedal, “Updating quasi-Newton matrices with limited storage,” *Math. Comp.* 35(151), 773–782 (1980), [doi:10.1090/S0025-5718-1980-0572855-7](https://doi.org/10.1090/S0025-5718-1980-0572855-7); D. C. Liu, J. Nocedal, “On the limited memory BFGS method for large scale optimization,” *Math. Programming* 45, 503–528 (1989), [doi:10.1007/BF01589116](https://doi.org/10.1007/BF01589116); J. Nocedal, S. J. Wright, *Numerical Optimization*, 2nd ed., Springer (2006), ch. 7, [doi:10.1007/978-0-387-40065-5](https://doi.org/10.1007/978-0-387-40065-5) |
+| L-BFGS-B (the code whose driver semantics are followed) | `minimize::lbfgs` | R. H. Byrd, P. Lu, J. Nocedal, C. Zhu, “A limited memory algorithm for bound constrained optimization,” *SIAM J. Sci. Comput.* 16(5), 1190–1208 (1995), [doi:10.1137/0916069](https://doi.org/10.1137/0916069); C. Zhu, R. H. Byrd, P. Lu, J. Nocedal, “Algorithm 778: L-BFGS-B,” *ACM Trans. Math. Softw.* 23(4), 550–560 (1997), [doi:10.1145/279232.279236](https://doi.org/10.1145/279232.279236); J. L. Morales, J. Nocedal, “Remark on Algorithm 778: L-BFGS-B,” *ACM Trans. Math. Softw.* 38(1), 1–4 (2011), [doi:10.1145/2049662.2049669](https://doi.org/10.1145/2049662.2049669) |
+| BFGS inverse-Hessian update | `minimize::bfgs` | Textbook formula (the crate cites no single paper for it); see Nocedal and Wright above |
+| AAA rational approximation | `interpolate::aaa` | Y. Nakatsukasa, O. Sète, L. N. Trefethen, “The AAA algorithm for rational approximation,” *SIAM J. Sci. Comput.* 40(3), A1494–A1522 (2018), [doi:10.1137/16M1106122](https://doi.org/10.1137/16M1106122) |
+| Lineage of the `specfun` routines and of `lqn`, `lqmn` (the Fortran code behind xsf's `specfun.h`; backed by `LICENSE-NOTICE-zhang-jin-specfun`) | `specials` | S. Zhang, J. Jin, *Computation of Special Functions*, Wiley (1996) (no DOI) |
+| Per-function algorithms of every `specials` family (gamma family, elliptic integrals, Carlson forms, error functions, `owens_t`, `stirling2`, `trigamma`, `lambertw`, orthogonal polynomials, `hyp2f1`, Legendre, elementary helpers, `few_special_functions` families) | `specials` | **Not yet mapped** |

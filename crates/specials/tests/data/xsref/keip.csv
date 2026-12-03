@@ -1,0 +1,10 @@
+# imported from scipy/xsref c5fde949accb98bcad515b19af1cd64bed8cb19d tables/scipy_special_tests/keip/*_d-d.parquet
+# by scripts/import_xsref.py on 2026-12-01; xsref is BSD-3-Clause.
+# dd_hi,dd_lo: mpmath 1.3.0 at >= 256 bits at the same inputs (empty: pole or outside the domain).
+# columns: a0,desired,fallback,tol_clang-darwin-aarch64,tol_gcc-linux-x86_64,tol_other,dd_hi,dd_lo
+-10.0,nan,1,0.0,0.0,7.105427357601002e-15,,
+-1.0,nan,1,0.0,0.0,7.105427357601002e-15,,
+1.0,0.3523699133361705,1,0.0,0.0,7.105427357601002e-15,0.3523699133361705,1.947213915131364e-17
+10.0,0.0001409138375599196,1,0.0,0.0,7.105427357601002e-15,0.00014091383761261612,1.1863788926702422e-20
+2.0,0.21980790991960555,1,0.0,0.0,7.105427357601002e-15,0.21980790991960553,-6.859570723013789e-18
+0.0,0.0,1,0.0,0.0,7.105427357601002e-15,0.0,0.0
