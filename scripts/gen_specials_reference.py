@@ -1047,6 +1047,174 @@ def write_special_values(only=None):
 
 
 # --------------------------------------------------------------------------
+# Exponential and trigonometric integrals, spence, exprel and lambertw (#10).
+#
+# The points cover both sides of every switch of the double-double code
+# (E1 and Ei: series / continued fraction at 1, series / asymptotic series at
+# 80; Shi and Chi: series / Ei at 40; Si and Ci: series / continued fraction
+# at 4 and the asymptotic series at 80; spence: the reflections at 1/2 and 2;
+# exprel: 1e-40, -80 and 700; lambertw: the branch-point expansion at |p| = 1/2
+# and the logarithmic form at 3), arguments next to the zeros of Ei, Ci and
+# Chi and next to the branch point -1/e of W (where the low word matters),
+# and fixed-seed random double-double arguments from the generator RNGX, so
+# the points of the other families do not change.
+# --------------------------------------------------------------------------
+
+RNGX = random.Random(20261128)
+
+
+def rndx(lo, hi, log=False):
+    """rnd() with this family's own generator."""
+    if log:
+        u = mp.exp(mp.log(lo) + (mp.log(hi) - mp.log(lo)) * mp.mpf(RNGX.random()))
+    else:
+        u = mp.mpf(lo) + (mp.mpf(hi) - mp.mpf(lo)) * mp.mpf(RNGX.random())
+    return ("dd", u * (1 + mp.mpf(RNGX.random()) * mp.mpf(2) ** -60))
+
+
+def neg(p):
+    """The negative of a ("dd", value) point."""
+    return ("dd", -p[1])
+
+
+NX = 40
+_EI_ZERO = mp.findroot(mp.ei, mp.mpf("0.3725"))
+_CI_ZEROS = [mp.findroot(mp.ci, mp.mpf(g)) for g in ("0.6165", "3.3842", "6.4273", "9.5257")]
+_CHI_ZERO = mp.findroot(mp.chi, mp.mpf("0.5238"))
+_INVE = 1 / mp.e
+
+
+def mp_scaled_exp1(x):
+    return x * mp.exp(x) * mp.e1(x)
+
+
+def mp_exprel(x):
+    if x == 0:
+        return mp.mpf(1)
+    return mp.expm1(x) / x
+
+
+def mp_expn(n, x):
+    n = int(n)
+    if n == 0:
+        return mp.exp(-x) / x
+    if n == 1:
+        return mp.e1(x)
+    # E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du, by quadrature with breakpoints at the scale
+    # 1/(x + n) of the integrand. mpmath's `expint(n, x)` is not reliable for large n x: at 300 and
+    # 400 bits `expint(200, 400)` returns two different negative values (the value is 3.19e-177),
+    # and `expint(60, 216.94)` is off by 6e-29 (docs/upstream-issues.md).
+    s = x + n
+    return mp.exp(-x) * mp.quad(lambda u: mp.exp(-x * u) / (1 + u) ** n, [0, 1 / s, 4 / s, 16 / s, 64 / s, 256 / s, mp.inf])
+
+
+def mp_spence(x):
+    """Li2(1 - x); x > 2 through Li2(1 - x) + Li2(1 - 1/x) = -ln(x)^2 / 2."""
+    if x == 0:
+        return mp.pi**2 / 6
+    if x > 2:
+        return -mp.polylog(2, 1 - 1 / x) - mp.log(x) ** 2 / 2
+    return mp.polylog(2, 1 - x)
+
+
+def mp_lambertw(x, k):
+    return mp.re(mp.lambertw(x, int(k)))
+
+
+def _sc_lambertw(x, k):
+    w = sc.lambertw(x, int(k))
+    return w.real if w.imag == 0 else math.nan
+
+
+EXP1_X = [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.5, 50.0, 100.0, 300.0, 600.0, 700.0, 740.0, 744.0, THIRD, PI, TENE]
+EXP1_X += around(1.0) + [("dd", mp.mpf(1) - mp.mpf("1e-25")), ("dd", mp.mpf(1) + mp.mpf("1e-25"))]
+EXP1_X += [rndx(1e-10, 1.0, log=True) for _ in range(NX // 2)] + [rndx(1.0, 700.0, log=True) for _ in range(NX)]
+EXPI_X = [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.5, 39.5, 40.5, 79.5, 80.5, 100.0, 300.0, 700.0, 710.0, 716.0, 716.3,
+          -1e-20, -0.5, -1.0, -2.0, -10.0, -50.0, -300.0, -700.0, THIRD, MTHIRD, PI, TENE]
+EXPI_X += around(1.0) + around(80.0) + around(40.0) + around(-1.0) + around(_EI_ZERO)
+EXPI_X += [("dd", _EI_ZERO + d) for d in (mp.mpf("1e-20"), -mp.mpf("1e-20"), mp.mpf("1e-10"), -mp.mpf("1e-10"), mp.mpf("1e-3"))]
+EXPI_X += [rndx(1e-10, 80.0, log=True) for _ in range(NX)] + [rndx(80.0, 716.0, log=True) for _ in range(NX // 2)] + [rndx(-300.0, -1e-10) for _ in range(NX // 2)]
+SCALED_X = [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 10.0, 100.0, 1e3, 1250.0, 1e5, 1e10, 1e100, 1e300, 1.7e308, THIRD, PI]
+SCALED_X += around(1.0) + [rndx(1e-10, 1.0, log=True) for _ in range(NX // 2)] + [rndx(1.0, 1e4, log=True) for _ in range(NX)]
+EXPREL_X = [1e-300, -1e-300, 1e-20, -1e-20, 1e-17, 2.0**-53, 1e-10, 0.5, 1.0, -1.0, 5.0, 50.0, -5.0, -50.0, -79.0, -81.0, -700.0, -745.0,
+            699.0, 701.0, 709.0, 710.0, 716.0, 716.5, 717.0, THIRD, MTHIRD, PI]
+EXPREL_X += around(mp.mpf("1e-40")) + around(-80.0) + around(700.0) + [("dd", mp.mpf("1e-25")), ("dd", -mp.mpf("1e-25"))]
+EXPREL_X += [rndx(-30, 30) for _ in range(NX)] + [rndx(1e-12, 1e-3, log=True) for _ in range(NX // 2)]
+EXPN_NX = [(0.0, 0.5), (0.0, 1.0), (0.0, 300.0), (1.0, 0.5), (1.0, 1.5), (2.0, 1e-300), (2.0, 0.1), (2.0, 1.0), (2.0, 3.0), (3.0, 0.5), (3.0, 20.0),
+           (5.0, 1e-10), (5.0, 2.5), (10.0, 0.3), (10.0, 7.0), (10.0, 100.0), (50.0, 0.9), (50.0, 5.0), (51.0, 10.0), (51.0, 600.0), (100.0, 1.2), (100.0, 80.0),
+           (1000.0, 0.75), (1000.0, 2.0), (1000.0, 700.0), (2.0, 740.0), (30.0, 730.0), (3.0, THIRD), (7.0, PI)]
+EXPN_NX += [(float(n), x) for n in (1, 2, 5, 40, 300) for x in around(1.0)]
+# lambda = x/n = 1/2, where A_2(lambda) = 1 - 2 lambda vanishes and xsf's large-n expansion (n > 50)
+# stops on its first term (docs/upstream-issues.md): the point and its two neighbours in f64.
+EXPN_NX += [(float(n), x) for n in (51, 60, 100, 200, 500) for x in (math.nextafter(n / 2, 0.0), n / 2, math.nextafter(n / 2, math.inf))]
+# Large n x, where mpmath's expint is unreliable.
+EXPN_NX += [(60.0, 216.9435), (100.0, 400.0), (200.0, 400.0), (200.0, 217.0), (500.0, 300.0), (1000.0, 500.0)]
+EXPN_NX += [(float(RNGX.randint(0, 120)), rndx(1e-4, 1.0, log=True)) for _ in range(NX // 2)]
+EXPN_NX += [(float(RNGX.randint(0, 120)), rndx(1.0, 300.0, log=True)) for _ in range(NX)]
+SICI_X = [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 3.0, 3.99, 4.01, 8.0, 10.0, 50.0, 79.0, 81.0, 100.0, 1e3, 1e5, 1e10, 1e14, 1e15, THIRD, PI, TENE]
+SICI_X += around(4.0) + around(80.0) + [p for z in _CI_ZEROS for p in near(z, mp.mpf("1e-20"))]
+SICI_X += [("dd", z + mp.mpf("1e-5")) for z in _CI_ZEROS] + [rndx(1e-5, 4.0, log=True) for _ in range(NX // 2)]
+SICI_X += [rndx(4.0, 80.0) for _ in range(NX)] + [rndx(80.0, 1e14, log=True) for _ in range(NX // 2)]
+SI_X = SICI_X + [-1.0, -10.0, -1e-20, ("dd", -mp.pi)]
+SHICHI_X = [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 8.0, 10.0, 18.0, 39.5, 40.5, 88.0, 100.0, 300.0, 700.0, 710.0, 711.0, 711.5, 712.0, THIRD, PI, TENE]
+SHICHI_X += around(40.0) + around(_CHI_ZERO) + [("dd", _CHI_ZERO + d) for d in (mp.mpf("1e-20"), -mp.mpf("1e-20"), mp.mpf("1e-10"))]
+SHICHI_X += [rndx(1e-5, 40.0, log=True) for _ in range(NX)] + [rndx(40.0, 700.0, log=True) for _ in range(NX // 2)]
+SHI_X = SHICHI_X + [-1.0, -10.0, -50.0, -1e-20]
+SPENCE_X = [1e-300, 1e-100, 1e-10, 0.1, 0.25, 0.75, 1.5, 1.9, 3.0, 10.0, 1e5, 1e10, 1e100, 1e300, 1.7e308, THIRD, PI, TENE]
+SPENCE_X += [("dd", mp.mpf(1) + d) for d in (mp.mpf("1e-25"), -mp.mpf("1e-25"), mp.mpf("1e-15"), -mp.mpf("1e-15"), mp.mpf("1e-5"), -mp.mpf("1e-5"))]
+SPENCE_X += around(0.5) + around(2.0) + [rndx(1e-6, 0.5, log=True) for _ in range(NX // 2)] + [rndx(0.5, 2.0) for _ in range(NX)] + [rndx(2.0, 1e6, log=True) for _ in range(NX // 2)]
+
+_XP = (mp.mpf(1) / 8 - 1) / mp.e  # p = 1/2 on either branch: x = (p^2/2 - 1)/e
+_W_D = [mp.mpf(10) ** -k for k in (33, 30, 25, 20, 15, 12, 10, 8, 6, 5, 4, 3)] + [mp.mpf("0.011"), mp.mpf("0.0115"), mp.mpf("0.05"), mp.mpf("0.2")]
+LAMBERTW_XK = [(x, 0.0) for x in (0.0, 1e-300, -1e-300, 1e-20, -1e-20, 1e-5, -1e-5, 0.1, -0.1, 0.5, 1.0, 2.0, 2.7, 3.1, 10.0, 100.0, 1e5, 1e10, 1e100, 1e300, 1.7e308, -0.3, -0.35, -0.36)]
+LAMBERTW_XK += [(THIRD, 0.0), (MTHIRD, 0.0), (PI, 0.0), (TENE, 0.0)] + [(("dd", -_INVE + d), 0.0) for d in _W_D]
+LAMBERTW_XK += [(p, 0.0) for p in around(_XP)] + [(p, 0.0) for p in around(3.0)] + [(p, 0.0) for p in around(mp.e)]
+LAMBERTW_XK += [(rndx(1e-8, 3.0, log=True), 0.0) for _ in range(NX // 2)] + [(rndx(3.0, 1e300, log=True), 0.0) for _ in range(NX // 2)]
+LAMBERTW_XK += [(rndx(-0.36, -1e-6), 0.0) for _ in range(NX // 2)]
+LAMBERTW_XK += [(x, -1.0) for x in (-1e-300, -5e-324, -1e-100, -1e-20, -1e-10, -1e-5, -0.01, -0.1, -0.2, -0.3, -0.35, -0.36, -0.367)]
+LAMBERTW_XK += [(MTHIRD, -1.0)] + [(("dd", -_INVE + d), -1.0) for d in _W_D]
+LAMBERTW_XK += [(p, -1.0) for p in around(_XP)]
+LAMBERTW_XK += [(neg(rndx(1e-300, 0.3, log=True)), -1.0) for _ in range(NX)]
+LAMBERTW_XK += [(neg(rndx(0.01, 0.367)), -1.0) for _ in range(NX // 2)]
+
+EXPINT = {
+    "exp1": (1, EXP1_X, lambda x: mp.e1(x), sc.exp1),
+    "expi": (1, EXPI_X, lambda x: mp.ei(x), sc.expi),
+    "scaled_exp1": (1, SCALED_X, mp_scaled_exp1, lambda x: _ufunc("_scaled_exp1")(x)),
+    "expn": (2, EXPN_NX, mp_expn, lambda n, x: sc.expn(int(n), x)),
+    "sici_si": (1, SI_X, lambda x: mp.si(x), lambda x: sc.sici(x)[0]),
+    "sici_ci": (1, SICI_X, lambda x: mp.ci(x), lambda x: sc.sici(x)[1]),
+    "shichi_shi": (1, SHI_X, lambda x: mp.shi(x), lambda x: sc.shichi(x)[0]),
+    "shichi_chi": (1, SHICHI_X, lambda x: mp.chi(x), lambda x: sc.shichi(x)[1]),
+    "spence": (1, SPENCE_X, mp_spence, sc.spence),
+    "lambertw": (2, LAMBERTW_XK, mp_lambertw, _sc_lambertw),
+}
+FUNCS.update(EXPINT)
+
+# exprel is an elementary helper: it is written with the others (`exprel` as an
+# argument writes only its file; `elementary_special` rewrites the exact results).
+ELEMENTARY["exprel"] = (1, EXPREL_X, mp_exprel, sc.exprel)
+FUNCS["exprel"] = ELEMENTARY["exprel"]
+ELEMENTARY_SPECIAL.append(("exprel", sc.exprel, [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (800.0,), (1e300,)]))
+
+# SciPy's non-finite and zero results (special_values.csv). Finite non-zero values
+# (scaled_exp1(inf) = 1, expn(3, 0) = 1/2, spence(inf)) are not special values; the
+# crate's tests spell those out.
+SPECIAL += [
+    ("exp1", sc.exp1, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,), (800.0,), (1e300,)]),
+    ("expi", sc.expi, [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (800.0,), (-800.0,), (1e300,)]),
+    ("scaled_exp1", lambda x: _ufunc("_scaled_exp1")(x), [(0.0,), (-1.0,), (NAN,), (-INF,)]),
+    ("expn", lambda n, x: sc.expn(int(n), x), [(0.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, -1.0), (0.0, INF), (1.0, INF), (5.0, INF), (2.0, 800.0), (1.0, 800.0), (0.0, 800.0), (60.0, 800.0), (1.0, NAN)]),
+    ("sici_si", lambda x: sc.sici(x)[0], [(0.0,), (-0.0,), (NAN,)]),
+    ("sici_ci", lambda x: sc.sici(x)[1], [(0.0,), (-0.0,), (INF,), (NAN,)]),
+    ("shichi_shi", lambda x: sc.shichi(x)[0], [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (1e4,), (-1e4,)]),
+    ("shichi_chi", lambda x: sc.shichi(x)[1], [(0.0,), (-0.0,), (INF,), (-INF,), (NAN,), (1e4,), (-1e4,)]),
+    ("spence", sc.spence, [(-1.0,), (-1e-300,), (-INF,), (NAN,)]),
+    ("lambertw", _sc_lambertw, [(NAN, 0.0), (NAN, -1.0), (INF, 0.0), (-INF, 0.0), (0.0, 0.0), (0.0, -1.0), (INF, -1.0), (-1.0, 0.0), (-1.0, -1.0), (1.0, -1.0), (-0.5, 0.0), (-0.5, -1.0), (0.5, 1.0), (0.5, 2.0)]),
+]
+
+
+# --------------------------------------------------------------------------
 # Orthogonal polynomials and Legendre functions (#16).
 #
 # Integer degrees: the stored reference is mpmath's own function
@@ -2762,6 +2930,9 @@ def write_tables():
         f"pub(crate) const LN_PI: (f64, f64) = {rs_pair(mp.log(mp.pi))};\n",
         "/// Euler's constant γ.\n",
         f"pub(crate) const EULER_GAMMA: (f64, f64) = {rs_pair(mp.euler)};\n",
+        "/// `1/e` as four `f64` pieces whose sum is exact to about 2^-210 (the branch point of\n",
+        "/// the Lambert W function, `-1/e`, to a precision beyond double-double).\n",
+        f"pub(crate) const INV_E_PIECES: [f64; 4] = [{', '.join(repr(v) for v in pieces(1 / mp.e, 4))}];\n",
         "/// Positive zero of ψ, rounded to double-double, and ψ at that rounded point.\n",
         f"pub(crate) const DIGAMMA_POSROOT: (f64, f64) = {rs_pair(posroot)};\n",
         f"pub(crate) const DIGAMMA_POSROOT_VAL: (f64, f64) = {rs_pair(mp.digamma(mpv(dd(posroot))))};\n",
@@ -2861,6 +3032,13 @@ if __name__ == "__main__":
         raise SystemExit(0)
     if only == ["elementary"]:
         write_reference(list(ELEMENTARY))
+        write_elementary_special_values()
+        raise SystemExit(0)
+    if only == ["expint"]:
+        write_reference(list(EXPINT))
+        write_special_values(list(EXPINT))
+        raise SystemExit(0)
+    if only == ["elementary_special"]:
         write_elementary_special_values()
         raise SystemExit(0)
     if only == ["orthogonal_special"]:

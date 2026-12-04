@@ -3,8 +3,9 @@
 //! `test_betaln.cpp`, `test_binom.cpp`, `test_trigamma.cpp`,
 //! `test_digammainv.cpp`, `test_gen_harmonic.cpp`, `test_lgam1p.cpp`,
 //! `test_zetac.cpp`, `test_stirling2.cpp`, `test_ellip.cpp`, `test_ellpj.cpp`,
-//! `test_agm.cpp`, `test_ellint_carlson.cpp`, `test_j0y0_tiny_x.cpp` and
-//! `test_bessel_functions_large_inputs.cpp` at commit
+//! `test_agm.cpp`, `test_ellint_carlson.cpp`, `test_j0y0_tiny_x.cpp`,
+//! `test_bessel_functions_large_inputs.cpp`, `test_exp1.cpp`, `test_expn.cpp`,
+//! `test_spence.cpp` and `test_lambertw.cpp` at commit
 //! `31177fd9a458539cf05c04d215341245d0245e53`).
 //!
 //! The xsf sources are BSD-3-Clause licensed; see `LICENSE-BSD-3-Clause-xsf`
@@ -1811,6 +1812,180 @@ fn carlson_rf_tiny_x_with_underflowing_yz<T: Num>() {
 #[test]
 fn carlson_rf_tiny_x_with_underflowing_yz_test() {
     for_both!(carlson_rf_tiny_x_with_underflowing_yz);
+}
+
+// ------------------------------------- exponential and trigonometric integrals (#10)
+//
+// `tests/xsf_tests/test_exp1.cpp`, `test_expn.cpp`, `test_sici.cpp`,
+// `test_spence.cpp` and `test_lambertw.cpp`. Only the real-valued cases are
+// ported: `test_exp1.cpp`'s first case and `test_sici.cpp` are about complex
+// arguments (the cut of E1, the imaginary axis of Si and Ci), `test_spence.cpp`
+// uses complex arguments with a zero imaginary part for its real cases (a real
+// argument in `spence`'s domain, `z >= 0`, has the same value), and the `float`
+// cases of `test_lambertw.cpp` are not ported.
+
+fn expi_overflows_only_above_the_true_threshold<T: Num>() {
+    // exp(x) overflows for x > 709.78 but Ei(x) only for x > 716.35, so this used to be inf/nan.
+    // Reference: float(mpmath.ei(712)) with mpmath.mp.dps = 50.
+    let rtol = 1e-14;
+    let out = specials::expi(T::from_f64(712.0));
+    close("expi", &[712.0], out, 2.3216800841052115e306, rtol);
+}
+
+#[test]
+fn expi_overflows_only_above_the_true_threshold_test() {
+    for_both!(expi_overflows_only_above_the_true_threshold);
+}
+
+fn expn_subnormal_results<T: Num>() {
+    // Regression test: expn returned 0 for x > MAXLOG (about 709.78), but E_n(x) is subnormal up to
+    // x of about 738.5 (n = 0). Subnormal results are compared in units of the smallest subnormal.
+    // Reference: float(mpmath.expint(n, x)) with mpmath.mp.dps = 50.
+    let cases = [
+        (50, 714.9428986597577, 4.174959247e-314),
+        (1, 720.0, 2.81863344e-316),
+        (0, 738.5281143251407, 5e-324),
+        (52, 738.4605862096265, 5e-324),
+        // The exact value is just below half the smallest subnormal.
+        (69, 738.4394566275181, 0.0),
+    ];
+    for (n, x, desired) in cases {
+        let out = specials::expn(n, T::from_f64(x)).to_f64();
+        // The exact values for n = 0, 52, 69 are just above, just above and just below half
+        // the smallest subnormal.
+        let tol = if desired < 1e-320 {
+            0.0
+        } else {
+            f64::from_bits(1)
+        };
+        assert!(
+            (out - desired).abs() <= tol,
+            "[{}] expn({n}, {x}) = {out:e}, desired {desired:e}, tol {tol:e}",
+            T::NAME
+        );
+    }
+}
+
+#[test]
+fn expn_subnormal_results_test() {
+    for_both!(expn_subnormal_results);
+}
+
+fn spence_special_values<T: Num>() {
+    // "cspence special values test" at the real arguments z >= 0 (the complex value of the case
+    // z = -1 has no real counterpart).
+    let rtol = 1e-14;
+    let phi = (1.0 + 5.0_f64.sqrt()) / 2.0;
+    let pi2 = core::f64::consts::PI * core::f64::consts::PI;
+    let ln2 = 2.0_f64.ln();
+    let lphi = phi.ln();
+    let cases = [
+        (1.0, 0.0),
+        (2.0, -pi2 / 12.0),
+        (0.5, pi2 / 12.0 - ln2 * ln2 / 2.0),
+        (0.0, pi2 / 6.0),
+        ((-1.0 + 5.0_f64.sqrt()) / 2.0, pi2 / 15.0 - lphi * lphi),
+        ((3.0 - 5.0_f64.sqrt()) / 2.0, pi2 / 10.0 - lphi * lphi),
+        (phi, -pi2 / 15.0 + lphi * lphi / 2.0),
+        ((3.0 + 5.0_f64.sqrt()) / 2.0, -pi2 / 10.0 - lphi * lphi),
+    ];
+    for (z, expected) in cases {
+        close(
+            "spence",
+            &[z],
+            specials::spence(T::from_f64(z)),
+            expected,
+            rtol,
+        );
+    }
+    // "cspence nan"
+    assert!(specials::spence(T::from_f64(f64::NAN)).to_f64().is_nan());
+}
+
+#[test]
+fn spence_special_values_test() {
+    for_both!(spence_special_values);
+}
+
+fn spence_circle_about_one<T: Num>() {
+    // The points of "cspence circle about z=1" on the real axis (theta = 0); the reference
+    // values are float(mpmath.polylog(2, 1 - z)) with mpmath.mp.dps = 50.
+    let rtol = 1e-14;
+    for (z, expected) in [
+        (1.5, -0.4484142069236462),
+        (1.8333333333333333, -0.7041493333253307),
+        (2.1666666666666665, -0.93540928477883845),
+        (2.5, -1.1473806603755707),
+    ] {
+        close(
+            "spence",
+            &[z],
+            specials::spence(T::from_f64(z)),
+            expected,
+            rtol,
+        );
+    }
+}
+
+#[test]
+fn spence_circle_about_one_test() {
+    for_both!(spence_circle_about_one);
+}
+
+fn lambertw_branches<T: Num>() {
+    // "lambertw k=0 branch" and "lambertw k=-1 branch": reference values from mpmath,
+    // `lambertw(x, k)`, absolute error 1e-11 (`extended_absolute_error`).
+    let k0 = [
+        (-0.366879441171442, -0.9280201500545675),
+        (-0.3, -0.4894022271802149),
+        (-0.1, -0.11183255915896297),
+        (-1e-06, -1.0000010000014999e-06),
+        (0.0, 0.0),
+        (1e-06, 9.999990000015e-07),
+        (1.0, 0.5671432904097838),
+        (10.0, 1.7455280027406994),
+        (1000.0, 5.249602852401596),
+        (1000000.0, 11.383358086140053),
+    ];
+    let km1 = [
+        (-0.366879441171442, -1.0756089411866245),
+        (-0.3, -1.7813370234216277),
+        (-0.1, -3.577152063957297),
+        (-0.001, -9.11800647040274),
+    ];
+    for (k, cases) in [(0_i64, &k0[..]), (-1, &km1[..])] {
+        for &(x, w) in cases {
+            let out = specials::lambertw(T::from_f64(x), k).to_f64();
+            let e = extended_absolute_error(out, w);
+            assert!(
+                e <= 1e-11,
+                "[{}] lambertw({x}, {k}) = {out:e}, mpmath {w:e}, error {e:e}",
+                T::NAME
+            );
+        }
+    }
+}
+
+#[test]
+fn lambertw_branches_test() {
+    for_both!(lambertw_branches);
+}
+
+fn lambertw_nan_inf<T: Num>() {
+    // "lambertw nan inf" (its last line repeats `-inf` on k = 0; the k = -1 case is spelled out).
+    let (nan, inf) = (f64::NAN, f64::INFINITY);
+    let w = |x: f64, k: i64| specials::lambertw(T::from_f64(x), k).to_f64();
+    assert!(w(nan, 0).is_nan());
+    assert_eq!(w(inf, 0), f64::INFINITY);
+    assert!(w(-inf, 0).is_nan());
+    assert!(w(nan, -1).is_nan());
+    assert!(w(inf, -1).is_nan());
+    assert!(w(-inf, -1).is_nan());
+}
+
+#[test]
+fn lambertw_nan_inf_test() {
+    for_both!(lambertw_nan_inf);
 }
 
 // ------------------------------------------------- non-finite agreement between strategies

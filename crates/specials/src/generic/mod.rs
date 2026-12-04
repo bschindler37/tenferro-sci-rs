@@ -19,14 +19,17 @@ pub(crate) mod digammainv;
 pub(crate) mod elementary;
 pub(crate) mod ellip;
 pub(crate) mod erf;
+pub(crate) mod expint;
 pub(crate) mod gamma;
 pub(crate) mod gen_harmonic;
 pub(crate) mod kelvin;
+pub(crate) mod lambertw;
 pub(crate) mod legendre;
 pub(crate) mod lgam1p;
 pub(crate) mod orthogonal;
 pub(crate) mod poch;
 pub(crate) mod reduce;
+pub(crate) mod spence;
 pub(crate) mod stirling2;
 #[rustfmt::skip]
 #[allow(clippy::excessive_precision, clippy::approx_constant)]

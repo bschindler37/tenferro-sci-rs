@@ -12,7 +12,8 @@
 //!   [xsf](https://github.com/scipy/xsf) (Cephes), so results agree with
 //!   `scipy.special` to within a few ulp. Where xsf's kernel was inaccurate
 //!   or slow, the port replaces it with one written independently from the
-//!   DLMF (its documentation and module header say so).
+//!   DLMF (its documentation and module header say so; for example the
+//!   polynomial approximations of [`exp1`] and the tables of [`i0`]).
 //! * **`Df64`** (feature `xprec` only) runs algorithms for its own precision,
 //!   because Cephes' rational approximations stop at double precision: series,
 //!   asymptotic expansions and recurrences truncated at the type's epsilon, and
@@ -63,6 +64,16 @@
 //! | `agm(a, b)` | [`agm`] | 1e-30 |
 //! | `cosm1(x)` | [`cosm1`] | 1e-30 for `abs(x) <= 2^50`; beyond, `f64` accuracy (absolute 1e-16) |
 //! | `log1pmx(x)` (xsf `log1pmx`) | [`log1pmx`] | 1e-30 |
+//! | `exp1(x)` | [`exp1`] | 1e-29 (`x` below about 670: the result has a normal low word) |
+//! | `expi(x)` | [`expi`] | 1e-29, plus an absolute 2e-31 next to its zero at 0.3725 |
+//! | `_scaled_exp1(x)` (xsf `scaled_exp1`) | [`scaled_exp1`] | 1e-29 |
+//! | `expn(n, x)` | [`expn`] | 1e-29 (integer `n`) |
+//! | `sici(x)` (`Si`) | [`sici`] | 1e-30 |
+//! | `sici(x)` (`Ci`) | [`sici`] | 1e-29 plus an absolute 2e-31 next to its zeros (times the amplitude `1/abs(x)` above 4), for every finite `x` (the phase is reduced exactly) |
+//! | `shichi(x)` (`Shi`, `Chi`) | [`shichi`] | 1e-30 (`Chi` plus an absolute 2e-31 next to its zero at 0.5238) |
+//! | `spence(x)` | [`spence`] | 1e-30 |
+//! | `exprel(x)` | [`exprel`] | 1e-30 |
+//! | `lambertw(x, k)`, `k` = 0 or -1, real values (the real branches only) | [`lambertw`] | 1e-30 (up to `x + 1/e = 1e-33` from the branch point) |
 //! | `xlogy(x, y)` | [`xlogy`] | 1e-30 |
 //! | `xlog1py(x, y)` | [`xlog1py`] | 1e-30 |
 //! | `logit(x)` | [`logit`] | 1e-30 |
@@ -132,6 +143,15 @@
 //! the Kelvin zeros (`ber_zeros`, ...). The Kelvin functions cost a fixed number of terms in
 //! `f64` (at most 60 per series, 18 asymptotic terms); in `Df64` at most 20 series terms, 75
 //! (first kind) or 92 (second kind) quadrature nodes, or at most 42 Hankel terms (13 at x = 1100).
+//!
+//! The exponential integral family takes real arguments only: `sici` and `shichi` return the real
+//! part of `Ci` and `Chi` for `x < 0` as xsf's Cephes kernels (`Df64` too), `lambertw` covers the
+//! branches `k = 0` and `k = -1` where they are real (the complex branches are
+//! tenferro-sci-rs#17), and `exp1` and `spence` are NaN where SciPy's real loops are (except that `Df64`
+//! returns the limit `spence(+∞) = -∞`). Every `Df64`
+//! function in the family has its own algorithm (series, generated double-double Chebyshev tables,
+//! continued fractions and Newton or Halley iterations); none falls back to the `f64` kernel
+//! except that `lambertw` uses it as the starting value.
 //!
 //! `exp2`, `exp10`, `cbrt`, `expm1` and `log1p` are `std`'s functions for
 //! `f64` (they pass xsref's tables); the crate provides them for the `Df64`
@@ -1010,6 +1030,264 @@ pub fn log1pmx<T: Real>(x: T) -> T {
     match T::STRATEGY {
         Strategy::F64Kernels => k64(xsf::unity::log1pmx(x.approx_f64())),
         Strategy::Adaptive => generic::elementary::log1pmx(x),
+    }
+}
+
+/// (eˣ − 1)/x (`scipy.special.exprel`), accurate for small `x`; 1 at `x = 0`.
+///
+/// `+∞` from 716.36 up, where the result overflows (xsf's `f64` kernel returns `+∞` already
+/// above 709.78, where its `expm1(x)` overflows; this port applies `e^x` in two halves there,
+/// `docs/upstream-issues.md`), `0` at `-∞`, NaN for NaN.
+///
+/// # Examples
+///
+/// ```
+/// use specials::exprel;
+///
+/// // exprel(1) = e - 1
+/// assert!((exprel(1.0_f64) - 1.718281828459045).abs() < 1e-15);
+/// // (e^x - 1)/x = 1 + x/2 + ... keeps its digits for tiny x.
+/// assert!((exprel(1e-10_f64) - 1.00000000005).abs() < 1e-15);
+/// assert_eq!(exprel(0.0_f64), 1.0);
+/// ```
+pub fn exprel<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::log_exp::exprel(x.approx_f64())),
+        Strategy::Adaptive => generic::elementary::exprel(x),
+    }
+}
+
+/// The exponential integral E₁(x) = ∫ₓ^∞ e^(−t)/t dt for real `x`
+/// (`scipy.special.exp1`, DLMF 6.2.1).
+///
+/// `+∞` at `x = 0` (and `-0`), `0` at `+∞` and where the result rounds to zero,
+/// NaN for `x < 0` (E₁ is complex there; see [`expi`] for the real function on the
+/// negative axis) and for NaN. The `f64` kernel uses polynomial approximations
+/// and retains subnormal results down to the underflow boundary near `x = 738.5`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::exp1;
+///
+/// assert!((exp1(1.0_f64) - 0.21938393439552029).abs() < 1e-15);
+/// assert_eq!(exp1(0.0_f64), f64::INFINITY);
+/// assert!(exp1(-1.0_f64).is_nan());
+/// ```
+pub fn exp1<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::expint::exp1(x.approx_f64())),
+        Strategy::Adaptive => generic::expint::exp1(x),
+    }
+}
+
+/// The exponential integral Ei(x) = −PV ∫₋ₓ^∞ e^(−t)/t dt for real `x`
+/// (`scipy.special.expi`, DLMF 6.2.5); `Ei(-x) = -E₁(x)` for `x > 0`.
+///
+/// `-∞` at `x = 0` (and `-0`), `+∞` at `+∞` and on overflow near 716.36,
+/// `-0` at `-∞`, NaN for NaN. Ei has one real zero, at 0.3725…
+/// The `f64` kernel is within 2 ULP for `0 < x < 40` (fixed-degree polynomials: it factors out
+/// the distance from the zero near 0.3725, and `eˣ` above 1/2) and approximates the scaled
+/// factor `x e⁻ˣ Ei(x)` for `x >= 40`.
+///
+/// # Examples
+///
+/// ```
+/// use specials::expi;
+///
+/// assert!((expi(1.0_f64) - 1.8951178163559368).abs() < 1e-15);
+/// assert_eq!(expi(0.0_f64), f64::NEG_INFINITY);
+/// // Ei(-x) = -E1(x)
+/// assert!((expi(-1.0_f64) + 0.21938393439552029).abs() < 1e-15);
+/// ```
+pub fn expi<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::expint::expi(x.approx_f64())),
+        Strategy::Adaptive => generic::expint::expi(x),
+    }
+}
+
+/// The scaled exponential integral `F(x) = x eˣ E₁(x)` (xsf `scaled_exp1`),
+/// which increases from `F(0) = 0` to `lim F = 1`.
+///
+/// `0` at `x = 0`, NaN for `x < 0` and for NaN. `F(+∞) = 1`.
+/// For `1 < x <= 1250`, the `f64` kernel evaluates the scaled polynomial
+/// factor also used by [`exp1`].
+///
+/// # Examples
+///
+/// ```
+/// use specials::scaled_exp1;
+///
+/// assert!((scaled_exp1(1.0_f64) - 0.5963473623231941).abs() < 1e-15);
+/// assert_eq!(scaled_exp1(0.0_f64), 0.0);
+/// // The scaling keeps F finite where E1 underflows.
+/// assert!((scaled_exp1(1e3_f64) - 0.9990019940238807).abs() < 1e-15);
+/// ```
+pub fn scaled_exp1<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::expint::scaled_exp1(x.approx_f64())),
+        Strategy::Adaptive => generic::expint::scaled_exp1(x),
+    }
+}
+
+/// The generalized exponential integral Eₙ(x) = ∫₁^∞ e^(−xt)/tⁿ dt of integer
+/// order `n >= 0` (`scipy.special.expn`, DLMF 8.19.2).
+///
+/// `+∞` at `x = 0` for `n < 2` and `1/(n - 1)` for `n >= 2`, `0` at `+∞` and
+/// where the result underflows, NaN for `n < 0`, `x < 0` and NaN. `n` is an `i64`
+/// (xsf's kernel takes an `int`).
+/// At `n = 1` this evaluates the same function as [`exp1`]. For `2 <= n <= 50` and
+/// `x <= 1` the `f64` kernel evaluates xsf's power series with its leading terms in two
+/// words, within 2 ULP; xsf's binary64 sum loses up to 20 there. For `2 <= n <= 10` and
+/// `1 < x < 32`, it evaluates generated fixed-degree polynomials for `e^x E_n(x)` to avoid the
+/// deep continued fraction in this range.
+///
+/// # Examples
+///
+/// ```
+/// use specials::expn;
+///
+/// // E_2(1) = e^-1 - E_1(1)
+/// assert!((expn(2, 1.0_f64) - 0.14849550677592205).abs() < 1e-15);
+/// assert_eq!(expn(3, 0.0_f64), 0.5);
+/// assert!(expn(-1, 1.0_f64).is_nan());
+/// ```
+pub fn expn<T: Real>(n: i64, x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::expn::expn(n, x.approx_f64())),
+        Strategy::Adaptive => generic::expint::expn(n, x),
+    }
+}
+
+/// `(Si(x), Ci(x))`: the sine integral `Si(x) = ∫₀ˣ sin t/t dt` and the cosine
+/// integral `Ci(x) = γ + ln x + ∫₀ˣ (cos t − 1)/t dt` for real `x` (`scipy.special.sici`,
+/// DLMF 6.2.9 and 6.2.13).
+///
+/// `Si` is odd, `Si(±∞) = ±π/2`; `Si(-0)` is `-0` in `Df64` and `+0` in `f64` (xsf's kernel, as
+/// SciPy). For `x < 0` the cosine integral is complex; the
+/// `f64` kernel (xsf's Cephes `sici`) returns the real part `Ci(|x|)` there, and
+/// `Ci(-∞)` is NaN. `Ci(0) = -∞`, `Ci(+∞) = 0`. Both are NaN for NaN.
+/// For `|x|` in `[0.5, 0.75]` and `[2, 4]`, the `f64` kernel factors out the distance from the
+/// first and the second positive zero of Ci, 0.6165 and 3.3842, so Ci is relatively accurate
+/// there; Cephes' `γ + ln x + c` is accurate in absolute terms only. Above 4 the same holds next
+/// to every zero: on `(4, 128)` Si and Ci come from polynomials on the half-pieces
+/// `[hπ/2, (h+1)π/2]` (Ci with the zero factored out), and from 128 to `2^53` Ci is evaluated
+/// next to a zero as `±R sin u` with the phase `u` in two words, where Cephes'
+/// `f sin x − g cos x` cancels. Ci is within 3 ULP below 128 and 4 above, Si within 1.
+///
+/// # Examples
+///
+/// ```
+/// use specials::sici;
+///
+/// let (si, ci) = sici(1.0_f64);
+/// assert!((si - 0.946083070367183).abs() < 1e-15);
+/// assert!((ci - 0.3374039229009681).abs() < 1e-15);
+/// assert_eq!(sici(0.0_f64), (0.0, f64::NEG_INFINITY));
+/// ```
+pub fn sici<T: Real>(x: T) -> (T, T) {
+    match T::STRATEGY {
+        Strategy::F64Kernels => {
+            let (si, ci) = xsf::sici::sici(x.approx_f64());
+            (k64(si), k64(ci))
+        }
+        Strategy::Adaptive => generic::expint::sici(x),
+    }
+}
+
+/// `(Shi(x), Chi(x))`: the hyperbolic sine integral `Shi(x) = ∫₀ˣ sinh t/t dt`
+/// and the hyperbolic cosine integral `Chi(x) = γ + ln x + ∫₀ˣ (cosh t − 1)/t dt`
+/// for real `x` (`scipy.special.shichi`, DLMF 6.2.15 and 6.2.16).
+///
+/// `Shi` is odd and `Shi(±∞) = ±∞` (`Shi(-0)` is `-0` in `Df64` and `+0` in `f64`, as
+/// [`sici`]); `Chi(0) = -∞` and `Chi(±∞) = +∞`; for `x < 0`
+/// the `f64` kernel (xsf's Cephes `shichi`) returns the real part `Chi(|x|)`. `Shi`
+/// and `Chi` overflow to `±∞` from `|x| = 717.05` up (xsf's `f64` kernel returns `±∞` already
+/// from 710.48, where its `cosh` overflows; this port applies `e^x/2` in two halves there,
+/// `docs/upstream-issues.md`). NaN for NaN. For `|x|` in `[0.4375, 0.625]`, the `f64` kernel
+/// factors out the distance from the zero 0.5238 of Chi, so Chi is relatively accurate there.
+///
+/// # Examples
+///
+/// ```
+/// use specials::shichi;
+///
+/// let (shi, chi) = shichi(1.0_f64);
+/// assert!((shi - 1.0572508753757286).abs() < 1e-15);
+/// assert!((chi - 0.8378669409802082).abs() < 1e-15);
+/// assert_eq!(shichi(0.0_f64), (0.0, f64::NEG_INFINITY));
+/// ```
+pub fn shichi<T: Real>(x: T) -> (T, T) {
+    match T::STRATEGY {
+        Strategy::F64Kernels => {
+            let (shi, chi) = xsf::shichi::shichi(x.approx_f64());
+            (k64(shi), k64(chi))
+        }
+        Strategy::Adaptive => generic::expint::shichi(x),
+    }
+}
+
+/// Spence's function (the dilogarithm) `spence(x) = ∫₁ˣ ln t/(1 − t) dt = Li₂(1 − x)`
+/// for real `x >= 0` (`scipy.special.spence`, DLMF 25.12.1).
+///
+/// `spence(0) = π²/6`, `spence(1) = 0`, decreasing to `-∞` as `x → ∞`; `Df64` returns
+/// `spence(+∞) = -∞`, while the `f64` kernel returns NaN there (as xsf's Cephes `spence`). NaN
+/// for `x < 0` (the function is complex there) and for NaN. The `f64` kernel is written from
+/// DLMF 25.12 in place of xsf's Cephes kernel (up to 21 ulp off next to its switches) and is
+/// within 3 ulp of the correctly rounded value (Arb: 1.92 ulp).
+///
+/// # Examples
+///
+/// ```
+/// use specials::spence;
+///
+/// // spence(1/2) = π²/12 - ln²(2)/2
+/// assert!((spence(0.5_f64) - 0.5822405264650125).abs() < 1e-15);
+/// assert_eq!(spence(1.0_f64), 0.0);
+/// assert!(spence(-1.0_f64).is_nan());
+/// ```
+pub fn spence<T: Real>(x: T) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::spence::spence(x.approx_f64())),
+        Strategy::Adaptive => generic::spence::spence(x),
+    }
+}
+
+/// The real branches `W₀` (`k = 0`) and `W₋₁` (`k = -1`) of the Lambert W
+/// function, the solutions of `w e^w = x` (`scipy.special.lambertw`, DLMF 4.13).
+///
+/// This is the real-valued part of SciPy's complex `lambertw`: the result is
+/// NaN wherever the branch is not real, that is for `k = 0` and `x < -1/e`, for
+/// `k = -1` and `x < -1/e` or `x > 0`, for `x = -∞`, and for every other `k`
+/// (the complex branches belong to tenferro-sci-rs#17). `W₀(+∞) = +∞`,
+/// `W₀(±0) = +0` and `W₋₁(±0) = -∞`, as SciPy; `W(-1/e) = -1` on both branches.
+/// `f64` follows xsf, which takes the `f64` nearest `-1/e` (`-0.36787944117144233`,
+/// 1.2e-17 below the true value) for the branch point, and returns `-1` for it: the real part
+/// of the exact (complex) value there rounds to `-1`, and it is the value of the `f64`
+/// `-1/e` that a caller means (xsf's own approximation gives `-0.9999999999999999` on `k = 0`;
+/// SciPy 1.16.3's complex `lambertw` gives NaN, reported as scipy/scipy#24770). `Df64`
+/// compares exactly and returns NaN for it. Next to the branch point the `f64` kernel takes
+/// `-1/e` in two words, where xsf's one word made `W₀(-0.3678794411714423)` wrong by 1.9e7 ulp
+/// (`docs/upstream-issues.md`). The `f64` kernel replaces most of xsf's approximation (up to
+/// 24 ulp off) by tables generated from DLMF 4.13 and is within 2 ulp of the correctly rounded
+/// value on both branches (Arb: 0.73 ulp for `W₀`, 1.15 for `W₋₁`).
+///
+/// # Examples
+///
+/// ```
+/// use specials::lambertw;
+///
+/// // W₀(1) is the omega constant, W₋₁(-0.1) = -3.5771...
+/// assert!((lambertw(1.0_f64, 0) - 0.5671432904097838).abs() < 1e-15);
+/// assert!((lambertw(-0.1_f64, -1) + 3.577152063957297).abs() < 1e-14);
+/// assert!(lambertw(-1.0_f64, 0).is_nan()); // -1 < -1/e: the value is complex
+/// assert!(lambertw(0.5_f64, 1).is_nan()); // a complex branch
+/// ```
+pub fn lambertw<T: Real>(x: T, k: i64) -> T {
+    match T::STRATEGY {
+        Strategy::F64Kernels => k64(xsf::lambertw::lambertw(x.approx_f64(), k)),
+        Strategy::Adaptive => generic::lambertw::lambertw(x, k),
     }
 }
 

@@ -696,6 +696,277 @@ cases:
 - **Here:** `f64` keeps xsf's value (faithful port). `Df64` returns the finite value
   (`eval_chebyt_int(2, 9.4e153)` = `1.7672e308`).
 
+## scipy/xsf: `shichi` overflows between 710.48 and 717.05, `exprel` between 709.78 and 716.36, and `spence(+inf)` is NaN
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/shichi.h`, `log_exp.h`,
+  `cephes/spence.h` (and SciPy 1.16.3); `shichi.h` and `log_exp.h` unchanged on xsf `main`
+  `45447c5`.
+- **Evidence** (Arb, python-flint 0.9.0, checked against mpmath 1.3.0;
+  `tests/expint_findings_2.rs`): (1) `shichi(x)` for `x > 88` evaluates
+  `cosh(x) / x * a + sinh(x) / (x * x) * b`; `cosh(x)` overflows at 710.4758, so `Shi(x)` and
+  `Chi(x)` are `±inf` for `710.48 < |x| <= 1000` although they are finite up to 717.0496
+  (`Shi(713) = 3.151058505959748e306`). (2) `exprel(x)` is `expm1(x) / x`, and `expm1(x)` overflows
+  at 709.78, but `exprel` is finite up to 716.3569 (`exprel(712) = 2.3184146982986436e306`); xsf
+  returns `inf` for every `x > 717` and `expm1(x) / x = inf` between. (3) `spence(+inf)`: `x > 2`
+  maps to `x = 1/inf = 0`, then `log(0) * log(1 - 0) = -inf * 0` is NaN; the limit is `-inf`.
+- **Impact:** wrong `inf` or NaN instead of a finite value or `-inf`, on rows that no xsref table
+  holds (the xsref `exprel`, `shichi` and `spence` tables have none of them).
+- **Upstream:** not reported (drafts for (1) and (2) are prepared, not posted).
+- **Here:** (1) and (2) are fixed in the `f64` kernels since tenferro-sci-benchmark found them
+  (2026-11-29; until then they were only documented): where `cosh(x)` or `sinh(x)` overflows,
+  `shichi` scales its expansion by `e^x/2` in two halves (`cosh = sinh = e^x/2` to 1e-617 there);
+  where `expm1(x)` overflows, `exprel` is `e^(x/2) (e^(x/2)/x)`. At most 5.26 and 2.6 ulp on
+  30001 points of `[709.7, 717.06]` (Arb); everywhere else the result is xsf's bit for bit
+  (compared with the compiled headers on 150k inputs: every difference lies in those ranges,
+  where xsf is infinite). The SciPy comparisons skip those ranges (`scipy_comparable`). The
+  `Df64` `shichi` was infinite for `716.36 < |x| < 717.05` (it halved `Ei(x)`, which overflows
+  first) and now takes the half inside the asymptotic series; `Df64` `exprel` was right. (3)
+  `f64` keeps xsf's NaN; `Df64` returns the limit `-inf` (it returned NaN, like xsf, until
+  tenferro-sci-benchmark noted that the documentation said only `f64` was NaN).
+
+## scipy/xsf: the real `lambertw` loses up to 1.9e7 ulp next to the branch point
+
+- **Affects:** xsf `31177fd9` (`include/xsf/lambertw.h`, the real `lambertw(double, long,
+  double)`: Fukushima's approximations in `sqrt(z - z0)`); unchanged on xsf `main` `45447c5`
+  (2026-11-26).
+- **Cause:** `z0 = -0.36787944117144232160` is the `f64` nearest `-1/e`, `1.2428753672788363e-17`
+  below it. `z - z0` is exact, but it is `z + 1/e + 1.24e-17`: at `z = next_up(z0)` the variable
+  is 29% too large.
+- **Evidence** (Arb, python-flint 0.9.0; found by tenferro-sci-benchmark, 2026-11-28, where the
+  `lambert_w` crate is within 1 ulp there): `lambertw(-0.3678794411714423, 0)` is
+  `-0.9999999826278985`, `W_0 = -0.9999999846957459` (1.9e7 ulp); `k = -1` gives
+  `-1.0000000173721015` against `-1.0000000153042543` (9.3e6 ulp). The error falls as
+  `(z + 1/e)^-1/2`: 6.4 ulp at `z + 1/e = 2^-10`, 2.7 at `2^-8` (6000 points, Arb). At `z0`
+  itself `W_0` is `-0.9999999999999999`; this crate's documentation gives `-1` (the real part of
+  the exact, complex, value rounds to `-1`), and SciPy 1.16.3's complex path NaN (reported as
+  scipy/scipy#24770, open).
+- **Upstream:** not reported.
+- **Here:** `xsf::lambertw::branch_sqrt` subtracts the low word of `-1/e`; next to the branch
+  point the `f64` kernel no longer uses xsf's approximation (see the entry on the accuracy of
+  `lambertw` and `spence` below). `lambertw(z0, k)` is `-1` on both branches, as documented
+  (`tests/expint_findings.rs`).
+
+## scipy/xsf: the real `lambertw` is 1.4e-15 off an xsref row with tolerance 0, and `sici` has a dead branch
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `lambertw.h` (real
+  `lambertw`) and `cephes/sici.h`; xsref `c5fde949accb98bcad515b19af1cd64bed8cb19d`,
+  `lambertw/*_cd_p_d-cd`.
+- **Evidence:** the lambertw table row `z = -0.08333333333333337`, `k = 0` (value
+  `-0.09129978313823928`) records a tolerance of 0 for gcc and clang. xsf's real path, Fukushima's
+  minimax approximation (`P1/Q1`), gives `-0.09129978313823915` (computed the same way in Python
+  from the header's coefficients as in the port), 1.37e-15 relative. The table seems to predate
+  the real path (complex Halley iteration). Separately, `cephes::sici` for `x > 1e9` (finite)
+  computes `si = pi/2 - cos(x)/x` and `ci = sin(x)/x` and then continues into the `x > 4` branch,
+  which overwrites both: dead code with no effect on the result.
+- **Impact:** xsf's own xsref test would fail at that row with `adjust_tolerance(0) = 8.9e-16`.
+- **Upstream:** not reported.
+- **Here:** the fifth-round DLMF-based `lambertw` kernel now matches the xsref value for that row,
+  so `tests/xsref.rs` needs no special allowance; `xsf/sici.rs` drops the dead computation.
+
+## scipy/xsf: `Ci` and `Chi` are accurate only in absolute terms near their small zeros, and `Ci` loses its sign next to its second
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/sici.h` and
+  `cephes/shichi.h`, SciPy 1.16.3, and the binary64 Rust port before the fix. For `|x| <= 4`
+  (`Ci`) and `|x| < 8` (`Chi`) both compute `gamma + ln(x) + c` with a correction `c` of the
+  opposite sign, which cancels next to a zero.
+- **Evidence:** at `x = 0x1.b12cd2f74f769p+1`, the binary64 input nearest the second positive
+  zero 3.38418 of Ci, xsf, SciPy and the port returned `-4.440892098500626e-16`, whereas Arb
+  and mpmath round to `+5.656852201571236e-17`; the two adjacent inputs returned zero. Around
+  the first zero 0.61650 of Ci, on the rest of `[2, 4]` (up to 117 ULP), and around the only
+  positive zero 0.52382 of Chi the signs are right but the error is set by the absolute
+  1e-16 scale: SciPy is within 9.6e-16 (Ci) and 1.1e-16 (Chi) of Arb on 580,000 and
+  290,000 inputs of the intervals below, up to 4.5e15 ULP next to a zero
+  (tenferro-sci-benchmark, 2026-12-01). On its grids Julia SpecialFunctions and GSL are 16 to
+  47 ULP off on `[3, 3.25]` and `[3.5, 4]`; next to the first zero of Ci Julia is up to 140 and
+  GSL 589 ULP off, next to the zero of Chi GSL up to 1610.
+- **Here:** `xsf/sici.rs` evaluates Ci for `|x|` in `[0.5, 0.75]` and `[2, 4]` as
+  `(x - r) q(x)`, with `r` the first or the second zero held as two words and `q` a polynomial
+  on each of four and eight pieces (degrees 10 and 9, `scripts/gen_ci_f64.py`, from DLMF 6.2.13
+  and 6.13); `xsf/shichi.rs` evaluates Chi on `[0.4375, 0.625]` the same way with one polynomial
+  of degree 15 (`scripts/gen_chi_f64.py`, from DLMF 6.2.16). Against Arb, at most 3 ULP (Ci)
+  and 2 ULP (Chi) on the same inputs, every sign right; every other input, and Si and Shi
+  everywhere, return the same bits as before. `tests/ci_f64.rs` and `tests/chi_f64.rs` check
+  the zeros, their neighbourhoods and the edges of the pieces; the SciPy parity check of
+  `tests/reference.rs` allows SciPy its absolute error on the intervals.
+- **Upstream:** not reported.
+
+## scipy/xsf: `Ci` above 4 is accurate only in absolute terms next to its zeros
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/sici.h`, SciPy 1.16.3,
+  and the binary64 Rust port before the fix. For `x > 4` Cephes returns
+  `Ci = f sin x - g cos x` (DLMF 6.2.20) from rational approximations of the auxiliary
+  functions `f` and `g`. Next to each zero the two products, both about `g ~ 1/x^2`, cancel,
+  and their roundings and the 2 to 5 ULP error of `f` and `g` remain in absolute terms.
+- **Evidence:** at `x = 0x1.f8a6b44f8838bp+3` (15.7703, next to the zero near `5 pi`) xsf, SciPy
+  and the port returned `-6.938893903907228e-18`, whereas Arb rounds to `-9.45370516821899e-18`;
+  at `x = 0x1.9eb32aff3a960p+7` (207.35) `0x1.a8p-59` against `0x1.a752effee17b2p-59`. On the
+  floats next to the zeros the error reaches 1.6e15 ULP below 128 and 1.2e13 above, falls
+  with `x` (11,456 for zeros from `2^20` to `2^36`, 3 on those sampled above `2^37`); on uniform inputs of `(4, 128)` it reaches
+  296,355 ULP, on the campaign grids 75 (R) and 1013 (W). SciPy 1.16.3 returns the same bits on
+  41,997 inputs (tenferro-sci-benchmark, 2026-12-02). No sign was wrong.
+- **Here:** `xsf/sici.rs` evaluates Si and Ci on `(4, 128)` from polynomials of 14 terms on the
+  half-pieces `[h pi/2, (h + 1) pi/2]`, Ci as `(x - r) q(x)` with the zero `r` next to `k pi`
+  held as two words. From 128 to `2^53`, where `|Ci| < 4 g`, it evaluates
+  `Ci = (-1)^n R sin u`, `u = (x - n pi) - theta(x)`, with `x - n pi` in two words and
+  `theta = arg(f + i g)` from the series of DLMF 6.12.3 and 6.12.4: a binary64 estimate within
+  `2^-62 theta`, and 20 terms in two words where `|u| < 2^-6 theta`; the tables come from
+  `scripts/gen_ci_f64.py`. Against Arb on 2,782,578 inputs (every zero up to `2^20` with its
+  neighbours, sampled zeros up to `2^62`, every binade to `2^1001`) Ci is within 3 ULP below 128
+  and 4 above, Si within 1, every sign right; `tests/ci_f64.rs` checks the zeros, the edges of
+  the half-pieces and sampled zeros up to `2^53` on `ci_large_f64.csv`.
+- **Upstream:** not reported.
+
+## scipy/xsf: `sici` and `shichi` return `Si(-0) = Shi(-0) = +0`, though both are odd
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/sici.h`, `shichi.h`) and SciPy 1.16.3:
+  `scipy.special.sici(-0.0)[0]` and `shichi(-0.0)[0]` are `+0.0`. Both kernels return `0.0` at
+  `x == 0` before applying the sign.
+- **Evidence:** the tenferro-sci-benchmark campaign (2026-11-29, workstream F) classifies
+  `Si(-0)` and `Shi(-0)` as `-0`; `tests/data/special_values.csv` records SciPy's `+0`.
+- **Upstream:** not reported (a convention rather than a wrong value).
+- **Here:** the `f64` kernels keep xsf's `+0`. `Df64` returns `-0` (`generic/expint.rs`), and the
+  documentation of `sici` and `shichi` states both (`tests/expint_findings_3.rs`,
+  `odd_functions_at_signed_zero`; `special_values_match_scipy` expects `-0` from `Df64` there).
+
+## SciPy 1.16.3: values the pinned xsf fixed in the exponential integral family
+
+- `expi(x)` for `709.78 <= x <= 716.35` returns `inf` (xsf: finite), `expn(n, x)` for
+  `x > 709.78` returns 0 where the result is subnormal (xsf: subnormal), and
+  `lambertw(x, -1)` for `-1e-300 < x < 0` returns NaN where xsf returns the value (`-751.06` at
+  `-5e-324`). The parity rows of `tests/reference.rs` skip those points (`scipy_comparable`);
+  they are still compared with mpmath. xsref's `expn` table has one row with `n = 1.8` (SciPy's
+  `d_d` loop truncates it to 1); `scripts/import_xsref.py` drops it.
+
+## SciPy 1.16.3: `exp1(1)` and `expi(-1)` differ from the rounded E₁ reference
+
+- **Evidence:** SciPy's `exp1(1)` gives `0.2193839343955205`. The mpmath reference
+  rounds to `0.21938393439552029`. The difference is eight representable steps,
+  about 8.44 ULP against the unrounded reference. The same difference appears
+  with opposite sign for `expi(-1)`.
+- **Here:** the binary64 `exp1` polynomial gives the rounded mpmath value at
+  `x = 1`. The SciPy parity check uses a local relative tolerance of `1.3e-15`
+  at the two affected points. The high-precision tolerance is unchanged.
+- **Upstream:** not reported.
+
+## scipy/xsf: `expi` spuriously returns zero at the nearest binary64 input to its root
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `include/xsf/expint.h`
+  (real `expi`), and SciPy 1.16.3.
+- **Evidence:** at `x = 0x1.7d72952b4b5fcp-2` both produce `+0.0` from the last
+  addition in the power series. Arb and mpmath both round the value to
+  `-5.1196989365556847e-17`. The real root is slightly above this input
+  (DLMF 6.13.1).
+- **Here:** for `5/16 <= x <= 7/16`, the binary64 path factors out the
+  difference from a two-word root and approximates the quotient. The
+  regression checks both signs, the nearest input and the edges of the
+  polynomial interval.
+- **Upstream:** not reported.
+
+## scipy/xsf: `expi` loses precision when it switches to an asymptotic series
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `include/xsf/expint.h`
+  (real `expi`), and SciPy 1.16.3.
+- **Evidence:** the switch at `x > 40` evaluates DLMF 6.12.2 with terms through
+  `20!/x^20`. At the first binary64 value above 40, the exact truncated expression is
+  about 168.38 ULP below the result, confirmed with mpmath and Arb. The measured error
+  reaches 202 ULP at `x = 0x1.4340000000001p+5`. For `x = 40.5`, SciPy 1.16.3 gives
+  `9831586535606302`, 104 representable steps below the rounded mpmath value
+  `9831586535606510`.
+- **Here:** for `x > 40` the binary64 path interpolates `x exp(-x) Ei(x)` as a
+  polynomial in `1/x`. `tests/expi_f64.rs` checks the switch and overflow boundary
+  against mpmath. `tests/reference.rs` uses a local SciPy parity allowance only
+  for `Ei(40.5)`.
+- **Upstream:** not reported.
+
+## scipy/xsf: `expn(n, x)` for `n > 50` is wrong at and next to `x = n/2`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`,
+  `detail::expn_large_n`; SciPy 1.16.3 (`scipy.special.expn`).
+- **Evidence:** the loop over the terms `fac A_k(lambda)`, `lambda = x/n`, stops at the first term
+  with `abs(term) < MACHEP * abs(res)`. `A_2(lambda) = 1 - 2 lambda` is zero at `lambda = 1/2`, so
+  the `k = 2` term is 0 (and tiny within a few ulp of it) and the loop ends before the real
+  terms. Against the integral `E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du` (mpmath quadrature
+  at two precisions): relative error 9.8e-7 at `expn(51, 25.5)`, 6.0e-7 at `(60, 30)`, 1.3e-7 at
+  `(100, 50)`, 1.6e-8 at `(200, 100)`, 1.0e-9 at `(500, 250)`; SciPy 1.16.3 gives
+  `expn(60, 30) = 1.047437632726143e-15`, the true value is `1.047437003735745e-15`, and it is also
+  wrong at `nextafter(30, +-inf)`. The window is narrow: `(60, 29.94)` and `(60, 30.06)` are fine.
+- **Impact:** about `1e-6` relative error for `n` around 50 to 100 in a window of a few ulp of
+  `x = n/2`, smaller for larger `n`; no xsref row is in it.
+- **Upstream:** not reported.
+- **Here:** `xsf/expn.rs` stops after two consecutive small terms (one more term is added at
+  most; the xsref `expn` tables, 1,710 rows, and the random rows pass unchanged, so nothing else
+  on the large-`n` path moved). The reference rows at `lambda = 1/2` and its two neighbours for
+  `n = 51, 60, 100, 200, 500` are checked against mpmath for both types; the SciPy parity check
+  skips `abs(x/n - 1/2) < 1e-9` for `n > 50` (`scipy_comparable` in `tests/reference.rs`).
+
+## scipy/xsf: the rounded exponent in `expn` loses precision for large orders
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`,
+  `detail::expn_large_n`. The large-order expansion evaluates `exp(-(x / n) * n)` in
+  its ordinary range. In DLMF 8.20(ii), the factor is `exp(-x)`.
+- **Evidence:** for `n = 200` and `x = 0x1.b5d9dbc709b60p+8`, reconstructing the exponent
+  shifts it by `-2^-44`. The old Rust port returns `1.0945015694946423e-193`, 513 binary64
+  steps from `1.0945015694947047e-193` (rounded mpmath quadrature, cross-checked with Arb).
+- **Here:** `xsf/expn.rs` evaluates `exp(-x)` directly. `tests/expn_f64.rs` checks the
+  reproducer, the order switch, neighbours of `x = n/2` and underflow against
+  `scripts/gen_expn_f64.py`'s quadrature. The mpmath comparison in `tests/reference.rs`
+  uses the ordinary `2e-15` relative bound for the large-order rows again.
+- **Upstream:** not reported.
+
+## scipy/xsf: the forward continued fraction in `expn` accumulates rounding error
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`, and
+  SciPy 1.16.3.
+- **Evidence:** at `(n, x) = (2, 0x1.2037a46a10f40p+0)` and
+  `(5, 0x1.38abd0ae38370p+0)`, xsf, SciPy and the Rust port return the same
+  value, 20 representable steps below Arb's rounded reference. Evaluating
+  the same final convergent at 192-bit precision reduces those errors to
+  0.87 and 0.13 binary64 ULP in magnitude against the unrounded reference.
+- **Here:** for `2 <= n <= 50` and `x > 1`, `xsf/expn.rs` evaluates the
+  contracted fraction backward with a fixed depth (96 terms near `x = 1` at
+  low orders, 5 beyond `x = 400`) and returns `exp(-x) / f` in one division.
+  Arb: at most 3 ULP (xsf: 20) on 256,459 points, subnormal results within
+  1 ULP; `tests/expn_f64.rs` checks the depth boundaries against quadrature.
+- **Upstream:** not reported.
+
+## scipy/xsf: the power series of `expn` loses up to 20 ULP for `x <= 1`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/expn.h`, and
+  SciPy 1.16.3, for `2 <= n <= 50` and `0 < x <= 1`.
+- **Evidence:** the kernel sums the power series of DLMF 8.19.8 forward in binary64. The
+  series alternates and, for small `n`, cancels against `(-x)^(n-1) / (n-1)! (psi(n) - ln x)`;
+  the sum of the absolute terms reaches 3.85 times the value (`n = 2`, next to `x = 1`).
+  Against Arb on about 18,500 dense inputs per order the error reaches 20 ULP at `n = 2` and
+  `3`, 18 at `n = 4` and 5 to 9 at the other orders up to 50, the worst next to `x = 1`
+  (`E_2(0.7418979293761376)` is 17 ULP off). With the summation done exactly 2 to 7 ULP remain,
+  from the rounding of the leading terms. SciPy 1.16.3 returns the same bits as the port before
+  the fix on 28,000 inputs of `(0, 1]` (`n` = 2, 3, 4, 5, 10, 20, 50). Boost.Math, which
+  promotes to long double, stays within 0.58 ULP at `n = 2`, `3`.
+- **Here:** `xsf/expn.rs` (`expn_series`) evaluates the series as one polynomial in `-x` by
+  Horner's rule, with its coefficients from tables of `1/k!`, `1/m` and `psi(n)` in two words
+  (`scripts/gen_expn_f64.py`, no division), the number of terms by the binade of `x`, and the
+  last four, two or one steps in two words on `[1/2, 1]`, `[1/4, 1/2)` and `[1/8, 1/4)`.
+  Against Arb every order from 2 to 50 is within 2 ULP (1 on all but two of them), and the
+  campaign grids within 1; it is also 1.2 to 9 times faster except on `[1/2, 1]` at `n = 2`
+  and `3` (1.00 to 1.02 times the time). `tests/expn_f64.rs` checks 460 inputs against
+  quadrature.
+- **Upstream:** not reported.
+
+## mpmath 1.3.0: `expint(n, x)` is not reliable for large `n x`
+
+- **Affects:** mpmath 1.3.0, `mpmath.expint(n, x)` (integer `n`).
+- **Evidence:** `mp.expint(200, 400)` returns `-1.98e-132` at 300 bits and `-5.99e-162` at 400 bits;
+  the value is `3.19e-177` (a negative result for a positive integrand). The reviewer also found
+  `expint(60, 216.94...)` off by about 6e-29.
+- **Impact:** a reference value that the two-precision check of `stable()` can pass or reject
+  depending on the precisions. Every committed row of `expn.csv` and of the xsref `expn` tables
+  with `n >= 2` and a value above `1e-290` (1,443 rows) was cross-checked against the integral
+  `E_n(x) = e^-x int_0^inf e^(-x u) (1 + u)^-n du` (`mp.quad`, breakpoints `0, 1/s, 4/s, ..., inf`
+  with `s = x + n`, at 260 and 340 bits that agree to 2^-120): all agree to 2^-100.
+- **Upstream:** not reported.
+- **Here:** `gen_specials_reference.py` and `import_xsref.py` evaluate `E_n` for `n >= 2` by that
+  integral. The xsref rows did not change.
+
 ## scipy/xsf: Cephes `erfinv` loses accuracy for small `abs(y)` and next to `±1`
 
 - **Affects:** xsf `31177fd9` (`include/xsf/cephes/erfinv.h`), `xsf::cephes::erfinv`. SciPy's
@@ -1007,6 +1278,38 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** the SciPy parity check skips `abs(x) >= 10` for `j0`, `j1`, `y0`, `y1`,
   `abs(x) >= 709` for `i0`, `i1` and `x > 300` for `yn` (`scipy_comparable`); the rows are checked
   against mpmath.
+
+## scipy/xsf: `expi` loses up to 17 ULP on its power series, `0 < x <= 40`
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `include/xsf/expint.h`
+  (real `expi`), and SciPy 1.16.3 (the same bits).
+- **Evidence:** for `0 < x <= 40` the kernel sums DLMF 6.6.1 forward in binary64, up to 100
+  terms, and adds `γ + ln x`. Against Arb (tenferro-sci-benchmark, 2026-12-02, 60,000 uniform
+  inputs of `[1/2, 40]`) the error reaches 17 ULP (at `x = 25.17`; 5 ULP at `x = 8 ± 1 ulp`).
+  Next to the zero at 0.3725 the cancellation against `γ + ln x` costs far more (15,929 ULP at
+  `x = 0x1.7d7437d7653c7p-2`; see also the entry on the spurious zero above).
+- **Here:** the `f64` kernel evaluates fixed-degree polynomials on `(0, 40)`
+  (`xsf/expint.rs`), within 2 ULP; `tests/expi_f64.rs` (`positive_ei_below_40_within_2_ulp`).
+- **Upstream:** not reported.
+
+## scipy/xsf: the real `lambertw` is up to 24 ulp off, and Cephes `spence` up to 21 ulp
+
+- **Affects:** xsf `31177fd9` (`include/xsf/lambertw.h`, the real `lambertw(double, long,
+  double)`; `include/xsf/cephes/spence.h`) and SciPy 1.16.3, which call them.
+- **Evidence** (Arb at 384 bits, python-flint 0.9.0; tenferro-sci-benchmark
+  `extern/diagnostics/audit-fix-lambertw-spence-10-20261202`, 2026-12-02): `W_0` is up to
+  19.2 ulp off on 34,814 points (24 next to `|z| = 0.055`, where the series meets Fukushima's
+  rationals; 9.5 on `[-0.3, 100]`), `W_-1` up to 5.6 ulp; `spence` up to 19.6 ulp next to its
+  switches at `x = 1/2` and `x = 2` (the reflection and inversion formulas add terms of opposite
+  sign there). The rationals themselves are within about 1.3 ulp of `W` in exact arithmetic
+  (with the binary64 coefficients); evaluating them as a quotient of two degree-7 polynomials
+  adds 2 to 3.5 ulp, and the variable `sqrt(z + 1/e)` carries the rounding of `z + 1/e` into
+  `W_0` with a factor of up to 15 next to `z = 0`.
+- **Upstream:** not reported.
+- **Here:** `xsf/lambertw.rs` takes generated tables (`scripts/gen_lambertw_kernel_f64.py`) below
+  `z = 2^20` and a Newton step from xsf's value above, within 2 ulp (Arb: 0.73
+  for `W_0`, 1.15 for `W_-1`); `xsf/spence.rs` is written from DLMF 25.12 and is within 1.92
+  ulp (`tests/lambertw_spence_f64.rs`).
 
 ## scipy: after `ABNORMAL` (a failed line search), `L-BFGS-B` returns `fun` of the last trial point, not of `x`
 
