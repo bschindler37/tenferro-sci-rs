@@ -760,8 +760,8 @@ cases:
   which overwrites both: dead code with no effect on the result.
 - **Impact:** xsf's own xsref test would fail at that row with `adjust_tolerance(0) = 8.9e-16`.
 - **Upstream:** not reported.
-- **Here:** `tests/xsref.rs` allows 2e-15 for that one row on every platform (`XSF_KNOWN_ROWS`);
-  `xsf/sici.rs` drops the dead computation.
+- **Here:** the fifth-round DLMF-based `lambertw` kernel now matches the xsref value for that row,
+  so `tests/xsref.rs` needs no special allowance; `xsf/sici.rs` drops the dead computation.
 
 ## scipy/xsf: `Ci` and `Chi` are accurate only in absolute terms near their small zeros, and `Ci` loses its sign next to its second
 

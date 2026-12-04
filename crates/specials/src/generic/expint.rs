@@ -244,13 +244,24 @@ pub(crate) fn scaled_exp1<T: Real>(x: T) -> T {
 /// `ψ(n)` for an integer `n >= 1`: `-γ + H_{n-1}`.
 fn psi_int<T: Real>(n: i64) -> T {
     if n > 200 {
-        return super::digamma::digamma(k::<T>(n as f64));
+        return super::digamma::digamma(from_i64(n));
     }
     let mut h = T::zero();
     for i in 1..n {
         h = h + k::<T>(i as f64).recip();
     }
     h - euler::<T>()
+}
+
+/// Converts an integer to the two-word scalar without discarding low bits above `2^53`.
+#[inline]
+fn from_i64<T: Real>(n: i64) -> T {
+    if n.unsigned_abs() <= (1_u64 << 53) {
+        return k::<T>(n as f64);
+    }
+    let hi = n as f64;
+    let lo = (i128::from(n) - hi as i128) as f64;
+    T::from_dd(hi, lo)
 }
 
 /// `E_n(x)` for an integer `n`.
@@ -266,7 +277,7 @@ pub(crate) fn expn<T: Real>(n: i64, x: T) -> T {
         return if n < 2 {
             T::infinity()
         } else {
-            k::<T>(n as f64 - 1.0).recip()
+            from_i64::<T>(n - 1).recip()
         };
     }
     if n == 0 {
@@ -281,13 +292,13 @@ pub(crate) fn expn<T: Real>(n: i64, x: T) -> T {
         return exp1(x);
     }
     if xf > 1.0 {
-        return exp_neg_over(x, en_cf_denominator(k::<T>(n as f64), x));
+        return exp_neg_over(x, en_cf_denominator(from_i64(n), x));
     }
     // DLMF 8.19.8 with m = n - 1:
     // E_n = (-x)^m/m! (ψ(n) - ln x) - Σ_{j != m} (-x)^j / (j! (j - m)).
     let eps = T::epsilon();
     let m = n - 1;
-    let thresh = eps / k::<T>(4.0 * (n as f64 + 1.0));
+    let thresh = eps / (k::<T>(4.0) * (from_i64::<T>(n) + T::one()));
     let mut p = T::zero();
     let mut q = T::one(); // (-x)^j / j!
     let mut s = T::zero();
@@ -298,7 +309,7 @@ pub(crate) fn expn<T: Real>(n: i64, x: T) -> T {
         if j == m {
             p = q;
         } else {
-            s = s + q / k::<T>((j - m) as f64);
+            s = s + q / from_i64(j - m);
         }
         // For j < m the term j = m lies beyond the end of the series (the terms
         // decrease for x <= 1), so p, which is below `thresh`, is dropped.

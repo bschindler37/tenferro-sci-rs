@@ -177,13 +177,16 @@ pub(crate) fn lambertw<T: Real>(x: T, k_branch: i64) -> T {
     if d < T::zero() {
         return T::nan();
     }
-    // p^2 = 2 e (x + 1/e)
-    let p2 = k::<T>(2.0) * T::E() * d;
     let seed = xsf::lambertw::lambertw_real(x.approx_f64(), k_branch);
-    if p2.approx_f64() <= 0.25 {
-        let p = p2.sqrt();
-        let v0 = if seed.is_finite() { seed + 1.0 } else { 0.0 };
-        return from_branch_point(if k_branch == 0 { p } else { -p }, v0);
+    // p^2 = 2 e (x + 1/e). This is only needed near the branch point; for large positive
+    // `x`, forming the product first would overflow the Df64 intermediate.
+    if d < k::<T>(0.1) {
+        let p2 = k::<T>(2.0) * T::E() * d;
+        if p2.approx_f64() <= 0.25 {
+            let p = p2.sqrt();
+            let v0 = if seed.is_finite() { seed + 1.0 } else { 0.0 };
+            return from_branch_point(if k_branch == 0 { p } else { -p }, v0);
+        }
     }
     let w = k::<T>(seed);
     if k_branch == 0 {

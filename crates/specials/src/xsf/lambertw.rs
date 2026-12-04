@@ -509,8 +509,9 @@ fn quarter_row(table: &[[f64; 15]], first: i32, v: f64) -> f64 {
     let b = v.to_bits();
     let row = &table[((b & !SIGN) >> 50) as usize - ((1023 + first) * 4) as usize];
     let s = v - f64::from_bits((b & !LOW) | (1 << 49));
-    let (hi, lo, p) = (row[0], row[1], row[2..].try_into().unwrap());
-    hi + (lo + s * estrin13(p, s))
+    let &[hi, lo, p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12] = row;
+    let p = [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12];
+    hi + (lo + s * estrin13(&p, s))
 }
 
 /// `W_k(z)` for real `z` and `k = 0` or `-1`: NaN for `z` below `-1/e` (the `f64` `Z0`), NaN,

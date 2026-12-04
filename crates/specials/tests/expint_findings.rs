@@ -641,6 +641,33 @@ fn df64_matches_arb_at_the_benchmark_findings() {
     );
 }
 
+/// High integer orders expose low bits lost by an `i64 as f64` conversion. For positive `x`,
+/// the committed mpmath references use the exact log-variable integral; at these orders its
+/// leading scale `exp(-x)/(n - 1 + x)` differs from the full result by less than 1e-31.
+#[cfg(feature = "xprec")]
+#[test]
+fn df64_expn_preserves_large_integer_orders() {
+    for row in include_str!("data/expn_large_n_df64.csv").lines() {
+        if row.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<_> = row.split(',').collect();
+        let n = fields[0].parse::<i64>().unwrap();
+        let x = f64::from_bits(u64::from_str_radix(fields[1], 16).unwrap());
+        let hi = f64::from_bits(u64::from_str_radix(fields[2], 16).unwrap());
+        let lo = f64::from_bits(u64::from_str_radix(fields[3], 16).unwrap());
+        let got = specials::expn(n, Df64::from(x));
+        let want = Df64::new_full(hi, lo);
+        let relative_error = ((got - want) / want).abs().hi();
+        assert!(
+            relative_error <= 1e-29,
+            "expn({n}, {x}) = ({:e}, {:e}), want ({hi:e}, {lo:e}), relative error {relative_error:e}",
+            got.hi(),
+            got.lo()
+        );
+    }
+}
+
 /// `spence(+inf)`: `Li_2(1 - x) -> -inf`. `Df64` returns the limit; the `f64` kernel is xsf's,
 /// which returns NaN.
 #[test]

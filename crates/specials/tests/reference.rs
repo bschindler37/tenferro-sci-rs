@@ -166,7 +166,7 @@ const TOL_BESSEL: [(&str, f64, f64, f64, f64); 14] = [
 /// The measured worst errors are in the mapping table of `lib.rs`.
 const TOL_EXPINT: [(&str, f64, f64, f64, f64); 10] = [
     ("exp1", 2e-15, 1e-15, 1e-29, 0.0),
-    ("expi", 5e-14, 1e-15, 1e-29, 0.05),
+    ("expi", 2e-15, 1e-15, 1e-29, 0.05),
     ("scaled_exp1", 2e-15, 1e-15, 1e-29, 0.0),
     ("expn", 2e-15, 1e-15, 1e-29, 0.0),
     ("sici_si", 1e-15, 1e-15, 1e-30, 0.0),
