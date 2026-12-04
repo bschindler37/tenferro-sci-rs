@@ -127,8 +127,8 @@ The `f64` kernels in `src/xsf/` are ported from SciPy's
 `31177fd9a458539cf05c04d215341245d0245e53` (so stated in `src/xsf/mod.rs`);
 each file names the xsf header it is ported from. The lineage below is
 what the license files in the crate state about themselves and what the
-module headers say; **the per-function algorithm origins are not yet
-mapped** (see below the table).
+module headers say. Algorithm origins verified for these families are listed
+below; remaining routine-level origins are not yet mapped (see below the table).
 
 Each license file lists the source files it applies to, as the file itself says.
 
