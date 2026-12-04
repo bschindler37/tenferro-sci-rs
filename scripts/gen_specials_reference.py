@@ -19,6 +19,9 @@ Outputs (committed; regenerating them is a separate commit):
 * crates/specials/tests/data/elementary_special_values.csv  -- the same for the
   elementary helpers of #19 (`uv run scripts/gen_specials_reference.py elementary`
   writes only those and their reference files)
+* crates/specials/tests/data/<bessel function>.csv  -- the Bessel functions of integer
+  order (#12; `uv run scripts/gen_specials_reference.py bessel` writes only those and
+  their rows of special_values.csv)
 * crates/specials/tests/data/kelvin_special_values.csv  -- the same for the
   Kelvin functions of #66 (`uv run scripts/gen_specials_reference.py kelvin`
   writes those and their reference files, `kelvin_special` only the former)
@@ -1951,6 +1954,173 @@ def write_ortho_special_values():
 
 
 # --------------------------------------------------------------------------
+# Bessel functions of integer order (#12): j0, j1, y0, y1, i0, i0e, i1, i1e,
+# k0, k0e, k1, k1e, kn, yn. The reference values are mpmath's `besselj`,
+# `bessely`, `besseli` and `besselk` under stable() (the scaled forms multiply
+# by exp(+-x)). The points cover both sides of every switch of the
+# double-double algorithms (|x| = 2 for the series of J and Y, x = 1 for K,
+# |x| = 40 for the asymptotic expansions), the zeros of J_0, J_1, Y_0 and Y_1
+# (where the accuracy is absolute), arguments with a low word, huge arguments
+# for the exact phase reduction, the overflow and underflow thresholds, and
+# fixed-seed random double-double arguments. The random draws use their own
+# generator, so regenerating does not change any other file.
+# --------------------------------------------------------------------------
+
+RNGB = random.Random(20261203)
+
+
+def rndb(lo, hi, log=False):
+    """A random double-double in [lo, hi] (log-uniform if log) with a random low word."""
+    if log:
+        u = mp.exp(mp.log(lo) + (mp.log(hi) - mp.log(lo)) * mp.mpf(RNGB.random()))
+    else:
+        u = mp.mpf(lo) + (mp.mpf(hi) - mp.mpf(lo)) * mp.mpf(RNGB.random())
+    return ("dd", u * (1 + mp.mpf(RNGB.random()) * mp.mpf(2) ** -60))
+
+
+NB_RAND = 40
+
+
+def _zeros(kind, order, ks):
+    """Points next to the ks-th zeros of J_order ('j') or Y_order ('y'): the rounded zero and
+    double-doubles 1e-20 and 1e-30 on both sides of it."""
+    out = []
+    for kk in ks:
+        z = mp.besseljzero(order, kk) if kind == "j" else mp.besselyzero(order, kk)
+        out.append(float(z))
+        out += [("dd", z + s * d) for d in (mp.mpf("1e-20"), mp.mpf("1e-30")) for s in (1, -1)]
+    return out
+
+
+BX_COMMON = [
+    1e-300, 1e-100, 1e-20, 1e-8, 1e-5, 0.01, 0.1, 0.5, 1.0, 1.5, 1.9, 2.0, 2.1, 2.5, 3.0, 3.9,
+    5.0, 7.7, 10.0, 12.5, 15.0, 20.5, 30.0, 39.9, 40.0, 40.1, 41.0, 50.0, 75.5, 100.0,
+    1000.0, 10000.5, 123456.789, 1e8, 1e10, 1e15, 1e22, 1e100, 1e300, 1.7e308,
+    THIRD, PI, TENE, ("dd", mp.mpf(10) ** 22 + mp.mpf(1) / 3), ("dd", mp.mpf(10) ** 10 + mp.mpf(1) / 7),
+]
+BX_AROUND = (
+    [p for t in (1.0, 2.0, 40.0) for p in around(t)]
+    + [("dd", mp.mpf(2) + mp.mpf(2) ** -90), ("dd", mp.mpf(2) - mp.mpf(2) ** -90)]
+    + [("dd", mp.mpf(40) + mp.mpf(2) ** -80), ("dd", mp.mpf(40) - mp.mpf(2) ** -80)]
+)
+BX_RAND = (
+    [rndb(1e-8, 45, log=True) for _ in range(NB_RAND)]
+    + [rndb(0.01, 45) for _ in range(NB_RAND)]
+    + [rndb(45, 1e6, log=True) for _ in range(NB_RAND // 2)]
+)
+BX_NEG = [-0.3, -2.5, -41.0, -1e5, ("dd", -mp.mpf(7) / 3)]
+
+BJ0_X = BX_COMMON + BX_AROUND + BX_RAND + BX_NEG + _zeros("j", 0, (1, 2, 5, 12)) + _zeros("j", 0, (40, 300))
+BJ1_X = BX_COMMON + BX_AROUND + BX_RAND + BX_NEG + _zeros("j", 1, (1, 2, 5, 12)) + _zeros("j", 1, (40, 300))
+BY0_X = BX_COMMON + BX_AROUND + BX_RAND + _zeros("y", 0, (1, 2, 5, 12)) + _zeros("y", 0, (40, 300))
+BY1_X = BX_COMMON + BX_AROUND + BX_RAND + _zeros("y", 1, (1, 2, 5, 12)) + _zeros("y", 1, (40, 300))
+
+BI_X = (
+    [1e-300, 1e-20, 1e-5, 0.1, 0.5, 1.0, 2.0, 5.0, 8.0, 8.5, 10.0, 20.5, 30.0, 39.9, 40.0, 40.1, 50.0, 100.0,
+     300.5, 700.0, 709.7, 710.5, 713.0, 713.9, 714.1, 750.0, 1e3, 1e5, -0.5, -3.0, -40.5, -100.0, -713.0,
+     THIRD, PI, TENE, MSEVENTH]
+    + around(40.0)
+    + around(8.0)
+    + [rndb(1e-8, 45, log=True) for _ in range(NB_RAND)]
+    + [rndb(0.01, 45) for _ in range(NB_RAND)]
+    + [rndb(45, 700) for _ in range(NB_RAND // 2)]
+)
+BI_X_E = BI_X + [1e10, 1e100, 1e300, 1.7e308, -1e5, -1e300]
+BK_X = (
+    [1e-300, 1e-100, 1e-20, 1e-8, 1e-5, 0.01, 0.1, 0.5, 0.9, 1.0, 1.1, 1.5, 2.0, 3.0, 5.0, 8.0, 10.0, 15.0,
+     20.5, 30.0, 39.9, 40.0, 40.1, 50.0, 75.5, 100.0, 300.0, 600.0, 700.0, 709.7, 710.5, 740.0, 745.0, 750.0,
+     760.0, 800.0, 1e3, 1e5, THIRD, PI, TENE]
+    + around(1.0)
+    + around(40.0)
+    + [rndb(1e-8, 45, log=True) for _ in range(NB_RAND)]
+    + [rndb(0.01, 45) for _ in range(NB_RAND)]
+    + [rndb(45, 700) for _ in range(NB_RAND // 2)]
+)
+BK_X_E = BK_X + [1e10, 1e100, 1e300, 1.7e308]
+
+BN_NS = [2, 3, 5, 10, 31, 32, 50, 100]
+BN_XS = [0.01, 0.1, 0.5, 1.0, 1.9, 2.0, 2.1, 5.0, 9.5, 9.6, 12.0, 30.0, 39.9, 40.1, 50.0, 100.0, 300.0, 700.0, 710.0, 1e4]
+
+
+def _nx_points(extra):
+    pts = [(float(n_), x_) for n_ in BN_NS for x_ in BN_XS[::2]]
+    pts += [(float(n_), x_) for n_ in (2, 7, 31, 32, 64) for x_ in BN_XS[1::2]]
+    pts += [(-3.0, 2.5), (-32.0, 40.5), (0.0, 1.0), (1.0, 3.5), (-1.0, 0.7), (200.0, 150.0), (200.0, 1e4)]
+    pts += [(float(n_), rndb(0.01, 60, log=True)) for n_ in (2, 4, 9, 20, 31, 32, 45, 77) for _ in range(3)]
+    pts += [(float(n_), 1e-3) for n_ in (2, 3, 40)]  # n = 40 overflows
+    return pts + extra
+
+
+BKN_NX = _nx_points([])
+BYN_NX = _nx_points([(500.0, 1e3)])
+
+
+def _mp_besselj(order):
+    return lambda x: mp.besselj(order, x)
+
+
+def _mp_bessely(order):
+    return lambda x: mp.bessely(order, x) if x > 0 else None
+
+
+def _mp_besseli(order, scaled):
+    return lambda x: mp.besseli(order, x) * (mp.exp(-abs(x)) if scaled else 1)
+
+
+def _mp_besselk(order, scaled):
+    return lambda x: (mp.besselk(order, x) * (mp.exp(x) if scaled else 1)) if x > 0 else None
+
+
+def _sc_nx(f):
+    return lambda n, x: f(int(n), x)
+
+
+BESSEL = {
+    "j0": (1, BJ0_X, _mp_besselj(0), sc.j0),
+    "j1": (1, BJ1_X, _mp_besselj(1), sc.j1),
+    "y0": (1, BY0_X, _mp_bessely(0), sc.y0),
+    "y1": (1, BY1_X, _mp_bessely(1), sc.y1),
+    "i0": (1, BI_X, _mp_besseli(0, False), sc.i0),
+    "i0e": (1, BI_X_E, _mp_besseli(0, True), sc.i0e),
+    "i1": (1, BI_X, _mp_besseli(1, False), sc.i1),
+    "i1e": (1, BI_X_E, _mp_besseli(1, True), sc.i1e),
+    "k0": (1, BK_X, _mp_besselk(0, False), sc.k0),
+    "k0e": (1, BK_X_E, _mp_besselk(0, True), sc.k0e),
+    "k1": (1, BK_X, _mp_besselk(1, False), sc.k1),
+    "k1e": (1, BK_X_E, _mp_besselk(1, True), sc.k1e),
+    "kn": (2, BKN_NX, lambda n, x: mp.besselk(int(n), x) if x > 0 else None, _sc_nx(sc.kn)),
+    "yn": (2, BYN_NX, lambda n, x: mp.bessely(int(n), x) if x > 0 else None, _sc_nx(sc.yn)),
+}
+FUNCS.update(BESSEL)
+
+# SciPy's non-finite and zero results (with the sign of zero) of the Bessel functions.
+SPECIAL += [
+    ("j0", sc.j0, [(INF,), (-INF,), (NAN,)]),
+    ("j1", sc.j1, [(INF,), (-INF,), (NAN,), (0.0,), (-0.0,)]),
+    ("y0", sc.y0, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,)]),
+    ("y1", sc.y1, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,)]),
+    ("i0", sc.i0, [(INF,), (-INF,), (NAN,), (714.0,), (-714.0,), (1e5,), (1e300,)]),
+    ("i0e", sc.i0e, [(INF,), (-INF,), (NAN,)]),
+    ("i1", sc.i1, [(INF,), (-INF,), (NAN,), (0.0,), (-0.0,), (714.0,), (-714.0,), (1e300,), (-1e300,)]),
+    ("i1e", sc.i1e, [(INF,), (-INF,), (NAN,), (0.0,), (-0.0,)]),
+    ("k0", sc.k0, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,), (1000.0,), (1e300,)]),
+    ("k0e", sc.k0e, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,)]),
+    ("k1", sc.k1, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,), (1000.0,), (1e300,)]),
+    ("k1e", sc.k1e, [(0.0,), (-0.0,), (-1.0,), (-INF,), (INF,), (NAN,)]),
+    (
+        "kn",
+        _sc_nx(sc.kn),
+        [(2.0, 0.0), (2.0, -0.0), (2.0, -1.0), (2.0, INF), (5.0, NAN), (40.0, 1e5), (-3.0, 0.0), (0.0, 0.0),
+         (1.0, 0.0), (0.0, -1.0), (40.0, 0.0), (40.0, -2.0), (0.0, INF), (-1.0, INF), (50.0, 1e-300), (3.0, 1e3)],
+    ),
+    (
+        "yn",
+        _sc_nx(sc.yn),
+        [(3.0, 0.0), (3.0, -0.0), (-3.0, 0.0), (2.0, -1.0), (3.0, INF), (3.0, NAN), (2000.0, 1.0), (0.0, 0.0),
+         (1.0, 0.0), (-1.0, 0.0), (-2.0, 0.0), (0.0, -1.0), (0.0, INF), (-1.0, -1.0), (200.0, 1e-3)],
+    ),
+]
+BESSEL_NAMES = list(BESSEL)
 # Error-function family (#9): points for the double-double algorithms of
 # `generic/erf.rs` (both sides of every switch, the overflow and underflow
 # edges, fixed-seed random double-double arguments) and SciPy's exact results.
@@ -2713,6 +2883,13 @@ if __name__ == "__main__":
         raise SystemExit(0)
     if only == ["tables"]:
         write_tables()
+        raise SystemExit(0)
+    if only == ["bessel_special"]:
+        write_special_values(BESSEL_NAMES)
+        raise SystemExit(0)
+    if only == ["bessel"]:
+        write_reference(BESSEL_NAMES)
+        write_special_values(BESSEL_NAMES)
         raise SystemExit(0)
     write_reference(only)
     if not only or any(n not in INCOMPLETE_GAMMA for n in only):

@@ -344,6 +344,23 @@ cases:
   previously did so only below `f64::MIN_POSITIVE`).
   `tests/elementary.rs::df64::xprec_defects_are_handled` checks them.
 
+## xprec: `Df64::sin` and `cos` are wrong beyond about 3.4e9 and panic from about 9.6e14
+
+- **Affects:** xprec 0.2.3 and 0.2.4 (`src/circular.rs`, unchanged between them).
+- **Cause:** `reduce_mod_pi2` takes `n = round(x.hi * 2/π)` with `2/π` in one `f64` and the
+  sector as `n as i32`: the sector saturates for `n > 2^31` (`x > 3.37e9`), and from about
+  `2^49` the rounding of `x.hi * 2/π` leaves a remainder above `π/4`, which the kernels'
+  `assert!(x.hi.abs() <= 0.7854)` (`circular.rs:78`, `:111`) turns into a panic.
+- **Evidence** (Arb, python-flint 0.9.0): `Df64::from(4e9).sin()` is `-0.7392870259917508`,
+  `sin(4e9) = +0.7392870259917508`; `Df64::from(1e14).sin()` is `-0.97783`, `sin(1e14) =
+  -0.20941`; `Df64::from(9.6e14).sin()` and every `m 2^k >= 9.57e14` panic. Found through
+  `specials::sici` (tenferro-sci-benchmark, 2026-11-28), which evaluated `sin` of the low word of
+  `x` beyond `2^50` and panicked for `x` from about `8e29`.
+- **Upstream:** not reported.
+- **Here:** `generic/reduce.rs` reduces modulo `2π` exactly (Payne–Hanek) before any `Df64`
+  `sin` or `cos` of a large argument: the phase of Hankel's expansions of `J` and `Y`, and the
+  trigonometric integrals of tenferro-sci-rs#10.
+
 ## xprec: `Df64::sqrt` loses digits below about 1e-292
 
 - **Affects:** xprec 0.2.3.
@@ -762,6 +779,234 @@ The `scipy` column of the reference files is SciPy's value, and the parity compa
 - **Here:** `crates/minimize/src/linesearch/dcstep.rs` uses the strict `<` of the paper and the
   Fortran. A run that hits the tie would take the averaged step here and the cubic step in
   SciPy; the evaluation counts of such a run could differ by that one step.
+
+## scipy/xsf: `cephes::kn` is inaccurate above `x = 2` and returns `+inf` for every `|n| > 31`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/kn.h`). `scipy.special.kn` does not call it
+  (it calls the real-order `cyl_bessel_k`), and xsf has no test or xsref table for it.
+- **Evidence** (mpmath 1.3.0, xsf port run locally; `tests/data/kn.csv`): relative error 3e-13 at
+  `kn(2, 5)`, 4e-10 at `kn(2, 9.6)`, 3e-12 at `kn(2, 12)` (its asymptotic expansion, used from
+  9.55, converges to 1.4e-17 only for `x > 18.4`, as its own comment says). `kn(32, 100)` is `+inf`
+  where `K_32(100) = 7.29e-43` (`n > kn_MAXFAC = 31` is tested before `x`).
+- **Upstream:** not reported.
+- **Here:** `kn` keeps xsf's power series for `x <= 2` and `|n| <= 31` and otherwise runs the stable
+  upward recurrence from the scaled `k0e`, `k1e`. The recurrence carries a binary exponent (both
+  terms are scaled by `2^-512` where `exp(x) K_j(x)` would overflow) and applies `exp(-x)` at the
+  end as `2^-q exp(-r)`, so it is `+inf` only where `K_n(x)` overflows: before
+  tenferro-sci-benchmark found it (2026-11-28), `kn(1000, 527.5077850690734)` was `+inf` where
+  `K_1000 = 6.7655e113` (Arb). Its relative error grows linearly in `n`. The first statement
+  of it (73 ulp at `n = 100`, 559 at `n = 1000`, "up to 0.75 ulp per order"; `Df64` 3e-30 up to
+  `n = 200`, `1.5e-32 n` above) came from 1338 points and was exceeded on the sets of
+  tenferro-sci-benchmark (2026-11-29: 107 ulp at `n = 100`, 588 at 1000; `Df64` 275 units of
+  `2^-106` at `n = 100`, 527 at 200, 1111 at 500, 1678 at 1000). The bound is now
+  `1.25 n + 16` ulp and `(3.5 n + 40) 2^-106`, from an error analysis of the recurrence (the
+  documentation of `kn`) checked on a dense grid of `n` from 2 to 5000. The same check found
+  that where the rescaled value ended within `sqrt(2)` of `f64::MAX`, the final product with
+  `exp(-r)` overflowed (`n >= 1200`): `f64` read the bits of `inf` (`kn(2000, 1212.86)` was
+  `5.09e89` for `5.64e89`) and `Df64` returned `+inf`; the value is now quartered first. The
+  asymptotic expansion is not ported.
+- **Fourth round** (2026-12-02, f64): the linear growth came from `2/x`, rounded once and
+  multiplied in every step, so that its rounding entered every order with the same sign. xsf's
+  power series has the same defect through `zmn = (2/x)^n` (36 ulp at `n = 31`, campaign set W).
+  For `|n| >= 32`, `f64` `kn` now evaluates Debye's uniform expansion (DLMF 10.41.4, twelve terms,
+  `n eta` in two words) at a cost independent of `n`, within 4 ulp up to `n = 10^9` (Arb, dense
+  grid from 32 to 5000 and the campaign sets; 0.058 of the recurrence's time at `n = 1000`).
+  Below 32 the series multiplies `zmn` by `1 + n d`, `d` the relative error of `2/x` from Dekker's
+  exact product (`n >= 3`), and the recurrence rounds `2j/x` once per step: within `n/2 + 4` ulp
+  (15 at `n = 31`). `Df64` is unchanged.
+
+## scipy/xsf: `kn(2, x)` is `+inf` for `1.05e-154 < x < 1.49e-154`, where `K_2(x)` is finite
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/kn.h`); unchanged on xsf `main` `45447c5`
+  (2026-11-26).
+- **Cause:** the power series returns `+inf` once `zmn = (2/x)^n` exceeds `DBL_MAX`, assuming
+  `K_n(x) >= (2/x)^n`; for `n = 2`, `K_2(x) ≈ 2/x^2 = (2/x)^2 / 2`.
+- **Evidence** (Arb, python-flint 0.9.0, 320 bits; `tests/bessel_findings.rs`):
+  `kn(2, 1.1602455276349119e-154)` is `+inf`; `K_2 = 1.4856968056713816e308`.
+- **Upstream:** not reported.
+- **Here:** where the series reports an overflow, `kn` runs the recurrence of the entry above,
+  which returns `+inf` only for a genuine overflow. Elsewhere the series is xsf's bit for bit for
+  `n <= 2`; from `n = 3` it corrects `(2/x)^n` for the rounding of `2/x` (entry above).
+
+## scipy/xsf: `k0`, `k0e`, `k1`, `k1e`, `kn(0 or 1, x)` at odd subnormal `x`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/k0.h`, `k1.h`, `kn.h`); unchanged on xsf
+  `main` `45447c5`.
+- **Cause:** `log(0.5 * x)`: `0.5 * x` rounds where `x` is an odd multiple of `2^-1074`, and is
+  0 at `x = 2^-1074`.
+- **Evidence** (Arb, 320 bits; `tests/bessel_findings.rs`; found by tenferro-sci-benchmark,
+  2026-11-28): `k0(3 * 2^-1074)` is `743.1697090759197` against `743.4573911483716` (2.5e12 ulp),
+  `k0(2^-1074)` is `+inf` against `744.5560034370396`, `kn(0, 2^-1074)` and `k1`, `k1e`,
+  `kn(1, x)` at `2^-1074` are NaN (`-inf * I_1(x) = -inf * 0`) where `K_1 = +inf` (2.0e323).
+- **Upstream:** not reported.
+- **Here:** `ln(x/2)` is `ln x - ln 2` where `0.5 * x` is inexact (`xsf::k0::ln_half`); where it
+  is exact the result is xsf's bit for bit. The `Df64` series (`generic/bessel.rs`) had the same
+  defect in `ln(x/2)` (3.1e28 units of `2^-106` at `3 * 2^-1074`). Its first fix took
+  `ln x - ln 2` below `2^-1021` only, but a double-double also rounds its half where its low word
+  is an odd multiple of `2^-1074`, which a high word from `2^-1021` up can carry:
+  tenferro-sci-benchmark (2026-11-29) measured 1.27e13 units at `(2^-1021, 2^-1074)`, 2.0e11 at
+  `(2^-1015, 2^-1074)`, 6.2e6 at `(2^-1000, -2^-1074)` and 6.1e3 at `(2^-990, 3 * 2^-1074)` in
+  `K_0`, `K_0e`, `kn(0, .)`, `Y_0` and `yn(0, .)` (`tests/bessel_findings_2.rs`). It now tests
+  the halving itself (`h + h == x`, both words), as the `f64` kernel does: at most 1.11 units
+  (`K_0`) and 2.17 (`Y_0`) on 303 pairs with odd low words and high words in
+  `[2^-1021, 2^-960]`.
+
+## scipy/xsf: `y1(x)` is `-inf` for `3.54e-309 <= x < 5.56e-309`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/j1.h`, and `yn(±1, x)`); unchanged on xsf
+  `main` `45447c5`.
+- **Cause:** `FRAC_2_PI * (j1(x) * log(x) - 1/x)`: `1/x` overflows below `1/DBL_MAX`, while
+  `Y_1(x) ≈ -2/(π x)` is finite down to `3.5413150332597804e-309`.
+- **Evidence** (Arb, 320 bits): `y1(4e-309)` is `-inf`; `Y_1 = -1.5915494309189542e308`.
+- **Upstream:** not reported.
+- **Here:** `y1` returns `-(2/π)/x` where `1/x` is infinite (the other terms are below 1e-300);
+  above that range the result is xsf's bit for bit. `Y_0` and `yn(n >= 2, .)` are correct there
+  (`Y_2` overflows). The `Df64` `Y_1` had `f64` accuracy in the same range (the double-double
+  division of `2/π` by `x` overflows) and now scales the quotient by `2^600`.
+
+## scipy/xsf: `y0` and `y1` are accurate to only about 1e-15 on `[2.5, 5.5]`, and `y0` loses its sign next to its second zero
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, `cephes/j0.h` (`y0`) and
+  `cephes/j1.h` (`y1`), SciPy 1.16.3 (`scipy.special.y0`, `y1`), and the `f64` port before
+  the fix. For `x <= 5`, `y0` is the rational function `YP / YQ` plus `(2/pi) ln(x) J0(x)`
+  and `y1` is `x YP / YQ` plus `(2/pi) (J1(x) ln(x) - 1/x)`; Cephes designed `YP / YQ` for an
+  absolute error (its own figure for `y0` is 1.3e-15). Above 5 both use the asymptotic form,
+  which is accurate in absolute terms only, next to a zero.
+- **Evidence:** at `x = 3.957678419314858`, the binary64 input nearest the second zero of
+  `Y0`, xsf, SciPy and the port return `0.0`; mpmath and Arb round to
+  `-4.3331064642935194e-17`. Its neighbours have the wrong sign or up to 5.2e-16 of absolute
+  error. On `[2.5, 5.5]` the error of `y0` reaches 27 ULP of the amplitude `sqrt(2/(pi x))`
+  (8 on `[2.5, 3]`), against at most 1 for Boost.Math and 3 for Julia SpecialFunctions and GSL
+  (tenferro-sci-benchmark harness, 2026-12-01). `y1` keeps its sign, but reaches 20 amplitude
+  ULP on `[2.5, 5.5]` (`y1(4.764582118907585)` is 19 ULP off), and at
+  `x = 5.429681040794135`, the input nearest its second zero, SciPy and the port return
+  `9.979124475835567e-17` for `1.4165786380203692e-16`.
+- **Here:** `xsf/j0.rs` evaluates `y0` on `[2.5, 5.5]` as `d * (Y0(r + d) / d)` with a
+  two-word root `r` and a degree-21 polynomial in `d` (`scripts/gen_y0_f64.py`), and
+  `xsf/j1.rs` evaluates `y1` there as `(x - r1) d q(d)`, with `r1` the first zero, `d`
+  measured from the two-word second zero and `q` of degree 23 (`scripts/gen_y1_f64.py`); both
+  from DLMF 10.2.3 and 10.21. Against Arb, 247,753 inputs of the interval are within 2 ULP for
+  `y0` and 245,826 within 3 ULP for `y1`, all of the right sign; the campaign inputs outside
+  it return the same bits as before. `tests/y0_f64.rs` and `tests/y1_f64.rs` check the
+  second zeros, their neighbourhoods and the edges. The SciPy parity check of
+  `tests/reference.rs` skips `y0` within 1e-14 of its zero, where SciPy's absolute error
+  exceeds the value.
+- **Upstream:** not reported.
+
+## scipy/xsf: `j0`, `j1`, `y0` and `y1` lose relative accuracy next to larger zeros
+
+- **Affects:** xsf `31177fd9a458539cf05c04d215341245d0245e53`, SciPy 1.16.3, and the `f64` port
+  before this fix. The Cephes rational and asymptotic kernels are designed for absolute error;
+  their error becomes many orders of magnitude larger in ULP of the function near a zero.
+- **Evidence:** against Arb in the 2026-12-02 audit, the maximum relative error over the nearest
+  binary64 input and its three neighbours on either side of the first 11 zeros reached
+  `3.58e15`, `1.05e16`, `4.23e15` and `2.34e16` ULP for `j0`, `y0`, `j1` and `y1`; `y1` also had
+  one sign/class failure. On the same zero points, glibc and Julia SpecialFunctions reached
+  `4.50e14`, `5.92e15`, `1.10e15` and `5.56e15` ULP, respectively.
+- **Here:** independently generated DLMF 10.2.2-3, 10.18.4, 10.18.17-18 and 10.21 kernels use
+  two-word roots and local polynomials below `11 π`, then a modulus/phase expansion with exact
+  phase reduction up to `2^19`; Cephes remains beyond that point. The same zero sets now stay
+  within 1.2, 1.2, 1.5 and 1.8 relative ULP for the first 11, 11, 10 and 11 zeros. Across the
+  Arb campaign (56,868 points for order 0 and 56,356 for order 1), maximum amplitude-scaled
+  errors are 3.14, 2.96, 3.96 and 3.23 ULP, with no class or sign failures. The 1,732-row mpmath
+  fixture is checked by `tests/jy_f64.rs` and `scripts/gen_jy_f64.py`.
+- **Upstream:** not reported.
+
+## scipy/xsf: `yn(n, x)` is `-inf` above the overflow point of `Y_n`, where `Y_n(x)` is finite
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`); unchanged on xsf `main` `45447c5`.
+- **Cause:** the forward recurrence `an = r * anm1 / x - anm2` overflows before `Y_n` does. For
+  `x > 1` the product `r * anm1` overflows while the quotient by `x` is finite; for any `x` the
+  quotient can round to `-inf` while the difference with `anm2` does not (by up to a factor
+  `1 + x^2/(4 n^2)`).
+- **Evidence** (Arb, python-flint 0.9.0, the recurrence in ball arithmetic, checked against mpmath
+  1.3.0; `tests/bessel_findings_2.rs`; found by tenferro-sci-benchmark, 2026-11-29): `yn(200, 4.19)`
+  is `-inf` where `Y_200 = -7.438448904968949e307`, `yn(1000, 375.0)` is `-inf` where
+  `Y_1000 = -4.7068251787105434e306`. The window starts at the overflow point of `Y_n` and reaches
+  a few doubles above it at `n = 50`, 9e-10 relative at `n = 100`, 0.7 % at `n = 200`, 0.9 % at
+  `n = 500` and 0.6 % at `n = 1000`. `scipy.special.yn` is not this function (it calls the AMOS
+  wrapper).
+- **Upstream:** not reported (a draft is prepared, not posted).
+- **Here:** the `f64` recurrence repeats an infinite step on values scaled by `2^-64` (exact) and
+  scales back, so it is `-inf` only where `Y_n(x)` overflows. Next to its zeros through order 999
+  the result is refined (see the next entry), and Debye/Airy expansions for large orders bound
+  the work independently of `n`. Arb checks around the overflow points for orders 2 through 1000 found no
+  finite/infinite-class mismatches. The `Df64` recurrence had the same defect in a narrower window
+  (the product `(2j/x) Y_j` overflows first; `yn(1000, 373.53)` was `-inf`) and also rescales
+  overflowing steps.
+
+## scipy/xsf: `yn(n, x)` loses its sign next to the zeros of `Y_n`, and its cost is unbounded in `n`
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/yn.h`), and the `f64` port before this fix.
+- **Cause:** the forward recurrence from `Y_0` and `Y_1` is accurate only in absolute terms (in
+  units of the amplitude `M_n = sqrt(J_n^2 + Y_n^2)`), so next to a zero of `Y_n` the result has
+  no correct digit and can have the wrong sign or be zero; it takes `n` steps for every `x`.
+- **Evidence** (Arb, python-flint 0.9.0, 2026-12-02 audit): `yn(3, 8.0975...)` (the double next
+  to the first zero of `Y_3`) was `0.0` for `-2.0e-17`; on 4,305 points next to zeros of orders
+  2 to 3000 the kernel had 14 sign failures; `yn(2^63, x)` did not finish.
+- **Here:** next to a zero (the recurrence result below `2^-8 |Y_(n-1)(x)|`) through order 999,
+  the result is recomputed by Debye's expansion where it applies, below `x = 40` by the Taylor
+  series of Bessel's equation about the nearest zero (a table of the 194 zeros below 41), and
+  above from Hankel's expansion and the recurrence in two words. From `n = 1000`, Debye's and
+  the Airy-type expansions (DLMF 10.19.3, 10.19.6, 10.20.4). The same 4,305 points: no sign
+  failures, at most 3.43 amplitude-ULP; `tests/yn_f64.rs`, `tests/yn_zero_f64.rs`.
+- **Upstream:** not reported.
+
+## scipy/xsf: `i0`, `i1`, `k0`, `k1` and their scaled forms are up to 14 ulp off
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/i0.h`, `i1.h`, `k0.h`, `k1.h`), and the `f64`
+  port before this fix.
+- **Cause:** Cephes' Chebyshev series (`chbevl`) are fitted for absolute error, and on `(0, 2]`
+  `K_0` and `K_1` are `chbevl(x^2 - 2) - ln(x/2) I_n(x)`, a difference that cancels on `[0.5, 2]`.
+- **Evidence** (Arb, 2026-12-02 audit; 12,920 `K` inputs per kernel, 19,413 `I`, 21,494 scaled
+  `I`): maxima `i0` 3.99, `i0e` 6.31, `i1` 14.35, `i1e` 9.70, `k0` 10.65, `k0e` 11.71, `k1` 5.58,
+  `k1e` 5.73 ulp; the best non-promoted library per function (Boost without promotion, GSL or
+  Julia) reaches 2.41 to 3.79 ulp there.
+- **Here:** kernels written independently from the DLMF (`xsf/i0.rs` and the others, tables by
+  `scripts/gen_ik_f64.py`): 1.70, 1.65, 3.02, 1.65, 2.27, 1.96, 2.11 and 1.76 ulp on the same
+  sets, within 2 ulp at every switch (`tests/ik_f64.rs`).
+- **Upstream:** not reported.
+
+## scipy: `kn(n, x)` is 0 for `x >= 700` where `K_n(x)` is still normal (SciPy 1.16.3)
+
+- **Affects:** SciPy 1.16.3 (`scipy.special.kn`, through `cyl_bessel_k`).
+- **Evidence:** `scipy.special.kn(2, 700.0)` is `0.0`; mpmath `besselk(2, 700)` is
+  `4.683128176818830e-306`. Also `kn(100, 710.0)` (`2.37e-307`), `kn(7, 700.0)`, `kn(31, 700.0)`.
+- **Upstream:** not reported.
+- **Here:** `tests/reference.rs` (`scipy_comparable`) skips the SciPy comparison for `kn` at
+  `x >= 600`; those rows are checked against mpmath.
+
+## scipy/xsf: `i0` and `i1` are NaN at `±inf`, `j0`, `j1`, `y0`, `y1` are NaN at `+inf`
+
+- **Affects:** xsf `31177fd9` and SciPy 1.16.3 (`scipy.special.i0(inf)` is `nan`).
+- **Evidence:** above `MAXLOG` the code evaluates `exp(x/2) * chbevl(...) / sqrt(x) * exp(x/2)`;
+  at `x = inf` this is `inf * c / inf`, NaN, where `I_0(+inf) = +inf` and `I_1(±inf) = ±inf`.
+  `j0(inf)` and the others evaluate `cos(inf)`, NaN, where the limit is 0.
+- **Upstream:** not reported.
+- **Here:** both strategies return SciPy's values (NaN); the rows are in `special_values.csv`.
+
+## scipy/xsf: `i1` and `i1e` return `+0` at `-0`, though both are odd
+
+- **Affects:** xsf `31177fd9` (`include/xsf/cephes/i1.h`) and SciPy 1.16.3:
+  `scipy.special.i1(-0.0)` and `i1e(-0.0)` are `+0.0`. The kernels take `z = fabs(x)` and negate
+  the result only for `x < 0`, which `-0` is not. `j1(-0.0)` is `-0.0` (its series is a multiple
+  of `x`).
+- **Evidence:** the tenferro-sci-benchmark campaign (2026-11-29, workstream F) classifies
+  `I_1(-0)` as `-0`; `tests/data/special_values.csv` records SciPy's `+0`.
+- **Upstream:** not reported (a convention rather than a wrong value).
+- **Here:** the `f64` kernels keep xsf's `+0`. `Df64` returns `-0` (`generic/bessel.rs`), as
+  for `J_1`, and the documentation of `i1` and `i1e` states both (`tests/bessel_findings_3.rs`,
+  `odd_functions_at_signed_zero`; `special_values_match_scipy` expects `-0` from `Df64` there).
+
+## scipy: SciPy 1.16.3 `yn` and the large-argument tails of `j0`, `j1`, `y0`, `y1`, `i0`, `i1`
+
+- **Evidence:** SciPy 1.16.3 `j0(123456.789)` differs from xsf's by 3.4e-13 (xsf fixed the
+  large-argument tails in gh-25199 and the overflow threshold of `i0`, `i1` in scipy/scipy#25823,
+  #25824); `yn(2, 1e4)` differs by 1e-12 for the same reason.
+- **Upstream:** fixed in xsf.
+- **Here:** the SciPy parity check skips `abs(x) >= 10` for `j0`, `j1`, `y0`, `y1`,
+  `abs(x) >= 709` for `i0`, `i1` and `x > 300` for `yn` (`scipy_comparable`); the rows are checked
+  against mpmath.
 
 ## scipy: after `ABNORMAL` (a failed line search), `L-BFGS-B` returns `fun` of the last trial point, not of `x`
 

@@ -59,11 +59,23 @@ fn eval<T: Real>(name: &str, a: &[T]) -> T {
         "ellipj_dn" => specials::ellipj(a[0], a[1]).2,
         "ellipj_ph" => specials::ellipj(a[0], a[1]).3,
         "pmv" => specials::pmv(a[0], a[1], a[2]),
+        "j0" => specials::j0(a[0]),
+        "j1" => specials::j1(a[0]),
+        "y0" => specials::y0(a[0]),
+        "y1" => specials::y1(a[0]),
+        "i0" => specials::i0(a[0]),
+        "i0e" => specials::i0e(a[0]),
+        "i1" => specials::i1(a[0]),
+        "i1e" => specials::i1e(a[0]),
+        "k0" => specials::k0(a[0]),
+        "k0e" => specials::k0e(a[0]),
+        "k1" => specials::k1(a[0]),
+        "k1e" => specials::k1e(a[0]),
         _ => unreachable!("{name}"),
     }
 }
 
-const NAMES: [&str; 22] = [
+const NAMES: [&str; 34] = [
     "gamma",
     "lgamma",
     "rgamma",
@@ -86,6 +98,18 @@ const NAMES: [&str; 22] = [
     "ellipj_dn",
     "ellipj_ph",
     "pmv",
+    "j0",
+    "j1",
+    "y0",
+    "y1",
+    "i0",
+    "i0e",
+    "i1",
+    "i1e",
+    "k0",
+    "k0e",
+    "k1",
+    "k1e",
 ];
 
 /// One failing row.
@@ -236,8 +260,20 @@ fn dd_tolerance(name: &str, args: &[f64]) -> f64 {
         // series stops at 1e-14 (worst measured 9.6e-14).
         "pmv" if args[1] == args[1].floor() => 1e-28,
         "pmv" => 3e-13,
+        // Integer-order Bessel functions (#12). Worst measured over the xsref points: j0
+        // 1.1e-30, j1 2.8e-30, y0 3.5e-32, y1 3.6e-32 (with the absolute allowance of
+        // `bessel_scale` next to their zeros), i and k at most 4.2e-32.
+        "j0" | "j1" | "y0" | "y1" => 1e-29,
+        "i0" | "i0e" | "i1" | "i1e" | "k0" | "k0e" | "k1" | "k1e" => 1e-30,
         _ => unreachable!("{name}"),
     }
+}
+
+/// Amplitude `1/sqrt(1 + |x|)` of J and Y: near their zeros the `Df64` accuracy is absolute,
+/// about 1e-31 times this (the allowance is 24 eps scale, eps = 2^-105).
+#[cfg(feature = "xprec")]
+fn bessel_scale(x: f64) -> f64 {
+    1.0 / (1.0 + x.abs()).sqrt()
 }
 
 #[cfg(feature = "xprec")]
@@ -253,8 +289,11 @@ fn df64_matches_mpmath_on_xsref_points() {
             let got = eval::<Df64>(name, &a);
             let tol = dd_tolerance(name, &r.args);
             // Absolute error 24 ε scale, ε = 2^-105 (measured worst 1.6 ε scale).
-            let scale =
-                refdata::jacobi_scale(name, r.args[0], r.args.get(1).copied().unwrap_or(0.0), d.0);
+            let scale = if matches!(name, "j0" | "j1" | "y0" | "y1") {
+                bessel_scale(r.args[0])
+            } else {
+                refdata::jacobi_scale(name, r.args[0], r.args.get(1).copied().unwrap_or(0.0), d.0)
+            };
             let e = error(
                 got,
                 d,
