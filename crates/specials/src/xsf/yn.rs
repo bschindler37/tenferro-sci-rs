@@ -258,6 +258,12 @@ fn refine(n: u64, x: f64, v: f64) -> f64 {
 
 /// Whether `x > n` and `(s - OSC_S0)^3 >= CUBE n^2`, `s = sqrt(x^2 - n^2)` (as `large_order`).
 fn debye_osc_applies(n: u64, x: f64) -> bool {
+    // At this scale the probe's `x^2` eventually overflows, while the oscillatory Debye
+    // expansion has a dedicated large-x formulation that avoids squaring x. Do not let the
+    // applicability probe reject it.
+    if x > TWO_500 {
+        return true;
+    }
     let nd = n_words(n);
     let s2 = dw_mul(dw_add((x, 0.0), neg(nd)), dw_add((x, 0.0), nd));
     let a = s2.0.sqrt() - OSC_S0;
